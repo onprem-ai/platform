@@ -217,7 +217,15 @@ through its clock and wait for the work triggered by that tick to finish.
 | pyright (standard mode) | Type errors: missing attributes, Optional misuse, wrong arguments | `pyright-gate.sh`, CI (before pytest) | 0 errors (hard gate, baseline 0); the gate fails on a toolchain that cannot run (no uv, no error count in pyright's output) instead of counting it as zero |
 | pytest | Behavioral: every route, every path | CI | All pass (875+) |
 | ruff | Style, banned imports | CI (API gateway; backend adoption pending) | 0 findings |
+| `dev/check_python_dependencies.py` | A direct requirement with no import in the owning Python project and no documented indirect use | `dev/gates.sh python-dependencies` and CI | 0 unused requirements |
 | pip-audit | Known CVEs and malware in the hash-pinned Python dependencies (backend, API gateway); the Python half of the supply-chain policy in SECURITY.md, beside govulncheck for Go | CI | 0 findings |
+
+The dependency check covers every `pyproject.toml` in the repository. It
+checks imports per project and keeps test-only imports out of runtime
+requirements. If a distribution has another import name, add the mapping
+to `IMPORTS`. For plugins, command-line tools and drivers selected by a
+connection string, record the consumer in that project's runtime or
+development list in the check.
 
 Run locally with `dev/gates.sh backend-pyright backend-pytest`: it first brings each Python project's environment to its lockfile (`uv sync --frozen`, which also reinstalls the project when a release changed its version), then runs the gate with `uv run --frozen --no-sync`.
 

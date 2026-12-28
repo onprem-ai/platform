@@ -76,6 +76,9 @@ dev = [
 # once the excluded release is 7 days old.
 [tool.uv]
 constraint-dependencies = ["filelock<4.3.4", "platformdirs<4.11.13"]
+# Not installed: orjson has memory flaws that no release fixes, and nothing calls it.
+# control_plane/__init__.py says how the libraries that import it start without it.
+exclude-dependencies = ["orjson"]
 
 [build-system]
 requires = ["hatchling"]

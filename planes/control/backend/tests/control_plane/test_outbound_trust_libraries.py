@@ -294,7 +294,6 @@ PACKAGES_WITHOUT_OUTBOUND_TLS: dict[str, str] = {
     "opentelemetry-api": (
         "the tracing API surface mcp annotates with; no exporter of its own is locked"
     ),
-    "orjson": "JSON serialization for the control plane",
     "ormsgpack": "MessagePack serialization for langgraph-checkpoint",
     "packageurl-python": "package URLs for cyclonedx-python-lib",
     "packaging": "version and requirement parsing",

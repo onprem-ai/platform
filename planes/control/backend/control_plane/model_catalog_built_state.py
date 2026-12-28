@@ -3,7 +3,7 @@
 A list of deploy profiles, one profile's record and its stored check result are all
 derived from one catalog revision's files by one idempotent build. Each control-plane
 backend instance builds the state of every enabled catalog once per key and answers
-every read from memory (``docs/proposals/model-catalog-built-state.md``):
+every read from memory (``docs/architecture/catalogs.md``):
 
 - the key is the catalog, its current revision, the code version (a digest over the
   control plane's own source and schemas) and the hardware catalog's digest; any

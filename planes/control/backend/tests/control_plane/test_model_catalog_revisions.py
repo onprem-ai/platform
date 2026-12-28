@@ -4,7 +4,7 @@ A record that names a catalog revision (an inference service deployed from it, a
 weight or model image request made from it) must be able to read that revision's files
 after any number of later imports: a replica added to a running service runs exactly
 what the others run. These tests pin that guarantee and the pruning around it
-(``docs/proposals/catalogs.md``, "Storage: one prefix per revision").
+(``docs/architecture/catalogs.md``, "Storage: one prefix per revision").
 """
 
 import uuid

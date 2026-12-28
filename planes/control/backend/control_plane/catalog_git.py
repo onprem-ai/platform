@@ -8,7 +8,7 @@ bytes) and fetches exactly that commit without its history into a temporary dire
 (`fetch_git_commit_files`), which it deletes whatever happens. The commit is the catalog
 revision's id.
 
-Why the program and not a library (``docs/proposals/catalogs.md``, "Why the `git`
+Why the program and not a library (``docs/architecture/catalogs.md``, "Why the `git`
 program"): it is the implementation every git server is tested against, it runs as an
 asyncio subprocess under the control plane's async contract, and a hung or hostile fetch
 is a child we kill, never a thread stuck inside the control plane. We considered dulwich

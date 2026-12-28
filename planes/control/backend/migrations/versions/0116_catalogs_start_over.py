@@ -100,7 +100,7 @@ def upgrade() -> None:
         batch.alter_column("git_ref", existing_type=sa.String(length=255), nullable=False)
         batch.create_unique_constraint("uq_model_catalogs_name", ["name"])
         # A draft is a catalog row that names the catalog it drafts for: its content is
-        # a branch of that catalog's repository (docs/proposals/catalog-drafts.md).
+        # a branch of that catalog's repository (docs/architecture/catalogs.md).
         batch.add_column(sa.Column("draft_of_model_catalog_id", sa.String(length=64), nullable=True))
         batch.create_foreign_key(
             "fk_model_catalogs_draft_of",

@@ -8,7 +8,7 @@ changed with the file routes, and deployed exactly like a catalog, from its own 
 while everyone else keeps using the published branch. Publishing fast-forwards the
 catalog's branch to the draft's head and removes the draft; discarding removes the draft
 and its branch. Only a catalog without an upstream has drafts: a catalog that follows an
-upstream takes no changes. Proposal: docs/proposals/catalog-drafts.md.
+upstream takes no changes. See docs/architecture/catalogs.md.
 """
 
 import logging

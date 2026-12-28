@@ -1,5 +1,5 @@
 """The files a deploy ran, readable after its service is removed
-(docs/proposals/deployed-profiles.md).
+(docs/architecture/catalogs.md).
 
 A deployed profile is named by its snapshot digest (``control_plane.tree_digest``), or
 by an inference service or a replica that ran it. The snapshot in object storage holds

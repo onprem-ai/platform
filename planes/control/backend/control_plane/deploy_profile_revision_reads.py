@@ -1,5 +1,5 @@
 """The read of one deploy profile's revisions: the commits of its catalog that changed
-its directory (docs/proposals/deploy-profile-revisions.md, "The read route").
+its directory (docs/architecture/catalogs.md, "The read route").
 
 Its own route, not a part of the profile's record: the history comes from the catalog
 git server, never from the built state, so the profile's page reads the two side by

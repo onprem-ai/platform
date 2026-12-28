@@ -1,5 +1,5 @@
 """The deploy profile reads: the list's short rows, one profile's record, and one
-benchmark file in full per kind (docs/proposals/model-catalog-built-state.md, "The
+benchmark file in full per kind (docs/architecture/catalogs.md, "The
 reads").
 
 Every answer comes from the catalog's built state, projected by

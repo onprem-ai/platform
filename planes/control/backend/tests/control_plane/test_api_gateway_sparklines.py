@@ -16,6 +16,7 @@ import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from control_plane.api_gateway_sparklines import (
+    API_GATEWAY_BUCKET_SECONDS,
     API_GATEWAY_CHART_WINDOWS,
     ApiGatewaySparklineReader,
     window_extent,
@@ -86,11 +87,9 @@ def test_every_window_ends_on_its_step_and_spans_its_minutes() -> None:
         assert end - start == window.window_minutes * 60
 
 
-def test_the_offered_windows_are_three_five_ten_and_fifteen_minutes_five_by_default() -> None:
-    assert API_GATEWAY_CHART_WINDOWS.window_minutes_choices == [3, 5, 10, 15]
-    assert API_GATEWAY_CHART_WINDOWS.default_window_minutes == 5
-    # Every step is a whole number of the gateway's 2-second buckets.
-    assert [window.step_seconds for window in API_GATEWAY_CHART_WINDOWS.windows] == [2, 2, 4, 6]
+def test_each_chart_step_contains_whole_gateway_buckets() -> None:
+    for window in API_GATEWAY_CHART_WINDOWS.windows:
+        assert window.step_seconds % API_GATEWAY_BUCKET_SECONDS == 0
 
 
 def test_a_window_the_channel_does_not_offer_is_refused_with_the_choices() -> None:

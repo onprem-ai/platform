@@ -1,6 +1,8 @@
 # Agent-first
 
-Status: proposed, 2026-12-20
+The [task harness and seed tasks](../../tests/agent-tasks/README.md) exist.
+The open work covers held-out evaluations, GPU fixtures, measuring detours,
+release criteria and UI visibility.
 
 ## The philosophy
 
@@ -456,8 +458,7 @@ the runs. The virtual machines for tasks that change something are built there t
    client. Built (`tests/agent-tasks/README.md`), also for tasks that change
    something, on virtual machines without a GPU; the first of these runs. The detour
    count is open.
-2. The seed pool worked out in `tests/agent-tasks/tasks/`, split into the development and
-   held-out sets.
+2. Decide whether to split the task pool into development and held-out sets.
 3. The GPU development cluster with the state reset and the first fault
    injectors.
 4. The nightly run and the friction report.
@@ -501,7 +502,7 @@ What the pool shows:
   checks may not drop, detours may not rise).
 - Q3. Which agent clients and models are in the first set.
 - Q4. Whether to build the opt-in friction counts, and when.
-- Q5. Whether the two principles go into `docs/design-principles.md` now, or
+- Q5. Whether the two principles go into `docs/architecture/design-principles.md` now, or
   after the first measured release.
 - Q6. Whether to run the pool with an existing harness such as AXIS, or to
-  extend our own from #112.
+  extend the existing task harness.

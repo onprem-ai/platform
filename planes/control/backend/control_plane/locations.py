@@ -1,5 +1,5 @@
 """The Locations page's read: where the requester, each control-plane machine and each
-inference node is (docs/proposals/locations.md, ``control_plane.ip_locations``)."""
+inference node is (docs/architecture/data-architecture.md, ``control_plane.ip_locations``)."""
 
 import logging
 import uuid

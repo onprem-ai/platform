@@ -47,7 +47,7 @@ How an operator backs these up and restores them (PostgreSQL, the object storage
 | Each deploy profile that requested a cached file set or a model image on an inference node, with the catalog revision it was read at and its name then (`desired_inference_node_cached_file_set_profile_requests`, `desired_inference_node_model_image_requests`) | PostgreSQL | yes |
 | Smoke test checks (pass or fail, latency, status code, request target, failure reason), which the Status page, the events timeline, the replica deploy stage, and the `ModelTestRequestsFailing` rule read | VictoriaMetrics, the `onprem_ai_control_plane_smoke_test_*` series | yes |
 | The error message of each distinct smoke test failure, coalesced, within the operator's retention (days, message length, total count, count per model) | PostgreSQL, `smoke_test_failures` | yes |
-| Where each machine is (`docs/proposals/locations.md`): its public address, the license server's IP location of it, and a location set by hand, on the machine's own row (`inference_nodes`, `control_plane_nodes`) | PostgreSQL | yes |
+| Machine location from the public address and the license server's IP lookup, with fields for an optional override on the machine's own row (`inference_nodes`, `control_plane_nodes`) | PostgreSQL | yes |
 | Where the person or client calling the Locations read is: never stored | the control-plane backend instance's memory, one hour per address | no |
 | Error report packages | object storage | yes |
 | Each catalog's git repository (`/git/catalogs/<model_catalog_id>.git`, served by the catalog git server, walgit, `planes/control/catalog-git`) | object storage, its own bucket `onprem-ai-catalog-git`; the server's cache volume `catalog-git-cache` is disposable | yes (the bucket) |

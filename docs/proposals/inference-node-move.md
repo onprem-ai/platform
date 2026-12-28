@@ -1,16 +1,15 @@
-# Moving an inference node: the install command asks, the move keeps the cache, and a refused join never breaks the machine
+# Moving an inference node while keeping cached models
 
-Today the install command from **Servers, Add Inference Node** (`curl -fsSL
-https://get.onprem.ai/node | sh -s -- ...`) meets a machine that already is an
-inference node with one answer: a refusal, in one unformatted paragraph, that
-names three different ways out and leaves the machine in a state the next run
-refuses too. An operator moving their own node between their own control
-planes — a machine-local plane to a hosted one, a test plane to a production
-one — has no path that does not begin with erasing 213 GB of model weights the
-new plane will ask for again. Three problems: the move that keeps the cache, a
-refused join that leaves a database row that blocks every later install, and refusal
-errors that pack several instructions into one unformatted paragraph. This proposal
-designs the one flow that resolves all three.
+The installer offers restart, reinstall and reset on an installed node.
+[The data removal rules](../architecture/inference-node-operations-requirements.md)
+describe the current handover between organizations. The proposed change
+is a separate choice when the same owner moves the machine between control
+planes and wants to retain downloaded weights and images.
+
+Decide how a move fits into the installed-node menu, which choices need
+explicit confirmation and how a refused join should roll back. The prompts
+and flags below are proposed interfaces. Keeping a cache must remain a
+deliberate choice separate from handing the machine to another owner.
 
 ## The design
 

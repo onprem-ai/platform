@@ -128,7 +128,7 @@
   question: >-
     What does the platform take care of on our GPU servers, and what stays our job: driver,
     Docker, updates of the operating system, disks?
-  source: docs/proposals/operator-responsibility-surface.md, https://github.com/onprem-ai/platform/issues/36
+  source: docs/architecture/hardware-detection.md, https://github.com/onprem-ai/platform/issues/36
   todo: >-
     write the facts, and add a guide if none answers this
 

@@ -737,7 +737,7 @@ class InferenceNodeJoinTokenRow(Base):
 
 class MachineLocationColumns:
     """Where a machine is on the map: the same columns on ``inference_nodes`` and
-    ``control_plane_nodes`` (docs/proposals/locations.md).
+    ``control_plane_nodes`` (docs/architecture/data-architecture.md).
 
     The ``ip_location_*`` columns are the license server's IP geolocation of the
     machine's ``observed_public_address``, written by every control-plane backend

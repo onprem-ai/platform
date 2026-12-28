@@ -12,7 +12,7 @@ The drain that runs when a replica is replaced (stop the predecessor, then
 start the successor on the same GPU) currently waits for an absolute
 condition: memory not attributable to surviving tracked co-tenants must
 fall to or below the policy's threshold — 1 GiB for every GPU replica, a
-constant the control plane fills (spec decision 5) — and stay there 5 s,
+constant the control plane fills — and stay there 5 s,
 within a 120 s timeout. The condition is unreachable whenever any foreign
 process holds the GPU: the drain ends up waiting for memory no action of
 ours can ever reclaim. A wait for something unreachable is not a safety

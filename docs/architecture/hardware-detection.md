@@ -183,3 +183,17 @@ The operator can decline the association or confirm adoption of the old
 identity. Confirmation allows the node to reconnect under the original
 registration and retain its history. See [certificate management](certificate-management.md)
 for re-enrollment. Keep the identity signals out of published test snapshots.
+
+## Dependency groups on the Servers page
+
+The node reports whether it found a dependency on the host or in a
+container. The form describes where the component runs. It stays the
+same if responsibility for installing it changes. `NodeCards.vue` groups
+by that field and renders an unspecified form after the groups without
+a heading. Guessing from a component name would hide an inconclusive probe.
+
+The NVIDIA driver determines the CUDA compatibility ceiling. Its NVML
+library and the NVIDIA Container Toolkit run on the host. A host CUDA
+toolkit is optional for engines that bring their own runtime. The DCGM
+exporter belongs to the containerized group because the node runs a
+pinned image. Its version tells the reader which image is running.

@@ -14,7 +14,7 @@ internal taxonomy of the things themselves. The audience asks "what do I
 maintain on this machine, and what does the platform take care of"; a
 taxonomy answers a question they did not ask, in words they would have to
 learn first. The principle earned its place in the hardware box review
-(2026-09-19, `docs/proposals/operator-responsibility-surface.md`): rows
+(2026-09-19, `docs/architecture/hardware-detection.md`): rows
 named by NVIDIA's taxonomy hid the maintenance boundary the operator
 needed, and a CUDA-versus-toolkit confusion dissolved structurally the
 moment the grouping changed to responsibility.

@@ -1,4 +1,4 @@
-"""Where each machine is, for the Locations page (docs/proposals/locations.md).
+"""Where each machine is, for the Locations page (docs/architecture/data-architecture.md).
 
 ``inference_nodes`` and ``control_plane_nodes`` gain the same location columns:
 

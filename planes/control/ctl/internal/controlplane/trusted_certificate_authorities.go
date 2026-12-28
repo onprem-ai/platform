@@ -13,9 +13,9 @@ import (
 // shares (trustedauthorities.Read): a file that cannot be used is named on
 // the log with the reason and skipped, and the other files are still trusted;
 // the public roots are never replaced by the operator's. The install's proxy
-// check reads it (issue #348, E2), so the one request it makes through a new
+// check reads it, so the one request it makes through a new
 // proxy sees the trust every control plane container sees: a proxy that
-// inspects TLS needs its certificate authority in the folder (issue #350).
+// inspects TLS needs its certificate authority in the folder.
 // log may be nil.
 func TrustPool(operatorDirectory string, log func(format string, arguments ...any)) *x509.CertPool {
 	folder := readTrustedCertificateAuthorities(operatorDirectory, log)

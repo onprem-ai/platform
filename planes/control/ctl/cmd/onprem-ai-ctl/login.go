@@ -92,9 +92,9 @@ type controlPlaneEnvironmentValues struct {
 
 // httpClient is the client for the distribution service: the run's forward
 // proxy applied to its transport, so this program's downloads take the proxy
-// it saves in .env, never the shell's HTTPS_PROXY by accident (issue #348),
+// it saves in .env, never the shell's HTTPS_PROXY by accident,
 // and the machine's own certificate authorities trusted beside the system's,
-// as the install's proxy check trusts them (issue #350); the test transport
+// as the install's proxy check trusts them; the test transport
 // when one is set.
 func (e controlPlaneEnvironmentValues) httpClient(outboundProxy *controlplane.OutboundProxy) *http.Client {
 	if e.transport != nil {

@@ -277,7 +277,7 @@ else
   flunk "the API gateway's key is mounted into the gateway only, and its digest into the control plane only" "key: $gateway_key_mounts digest: $gateway_digest_mounts"
 fi
 
-# The shared trust bundle (issue #350): one writer, hardened, with no network
+# The shared trust bundle: one writer, hardened, with no network
 # and no secret, reads the install directory's folder and writes the bundle
 # volume after directory-preparation. Every service that runs the backend, API
 # gateway or update-sidecar image points its TLS variables at the bundle, so
@@ -441,7 +441,7 @@ init_rule_case "init and the database itself are not asked to wait" 'services:
   init:
     env_file: backend.generated.env' ""
 
-# The operator's forward proxy (issue #348): HTTPS_PROXY, HTTP_PROXY, NO_PROXY
+# The operator's forward proxy: HTTPS_PROXY, HTTP_PROXY, NO_PROXY
 # and ALL_PROXY of the administrator's config file, which onprem-ai-ctl
 # writes into config.generated.env. One block carries the eight spellings of
 # the four settings (the libraries the images hold read either case); the
@@ -776,7 +776,7 @@ for path in $(grep -vE '^[[:space:]]*(#|$)' "$DEPLOY_DIRECTORY/directory-prepara
 done
 
 # The control plane reports the exact release it runs: the installed release's
-# record, mounted read-only (#302), from its own directory; the rest of the
+# record, mounted read-only, from its own directory; the rest of the
 # state directory never reaches the backend.
 if grep -q '^      INSTALLED_RELEASE_FILE: /var/lib/onprem-ai/installed-release/release.json$' <<<"$backend_block" &&
    grep -q '/state/installed-release:/var/lib/onprem-ai/installed-release:ro$' <<<"$backend_block"; then

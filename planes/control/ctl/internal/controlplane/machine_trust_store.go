@@ -15,7 +15,7 @@ import (
 // inference node, the one-line installer, the container engine); the control
 // plane's containers see only their image's file system, so the compose file
 // mounts the bundle's folder into the trusted-certificate-authorities-bundle
-// writer, which merges it into the bundle every container trusts (issue #350).
+// writer, which merges it into the bundle every container trusts.
 
 // machineTrustStoreFiles are the system certificate bundles Go's crypto/x509
 // reads on Linux, in its order (crypto/x509/root_linux.go): the first that is

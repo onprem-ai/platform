@@ -447,7 +447,7 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 	}
 	i.say("Downloading the images of %s", release.Name)
 	if err := i.Stack.PullImages(ctx, next, i.Output); err != nil {
-		// The failed download is diagnosed only now (issue #348): the
+		// The failed download is diagnosed only now: the
 		// engine's own answer is classified and the two proxy settings the
 		// download could have taken are read, so a working install pays
 		// nothing for the diagnosis. The installed release stays as it was.
@@ -508,13 +508,13 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 }
 
 // CheckOutboundProxy proves the forward proxy this run would save with a new
-// value, or the first one, before anything is written (issue #348, E2). The
+// value, or the first one, before anything is written. The
 // one request is the request the install itself makes next, the release
 // manifest's, through the new proxy with the run's exceptions applied, and
 // with the operator's own certificate authorities from the
 // machine's trusted-certificate-authorities folder trusted the way every
 // control plane container trusts them, in addition to the machine's system
-// roots (issue #350). A proxy that fails the request stops the install with
+// roots. A proxy that fails the request stops the install with
 // the reason and the next step, and nothing is changed and nothing is saved;
 // a destination the proxy does not carry (a plain HTTP mirror, one the
 // exceptions list names) is not checked at all.

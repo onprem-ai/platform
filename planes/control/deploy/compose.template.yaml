@@ -174,7 +174,7 @@ x-control-plane-environment: &control-plane-environment
   UPDATE_SIDECAR_URL: http://update-sidecar:8460
   SOFTWARE_RELEASE_URL: ${SOFTWARE_RELEASE_URL:-https://get.onprem.ai}
 
-# The operator's forward proxy, from config.generated.env (issue #348): the
+# The operator's forward proxy, from config.generated.env: the
 # HTTPS_PROXY, HTTP_PROXY, NO_PROXY and ALL_PROXY of the administrator's
 # config file, in whichever case it wrote them (onprem-ai-ctl reads both and
 # writes one). The services that connect outside the
@@ -781,8 +781,7 @@ services:
       SOFTWARE_RELEASE_URL: ${SOFTWARE_RELEASE_URL:-https://get.onprem.ai}
     volumes:
       - ./state:/state:ro
-      # The shared trust bundle the release manifest's download reads (issue
-      # #350).
+      # The shared trust bundle the release manifest's download reads.
       - *trusted-certificate-authorities-bundle-mount
     depends_on:
       trusted-certificate-authorities-bundle-writer:
@@ -822,8 +821,7 @@ services:
     # This service connects nowhere itself; it holds the forward proxy only
     # to hand it on. The update job is no compose service: its container is
     # the description the admission control writes (updatejob.go), so it
-    # reads the proxy from the two variables this service passes it (issue
-    # #348). NO_PROXY keeps the loopback and every service of this compose
+    # reads the proxy from the two variables this service passes it. NO_PROXY keeps the loopback and every service of this compose
     # file out of the proxy, as everywhere; the job drives the stack on this
     # machine. Two spellings, not four: the job's program is Go, which reads
     # HTTPS_PROXY and NO_PROXY and needs no other case.

@@ -180,7 +180,7 @@ func TestAnUnreadableFolderIsNamedAndNoFileIsUsed(t *testing.T) {
 }
 
 // TestTrustPoolAddsTheOperatorsAuthoritiesToTheMachinesRoots pins what the
-// install's proxy check trusts (issue #348, E2): the machine's system roots,
+// install's proxy check trusts: the machine's system roots,
 // with the operator's own certificate authorities from the folder added, not
 // given instead of them. A certificate the folder's authority signed verifies
 // with the pool; without the folder it does not, because no system root holds

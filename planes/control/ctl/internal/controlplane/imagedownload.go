@@ -1,5 +1,5 @@
 // The diagnosis of a release whose images the container engine could not
-// download (issue #348): the engine's own answer is classified, and the two
+// download: the engine's own answer is classified, and the two
 // proxy settings the download could have taken are read, the engine's own
 // (Stack.EngineProxy) and the saved outbound proxy (.env, the OutboundProxy),
 // so the message names the cause in keywords and the numbered steps of
@@ -156,7 +156,7 @@ func (i Installer) checkEngineProxy(ctx context.Context, release Release) error 
 }
 
 // imagesNotDownloaded is the failure a release's image download answers when
-// the container engine could not download its images (issue #348): an
+// the container engine could not download its images: an
 // expected failure that also writes an error report (the message names the
 // operator's next step, the report the machine's own answer), classified from
 // the engine's words, with the engine's own proxy setting and the saved
@@ -454,7 +454,7 @@ func (d imagePullDiagnosis) restartStep() string {
 // machine's trusted-certificate-authorities folder, which onprem-ai-ctl
 // writes into the engine's certs.d before every download, so no restart is
 // needed -- except for Docker Hub on Docker, for which Docker never reads
-// certs.d (D1-c of docs/proposals/trusted-certificate-authorities-per-machine.md).
+// certs.d.
 // Docker Desktop on a Mac trusts the System keychain. An authority Docker has
 // not read yet needs only the restart.
 func (d imagePullDiagnosis) certificateAuthoritySteps() []string {

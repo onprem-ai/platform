@@ -184,7 +184,7 @@ func TestInstallingAgainKeepsEverySecretTheSettingsAndTheMachinesOwnValues(t *te
 }
 
 // TestTheInstallWritesTheOutboundProxyAndKeepsItLikeTheMachinesOwnValues
-// pins the .env rules of the two proxy flags (issue #348, E1): a run that
+// pins the .env rules of the two proxy flags: a run that
 // resolves a proxy writes HTTPS_PROXY and NO_PROXY, a later run without the
 // flags keeps both, an empty proxy removes HTTPS_PROXY alone, and a new
 // exceptions list replaces the saved one, never merges into it.
@@ -237,8 +237,7 @@ func TestTheInstallWritesTheOutboundProxyAndKeepsItLikeTheMachinesOwnValues(t *t
 		t.Errorf("the exceptions must stay:\n%s", withoutProxy)
 	}
 
-	// A new exceptions list replaces the saved one (E1: replaced, never
-	// merged).
+	// A new exceptions list replaces the saved one without merging the two.
 	if replaced := install(InstallOptions{Release: "4.5.0", ManifestSHA256: first,
 		OutboundProxy: proxy("", "10.0.0.2")}); !strings.Contains(replaced, "NO_PROXY=10.0.0.2\n") ||
 		strings.Contains(replaced, "10.0.0.1") || strings.Contains(replaced, ".internal.example.test") {
@@ -246,8 +245,7 @@ func TestTheInstallWritesTheOutboundProxyAndKeepsItLikeTheMachinesOwnValues(t *t
 	}
 }
 
-// TestInstallRefusesAnotherReleaseOverAnInstalledControlPlane is decision L1
-// (docs/proposals/cli-names.md): installing another release over a running
+// TestInstallRefusesAnotherReleaseOverAnInstalledControlPlane: installing another release over a running
 // control plane would skip the database update and the automatic return of an
 // update. The refusal names exactly the two ways that work and changes nothing.
 func TestInstallRefusesAnotherReleaseOverAnInstalledControlPlane(t *testing.T) {
@@ -622,7 +620,7 @@ func TestTheInstallWritesAnOverrideNoticeAndKeepsAnOperatorsFile(t *testing.T) {
 // TestAnInstallWhoseImagesCannotBeDownloadedChangesNothing: the release is
 // staged and its images downloaded before it becomes the installed one, so a
 // failed download leaves the installed compose file and its record as they
-// were (D10).
+// were.
 func TestAnInstallWhoseImagesCannotBeDownloadedChangesNothing(t *testing.T) {
 	installer, machine, docker, distribution := newTestInstaller(t)
 	first := distribution.publish(t, "4.5.0")
@@ -663,7 +661,7 @@ func TestAnInstallWhoseImagesCannotBeDownloadedChangesNothing(t *testing.T) {
 
 // TestWriteFileNeverSharesAStagingFile: two writers of one path at the same
 // time each stage their own file; the path holds one of the two contents
-// whole, and no staging file is left (D13).
+// whole, and no staging file is left.
 func TestWriteFileNeverSharesAStagingFile(t *testing.T) {
 	machine := newTestMachine(t)
 	path := "/opt/onprem-ai/control-plane/state/keeper.json"
@@ -717,7 +715,7 @@ func operatorAuthorities(t *testing.T, machine *testMachine, authority *testpki.
 	}
 }
 
-// TestTheInstallProvesANewProxyBeforeItWritesAnything is decision E2's stop:
+// TestTheInstallProvesANewProxyBeforeItWritesAnything checks when to stop:
 // a proxy this run would save with a first value, or one that differs from
 // the saved pair, is proven by one request to the software release URL
 // through it before anything is written. A proxy that cannot be reached
@@ -768,8 +766,7 @@ func TestTheInstallProvesANewProxyBeforeItWritesAnything(t *testing.T) {
 	}
 }
 
-// TestTheInstallSavesAProxyThatCarriedTheRequestAndProvesANewValueAgain is
-// decision E2's whole life at the install: through a proxy that carries the
+// TestTheInstallSavesAProxyThatCarriedTheRequestAndProvesANewValueAgain checks the install: through a proxy that carries the
 // one request, and with the operator's own certificate authority trusted in
 // addition to the machine's system roots, the install completes and saves
 // the pair; a later run with the same value does not prove it again, because

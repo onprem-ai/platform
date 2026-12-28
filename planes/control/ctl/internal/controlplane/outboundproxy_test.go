@@ -235,8 +235,7 @@ func TestTheExceptionsListDecidesWhichRequestsTakeTheProxy(t *testing.T) {
 	}
 }
 
-// TestTheShellEnvironmentNeverReachesTheDownloads is the point of issue
-// #348's first gap: a run with no proxy goes direct whatever the shell says,
+// TestTheShellEnvironmentNeverReachesTheDownloads checks proxy selection: a run with no proxy goes direct whatever the shell says,
 // because the transport's proxy is the saved setting or none, never
 // ProxyFromEnvironment.
 func TestTheShellEnvironmentNeverReachesTheDownloads(t *testing.T) {
@@ -314,7 +313,7 @@ func TestTheProgramsOwnDownloadsGoThroughTheProxy(t *testing.T) {
 }
 
 // TestTheProgramsOwnDownloadsTrustTheFolderThroughAnInspectingProxy pins
-// issue #350 for the downloads themselves, not only the proxy check: the
+// trust during downloads as well as the proxy check: the
 // client HTTPClient builds over TrustPool carries a download through a proxy
 // that decrypts and inspects TLS once the proxy's certificate authority is in
 // the folder, and refuses the proxy's certificate without it.
@@ -446,7 +445,7 @@ func assertNoProxySecret(t *testing.T, text string) {
 const proxyTestPassword = "___probe___proxy-secret"
 
 // TestTheProxyCheckCarriesTheRequestThroughTheProxyAndTheOperatorsAuthorities
-// is the success of decision E2 end to end: the one request the install
+// checks the install request: the one request the install
 // itself makes next, the release manifest's, goes through the new proxy with
 // the run's sign-in, and the operator's own certificate authority in the
 // trust folder is what makes the machine trust the answer, because no system
@@ -489,7 +488,7 @@ func TestTheProxyCheckCarriesTheRequestThroughTheProxyAndTheOperatorsAuthorities
 }
 
 // TestTheProxyCheckStopsWithTheReasonAndTheNextStepForEachCase pins the
-// classification of decision E2: a proxy that cannot be reached, one that
+// proxy failure classification: a proxy that cannot be reached, one that
 // answers 407 without sign-in, one that does not accept the sign-in it was
 // given, and one that refuses the connection with its status each stop the
 // install with the proxy named (its sign-in never shown), what the proxy
@@ -567,7 +566,7 @@ func TestTheProxyCheckStopsWithTheReasonAndTheNextStepForEachCase(t *testing.T) 
 }
 
 // TestTheProxyCheckNamesAnUntrustedCertificateWithTheFoldersNextStep pins the
-// certificate case of decision E2: a proxy that decrypts and inspects TLS
+// certificate check: a proxy that decrypts and inspects TLS
 // with a certificate authority the trust folder does not hold fails the
 // request's verification, and the message says the certificate did not arrive
 // intact, names the proxy, and says to copy the proxy's certificate authority

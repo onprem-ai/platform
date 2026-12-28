@@ -20,7 +20,7 @@ func writeMachineFile(t *testing.T, machine Machine, path, content string) {
 }
 
 // TestTheMachineTrustStoreIsTheBundleGoReads pins where the control plane
-// looks for the machine's trust store (issue #350): the first bundle of Go's
+// looks for the machine's trust store: the first bundle of Go's
 // own list, its links resolved, so the compose file mounts the folder the
 // operating system really writes, and nothing on a machine without one.
 func TestTheMachineTrustStoreIsTheBundleGoReads(t *testing.T) {

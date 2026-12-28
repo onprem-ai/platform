@@ -30,7 +30,7 @@ import (
 
 // connectionsPerSecond is how many new inference node connections the
 // endpoint admits per second; the rest are refused cheaply, before the inner
-// TLS handshake, with a random Retry-After (the plan, decision 11). To be
+// TLS handshake, with a random Retry-After. To be
 // confirmed by a load test of the handshake rate.
 const connectionsPerSecond = 200
 

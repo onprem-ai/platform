@@ -305,7 +305,7 @@ func assertDoctorChangedNothing(t *testing.T, docker *engine.Fake) {
 }
 
 // TestDoctorShowsTheSavedProxyAndOneRequestThroughItToTheSoftwareReleaseURL
-// is decision E5 of issue #348 end to end, with #350's trust: the doctor
+// checks that the doctor
 // shows the forward proxy saved in .env with its password never shown and
 // its exceptions, and the result of one request to the software release URL
 // through it -- the release manifest of the installed release, the request
@@ -353,7 +353,7 @@ func TestDoctorShowsTheSavedProxyAndOneRequestThroughItToTheSoftwareReleaseURL(t
 }
 
 // TestDoctorAnswersAFailedRequestThroughTheSavedProxyWithTheInstallsMessage
-// pins the reuse of decision E2's check and its messages in the doctor (E5):
+// checks that the doctor reuses the install's proxy check and messages:
 // a proxy that cannot be reached, and one that inspects TLS with a
 // certificate authority the folder does not hold, each fail the doctor's one
 // request with the install's own refusal laid out as the project's message
@@ -442,7 +442,7 @@ func TestDoctorAnswersAFailedRequestThroughTheSavedProxyWithTheInstallsMessage(t
 }
 
 // TestDoctorSaysWhenNoProxyIsSavedOrTheSoftwareReleaseURLNeedsNoProxy pins
-// the two states in which no request is made (issue #348, E5): no forward
+// the two states in which no request is made: no forward
 // proxy saved, and a saved proxy the software release URL does not go
 // through -- a plain HTTP distribution service here -- which the install's
 // own downloads do not take either, so no request is wasted on it.
@@ -544,8 +544,7 @@ func TestDoctorRefusesASavedProxyThatIsNotAnAddress(t *testing.T) {
 	}
 }
 
-// TestDoctorShowsEachTrustedCertificateAuthorityAndEachFileItCannotUse is
-// decision C7 of issue #350 at the doctor: each file the folder trusts is
+// TestDoctorShowsEachTrustedCertificateAuthorityAndEachFileItCannotUse checks the listing: each file the folder trusts is
 // shown with its certificate's subject and expiry, and each file it cannot
 // use with the reason, by the folder's own rules; every failing file names
 // the next step, and the same facts are the report's list, in name order.
@@ -719,7 +718,7 @@ func TestDoctorNamesTheTrustedFoldersOwnState(t *testing.T) {
 
 // TestUninstallWithRemoveDataKeepsTheLockFileWhileItHoldsTheLock: a command
 // that waits for the lock waits on the same file the uninstall holds; the file
-// goes only after the uninstall released it (D13).
+// goes only after the uninstall released it.
 func TestUninstallWithRemoveDataKeepsTheLockFileWhileItHoldsTheLock(t *testing.T) {
 	uninstaller, machine, docker := installedForUninstall(t)
 	plan, _ := uninstaller.Plan(true)

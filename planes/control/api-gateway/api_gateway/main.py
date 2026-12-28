@@ -1278,11 +1278,9 @@ async def lifespan(application: FastAPI):
         # reason is the startup failure.
         address_task.result()
     picker_task = asyncio.create_task(picker_process.run(), name="llm-d-endpoint-picker")
-    # The picker's first start is over before the tunnel listener below opens: the
-    # gateway starts its child process while nothing else runs in it. Started later, with
-    # an inference node already on the tunnel, the start of the child process could
-    # block the whole gateway, including its health check. Only the start is awaited, not a serving picker: a picker
-    # that cannot be started is reported, and requests are routed at random meanwhile.
+    # Starting the picker can block the gateway's health check once a node is
+    # connected. Wait for the first start attempt before opening the listener.
+    # If the picker cannot start, report the failure and route at random.
     first_start = asyncio.ensure_future(picker_process.first_start_attempted())
     await asyncio.wait({first_start, picker_task}, return_when=asyncio.FIRST_COMPLETED)
     first_start.cancel()

@@ -162,8 +162,8 @@ def test_the_guide_keeps_the_inference_node_half(guide: str) -> None:
 def test_the_guide_speaks_to_an_operator(guide: str) -> None:
     """`docs/architecture/writing-skills-and-guides.md` is the authority: an operator
     is told "object storage", never the name of a product we ship or an engineering word
-    for one of our own components. "S3-compatible" is said once, because it is what an
-    operator has to buy or install, and "bucket" only where the setting is named.
+    for one of our own components. The guide names the required S3 compatibility
+    so the operator knows what to buy or install.
     """
     for product in ("Garage", "RustFS"):
         assert product not in guide

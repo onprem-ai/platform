@@ -614,16 +614,45 @@ async def test_the_first_start_is_over_when_the_picker_could_not_be_started(tmp_
     assert "could not be started" in (process.not_running_reason or "")
 
 
-def test_the_gateway_starts_the_picker_before_it_opens_the_tunnel_listener() -> None:
-    """The gateway starts its child process before an inference node can connect: started
-    with a node already on the tunnel, the start could block the whole gateway,
-    including its health check."""
-    import inspect
+async def test_the_gateway_starts_the_picker_before_it_opens_the_tunnel_listener(monkeypatch) -> None:
+    """Starting a child after nodes connect can block the gateway's health check."""
+    from unittest.mock import AsyncMock
 
     from api_gateway import main
 
-    # The lifespan is wrapped by asynccontextmanager; its source is the function's own.
-    source = inspect.getsource(main.lifespan)
-    first_start = source.index("picker_process.first_start_attempted()")
-    tunnel_listener = source.index("await _serve_inference_api_tunnel(")
-    assert first_start < tunnel_listener
+    class ListenerReached(Exception):
+        """End startup at the first point at which a node could connect."""
+
+    started = asyncio.Event()
+    waiting = asyncio.Event()
+
+    async def wait_for_start(self):
+        waiting.set()
+        await started.wait()
+
+    async def start_picker(self):
+        await waiting.wait()
+        started.set()
+        await asyncio.Future()
+
+    async def serve_addresses(self, ready):
+        ready.set()
+        await asyncio.Future()
+
+    async def listen(application, security):
+        assert started.is_set()
+        raise ListenerReached
+
+    monkeypatch.setattr(main, "API_GATEWAY_DATABASE_URL", "postgresql://db/gateway")
+    monkeypatch.setattr(main, "read_api_gateway_database_password", lambda path: "test")
+    monkeypatch.setattr(main, "PostgresInferenceApiTunnelSecurity", lambda **kwargs: AsyncMock())
+    monkeypatch.setattr(main.ReplicaAddressServer, "run", serve_addresses)
+    monkeypatch.setattr(EndpointPickerProcess, "prepare", AsyncMock())
+    monkeypatch.setattr(EndpointPickerProcess, "run", start_picker)
+    monkeypatch.setattr(EndpointPickerProcess, "first_start_attempted", wait_for_start)
+    monkeypatch.setattr(main, "_serve_inference_api_tunnel", listen)
+
+    async with asyncio.timeout(5):
+        with pytest.raises(ListenerReached):
+            async with main.lifespan(main.app):
+                pytest.fail("startup continued after the listener failed")

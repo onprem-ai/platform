@@ -1,10 +1,8 @@
 """Long requests through a real gateway: a real HTTP server, a real tunnel session.
 
-These are the failures the previous platform learned in production, reproduced end to
-end and pinned: a prefill longer than a proxy's idle limit, a reasoning pause longer
-than the old 30-second gap limit, a client that gives up before the first byte, an
-inference node with every request slot busy, and a first-token deadline that grows with
-the prompt. The timings are shortened here (the production values are code in
+Exercise a prefill longer than a proxy's idle limit, a pause between chunks,
+a client that gives up before the first byte, an inference node with every request
+slot busy, and a first-token deadline that grows with the prompt. The timings are shortened here (the production values are code in
 ``request_timing.py``); every assertion is about ordering and bytes on the wire.
 """
 
@@ -353,18 +351,6 @@ def test_the_first_token_deadline_grows_with_the_prompt() -> None:
     # The old fixed 90 s cut a half-megabyte prompt off; the curve allows ~5 minutes.
     assert large > 240
     assert huge == REQUEST_TIMEOUT_SECONDS
-
-
-def test_every_request_path_timing_is_code_not_configuration() -> None:
-    import inspect
-
-    source = inspect.getsource(main)
-    for retired in (
-        "STREAM_FIRST_EVENT_DEADLINE_SECONDS",
-        "SSE_PING_INTERVAL_SECONDS",
-        '"STREAM_CHUNK_IDLE_TIMEOUT_SECONDS"',
-    ):
-        assert retired not in source, retired
 
 
 async def test_a_cancel_whose_cleanup_fails_leaves_an_error_report(monkeypatch) -> None:

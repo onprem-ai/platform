@@ -12,7 +12,10 @@ dependencies = [
   "redis>=5.2,<7",
   "protobuf>=6.31,<8",
   "pydantic>=2.10,<3",
-  "uvicorn[standard]>=0.34,<1",
+  "uvicorn>=0.34,<1",
+  # Uvicorn selects these HTTP and event loop implementations at startup.
+  "httptools>=0.8,<1",
+  "uvloop>=0.22,<1; sys_platform != 'win32' and sys_platform != 'cygwin' and platform_python_implementation != 'PyPy'",
   "grpcio-status==1.83.1",
   "cryptography>=50,<51",
 ]

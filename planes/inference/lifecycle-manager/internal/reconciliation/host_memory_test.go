@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/containers"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/containerstats"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/hardware"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/knownerrors"
@@ -192,49 +191,6 @@ func TestReadProcessResidentMemoryFromAFabricatedProc(t *testing.T) {
 	}
 }
 
-// The OOMKilled Cause line says which memory ran out: no limit means the
-// machine's, a limit is named, and the machine's RAM and swap follow. What
-// could not be read is left out, never invented, and completing twice
-// changes nothing.
-func TestTheOOMKilledCauseSaysWhichMemoryRanOut(t *testing.T) {
-	headline := "The engine's container \"engine\" exited with code 137 while starting."
-	bare := headline + "\nCause: " + containers.OOMKilledCause
-	machine := machineMemoryReading{memory: hardware.MachineMemory{
-		AvailableBytes: 4 * gibByte / 10, TotalBytes: 616 * gibByte / 10, SwapFreeBytes: 0, SwapTotalBytes: 10 * gibByte,
-	}}
-	unreadable := machineMemoryReading{err: errors.New("could not read /proc/meminfo")}
-
-	cases := []struct {
-		name       string
-		message    string
-		limitBytes uint64
-		limitKnown bool
-		machine    machineMemoryReading
-		want       string
-	}{
-		{"no limit", bare, 0, true, machine, bare +
-			"; the container has no memory limit, so the machine's memory ran out" +
-			"; after the kill the machine had 0.40 of 61.60 GiB RAM available and 0.00 of 10.00 GiB swap free"},
-		{"a limit", bare + "\nCleanup: removed", 48 * gibByte, true, machine, bare +
-			"; the container's memory limit is 48.00 GiB" +
-			"; after the kill the machine had 0.40 of 61.60 GiB RAM available and 0.00 of 10.00 GiB swap free\nCleanup: removed"},
-		{"no swap", bare, 0, false, machineMemoryReading{memory: hardware.MachineMemory{AvailableBytes: gibByte, TotalBytes: 2 * gibByte}},
-			bare + "; after the kill the machine had 1.00 of 2.00 GiB RAM available and no swap"},
-		{"nothing readable", bare, 0, false, unreadable, bare},
-		{"limit only", bare, 0, true, unreadable, bare + "; the container has no memory limit, so the machine's memory ran out"},
-		{"not OOMKilled", headline + "\nCause: ValueError: bad", 0, true, machine, headline + "\nCause: ValueError: bad"},
-	}
-	for _, tc := range cases {
-		got := withOOMKilledFacts(tc.message, tc.limitBytes, tc.limitKnown, tc.machine)
-		if got != tc.want {
-			t.Fatalf("%s: message =\n%q\nwant\n%q", tc.name, got, tc.want)
-		}
-		if again := withOOMKilledFacts(got, tc.limitBytes, tc.limitKnown, tc.machine); again != got {
-			t.Fatalf("%s: completing twice changed the message to %q", tc.name, again)
-		}
-	}
-}
-
 // The container's memory limit comes from the plan's container the failure
 // names (the value the executor gave Docker as HostConfig.Memory); a
 // failure that names no container the plan holds knows no limit.
@@ -283,9 +239,8 @@ func TestAnOOMKilledFailureReportsTheMachinesMemory(t *testing.T) {
 		Name: "engine", State: containerStateExited, ExitCode: 137, OOMKilled: true,
 	}})
 	reconciler.failReplica(tracked, demotion.code, demotion.message, demotion.failureContext)
-	wantCause := "\nCause: " + containers.OOMKilledCause +
-		"; the container has no memory limit, so the machine's memory ran out" +
-		"; after the kill the machine had 0.40 of 61.60 GiB RAM available and 0.00 of 10.00 GiB swap free"
+	wantCause := "\nCause: Docker reports that the engine was killed for lack of RAM " +
+		"(the container has no memory limit; after the kill: 0.40 of 61.60 GiB available, swap 0.00 of 10.00 GiB free)"
 	if !strings.Contains(reportedMessage, wantCause) {
 		t.Fatalf("report message = %q, want the Cause %q", reportedMessage, wantCause)
 	}

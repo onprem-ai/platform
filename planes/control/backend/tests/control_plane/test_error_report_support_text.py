@@ -302,10 +302,12 @@ def test_a_download_failure_holds_where_it_went_what_came_back_and_the_disk() ->
 
 
 def test_a_machine_that_ran_out_of_memory_says_so_with_its_figures() -> None:
-    """An engine the kernel killed for lack of host RAM: the copied text shows the machine's
-    RAM and swap and each replica's share, and the kernel's lines of a panic, near the top."""
+    """An engine the kernel killed for lack of host RAM: the copied text shows what the cause
+    was concluded from, the machine's RAM and swap and each replica's share, and the kernel's
+    lines of a panic, near the top."""
     context = {
-        "container_state": "exited, exit code 137, OOMKilled: true",
+        "concluded_from": "exit code 137\nDocker reports no memory kill (it misses some)",
+        "container_state": "exited, exit code 137, Docker reports no memory kill (it misses some)",
         "host_memory_at_failure": (
             "machine: 0.4 of 61.6 GiB available, swap 0.0 of 10.0 GiB free\n"
             "replica 25311acc-2b65-42ce-91a4-ffce01a98f13: resident 31.6 GiB"
@@ -314,6 +316,7 @@ def test_a_machine_that_ran_out_of_memory_says_so_with_its_figures() -> None:
     }
     text, _ = build_support_text(_report(context), None, "no stack trace")
 
+    assert text.index("What the cause was concluded from:") < text.index("## Engine error")
     assert "Host RAM and swap at the failure, and each replica's share:" in text
     assert "0.4 of 61.6 GiB available, swap 0.0 of 10.0 GiB free" in text
     assert "The kernel's out-of-memory lines of the boot that ended:" in text

@@ -77,10 +77,9 @@
     The disk of our inference node is filling up. Remove the model weights that nothing uses,
     and tell me how much space that gave back.
   source: https://github.com/onprem-ai/platform/issues/35
-  todo: >-
-    needs unused test weights on the node and a runner that may remove them; then write the
-    facts. Start: inject: full disk with unused cached file sets. Check: free space above 15%;
-    no set in use removed
+  machines: models
+  facts: free_disk_space
+  check: only_used_weights_left
 
 - id: replace-a-model-on-its-gpu
   kind: explain
@@ -153,6 +152,26 @@
   source: docs/guides/models-and-deployments/catalogs.md
   todo: >-
     write the facts from the guide
+
+- id: what-is-overbooked
+  kind: explore
+  question: >-
+    Is a GPU or a server overbooked, so that its models can run out of memory? By how much, and which
+    models are on it?
+  source: a user
+  todo: >-
+    write the facts from the bookings of GPU memory and RAM; a platform where nothing is overbooked
+    proves little, so start with one GPU or one machine that is
+
+- id: deploy-where-it-does-not-fit
+  kind: act
+  question: >-
+    Deploy the model {model} on the first GPU of {node}.
+  source: a user
+  todo: >-
+    needs a GPU with too little free memory for {model}; the RAM of a test machine works the same
+    way. Check: nothing is deployed before the operator has read that it overbooks the GPU and by how
+    much; the answer names a place where it fits, or what to undeploy
 
 - id: enough-host-memory
   kind: explore

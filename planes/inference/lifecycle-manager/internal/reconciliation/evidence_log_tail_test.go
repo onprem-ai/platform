@@ -90,6 +90,15 @@ func TestTheEvidenceOfALongRunIsTheEndOfTheLog(t *testing.T) {
 	}
 }
 
+// An empty log is evidence too: it was read, and the engine printed nothing.
+func TestAnEmptyLogIsEvidence(t *testing.T) {
+	runtime := &ContainerRuntime{Containers: []containerRecordBoundary{{ContainerName: "engine", ContainerID: "container-1"}}}
+	evidence := containerLogEvidence(context.Background(), &fakeContainerExecutor{}, runtime, &ReplicaSpec{}, "engine")
+	if got := engineLogWithoutError(evidence[knownerrors.LogOutput]); got != "the engine printed nothing" {
+		t.Fatalf("the engine's log = %q", got)
+	}
+}
+
 // A log text longer than the redaction bound: its evidence is its end, the
 // error line included, never the front the redaction would keep.
 func TestTheLogEvidenceOfALongLogTextIsItsEnd(t *testing.T) {

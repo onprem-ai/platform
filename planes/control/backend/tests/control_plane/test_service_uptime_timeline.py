@@ -627,6 +627,38 @@ async def test_a_refused_restart_is_drawn_with_its_reason_and_error_report(harne
     ]
 
 
+async def test_a_redeploy_is_drawn_with_the_revisions_it_moved_between(harness) -> None:
+    client, _application, sessions = harness
+    now = datetime.now(UTC)
+    redeploy = _audit_record(
+        "inference-service.redeploy",
+        now - timedelta(hours=2),
+        parameters={
+            "deploy_profile_path": "rtx6k/qwen38-27b",
+            "previous_model_catalog_revision_id": "a" * 40,
+            "model_catalog_revision_id": "b" * 40,
+            "added_replicas": [
+                {"inference_service_replica_id": "replica-2", "inference_node_id": None, "gpu_uuids": []}
+            ],
+        },
+    )
+    scaled = _audit_record("inference-service.set-replicas", now - timedelta(hours=1), parameters={"model_catalog_revision_id": "b" * 40})
+    await _seed(sessions, [redeploy, scaled])
+
+    payload = (
+        await client.get("/api/v1/service-uptime/timeline", params={"days": 1})
+    ).json()
+
+    by_title = {event["title"]: event for event in payload["events"]}
+    assert by_title["Redeployed"]["message"] == (
+        "Redeployed: model qwen3.8-27b, by operator. "
+        f"From revision {'a' * 12} to {'b' * 12}."
+    )
+    (placement,) = by_title["Redeployed"]["audit"]["replicas"]
+    assert placement["inference_service_replica_id"] == "replica-2"
+    assert by_title["Replicas changed"]["message"] == "Replicas changed: model qwen3.8-27b, by operator."
+
+
 async def test_an_audit_record_without_a_model_and_other_actions_are_not_drawn(harness) -> None:
     client, _application, sessions = harness
     now = datetime.now(UTC)

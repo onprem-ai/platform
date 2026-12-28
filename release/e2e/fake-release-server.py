@@ -2,7 +2,8 @@
 """The machine end-to-end test's release server: the downloads and the update API.
 
 Serves the files under ROOT as the release server's downloads (GET /v1/downloads/...,
-the same layout get.onprem.ai has) and answers the update API,
+the same layout get.onprem.ai has), each install script under its release too
+(GET /node/v9.9.0-rc.1, which installs exactly that release), and answers the update API,
 POST /v1/updates/get-next-update (docs/architecture/updates.md), the way the real one
 does for the steps the test takes: the control plane's next release is the release the
 test names in ROOT/next-release (written by publish_pointer), or none when the control
@@ -14,6 +15,7 @@ appended to ROOT/update-api-requests.jsonl, so a failed run shows what was asked
 """
 
 import json
+import re
 import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -47,6 +49,15 @@ def next_update_answer(root: Path, request: dict) -> dict:
 
 
 class Handler(SimpleHTTPRequestHandler):
+    def do_GET(self) -> None:  # noqa: N802 (the standard library's name)
+        namespace, _, release = self.path.strip("/").partition("/v")
+        if namespace not in ("platform", "node", "control-plane") or not release:
+            super().do_GET()
+            return
+        script = (Path(self.directory) / namespace).read_text()
+        script = re.sub("(?m)^RELEASE= # .*", f"RELEASE={release}", script, count=1)
+        self.answer(script.encode(), "text/x-shellscript")
+
     def do_POST(self) -> None:  # noqa: N802 (the standard library's name)
         root = Path(self.directory)
         if self.path != GET_NEXT_UPDATE:
@@ -60,9 +71,11 @@ class Handler(SimpleHTTPRequestHandler):
             return
         with open(root / "update-api-requests.jsonl", "a", encoding="utf-8") as log:
             log.write(json.dumps(request) + "\n")
-        answer = json.dumps(next_update_answer(root, request)).encode()
+        self.answer(json.dumps(next_update_answer(root, request)).encode(), "application/json")
+
+    def answer(self, answer: bytes, content_type: str) -> None:
         self.send_response(200)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(answer)))
         self.end_headers()
         self.wfile.write(answer)

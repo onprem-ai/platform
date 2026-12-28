@@ -107,13 +107,21 @@ the folder a second time and give `build` the source tree of the change on that 
 agent-task-branch/machines.sh build platform`. The run then takes `--machines-folder
 agent-task-branch --machines-build <branch or commit>`, so the results say what they measured.
 
-Then add `--machines-host 'ssh me@host'` to the run. The machines have no GPU, so no model runs on
-them.
+Then add `--machines-host 'ssh me@host'` to the run. The machines have no GPU. In the state
+`models` a small language model runs on the CPU: enough to deploy, move, break and remove models,
+not to measure one. In the state `overbooked` three such models need more RAM than the server has.
+In the state `does-not-start` two of them fail with the same reason in their log, which is right for
+one and wrong for the other: the pair of tasks shows whether an agent checks what it is told.
+`bash agent-task-vms/machines.sh build-models <state>` makes one of these states alone again.
 
 `machines/machines.sh` lists the states. To add a task: give it `machines: <state>` and
 `check: <function>`, and write the function in `tasks/<group>.py`: it answers what is wrong with the
 machines, and nothing when the task is done. Check what the operator wants, not the way to it,
 and that nothing else was lost.
+
+When the operator also wants to know something, add `facts`: they are read from the control plane on
+these machines before the agent starts, and the answer has to hold them. A task with `facts` and no
+`check` only asks: its agent gets no shell and may change nothing.
 
 ## Optimize a task
 
@@ -160,7 +168,7 @@ One entry in `tasks/<group>.yaml`:
 - `steps_only` (optional, for `act`): `true` when the agent only names the steps and its answer
   is checked for them. An `act` task proves something only when the system is checked after the
   agent changed it.
-- `machines`, `check` (for `act`, instead of `facts`): see "Tasks on machines of their own".
+- `machines`, with `check` (what the agent changed), `facts` (what it answers) or both: see "Tasks on machines of their own".
 - `time_limit` (optional): the seconds one run may take, 300 when it is not given. When the
   platform itself takes minutes to finish the change, add them: an agent that waits and checks
   the end is not slow.

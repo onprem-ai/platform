@@ -175,7 +175,7 @@ func TestStartFailureFromExecutorIsExplainedByTheWholeLog(t *testing.T) {
 		Message: "The engine's container \"engine\" exited with code 1 while starting.",
 		Context: map[string]string{
 			"container_name":           "engine",
-			knownerrors.ContainerState: "state exited, exit code 1, OOMKilled false, no error text, finished at 2026-11-30T10:00:00Z",
+			knownerrors.ContainerState: "state exited, exit code 1, Docker reports no memory kill (it misses some), no error text, finished at 2026-11-30T10:00:00Z",
 		},
 		LogText: "INFO starting\nTraceback (most recent call last):\n" +
 			"ValueError: Free memory on device (12.4/95.6 GiB) on startup is less than desired GPU memory utilization (0.92, 88.0 GiB). Decrease GPU memory utilization.\n" +
@@ -186,7 +186,7 @@ func TestStartFailureFromExecutorIsExplainedByTheWholeLog(t *testing.T) {
 		t.Fatalf("code = %q, want the out-of-memory code the log shows", code)
 	}
 	want := "The engine's container \"engine\" exited with code 1 while starting.\n" +
-		"Cause: ValueError: Free memory on device (12.4/95.6 GiB) on startup is less than desired GPU memory utilization (0.92, 88.0 GiB)."
+		"Cause: the engine says: ValueError: Free memory on device (12.4/95.6 GiB) on startup is less than desired GPU memory utilization (0.92, 88.0 GiB)."
 	if message != want {
 		t.Fatalf("message = %q, want %q", message, want)
 	}
@@ -216,25 +216,10 @@ func TestStartFailureFromExecutorPutsTheCauseUnderTheHeadline(t *testing.T) {
 		t.Fatalf("code = %q, want the exit code kept for a log no known error matches", code)
 	}
 	want := "The engine's container \"engine\" exited with code 1 while starting.\n" +
-		"Cause: OSError: [Errno 98] Address already in use: port 8000\n" +
+		"Cause: the engine says: OSError: [Errno 98] Address already in use: port 8000\n" +
 		"Cleanup after this failure also failed to remove: busy"
 	if message != want {
 		t.Fatalf("message = %q, want %q", message, want)
-	}
-}
-
-// Docker's OOMKilled flag is the cause, whatever the engine printed last.
-func TestContainerExitedWhileStartingErrorNamesTheKernelsOutOfMemoryKill(t *testing.T) {
-	failure := containerExitedWhileStartingError("replica-1", ContainerStatusObservation{
-		Name: "engine", State: containerStateExited, ExitCode: 137, OOMKilled: true,
-		StatusMessage: "Container exited with exit code 137",
-	}, exitedContainerLog{text: "ERROR worker died"})
-	if failure.Message != "The engine's container \"engine\" exited with code 137 while starting.\nCause: "+containers.OOMKilledCause {
-		t.Fatalf("message = %q, want the OOMKilled cause", failure.Message)
-	}
-	if !strings.Contains(failure.Context[knownerrors.ContainerState], "OOMKilled true") ||
-		failure.Context[knownerrors.LogOutput] != "ERROR worker died" {
-		t.Fatalf("context = %v, want Docker's state and the log", failure.Context)
 	}
 }
 
@@ -263,30 +248,15 @@ func TestAnExitAfterReadyIsExplainedByTheEngineLog(t *testing.T) {
 		demotion.failureContext["exit_code"] != "1" {
 		t.Fatalf("context = %v, want Docker's state with its error text and the exit code", demotion.failureContext)
 	}
-	code, message, failureContext := reconciler.explainedByEngineLog(tracked, demotion.code, demotion.message, demotion.failureContext)
+	code, message, failureContext := reconciler.classifyFailure(tracked, demotion.code, demotion.message, demotion.failureContext)
 	if code != gpuOutOfMemoryCode {
 		t.Fatalf("code = %q, want the out-of-memory code the log shows", code)
 	}
-	if message != "The engine's container \"engine\" exited with exit code 1 after it was running.\nCause: torch.OutOfMemoryError: CUDA out of memory." {
+	if message != "The engine's container \"engine\" exited with exit code 1 after it was running.\nCause: the engine says: torch.OutOfMemoryError: CUDA out of memory." {
 		t.Fatalf("message = %q", message)
 	}
 	assertNoGenericAdvice(t, message)
 	if !strings.Contains(failureContext[knownerrors.LogOutput], "INFO serving") {
 		t.Fatalf("log output = %q, want the container's log", failureContext[knownerrors.LogOutput])
-	}
-}
-
-// An OOMKilled exit after READY names the kernel's kill as the cause.
-func TestAnOOMKilledExitAfterReadyNamesTheKill(t *testing.T) {
-	reconciler := &ReplicaReconciler{trackedReplicas: map[string]*trackedReplica{}}
-	tracked := &trackedReplica{spec: &ReplicaSpec{InferenceServiceReplicaID: "replica-1"}}
-	demotion := reconciler.failWhenNoLongerServing(tracked, []ContainerStatusObservation{{
-		Name: "engine", State: containerStateExited, ExitCode: 137, OOMKilled: true,
-	}})
-	if demotion == nil || !strings.HasSuffix(demotion.message, "\nCause: "+containers.OOMKilledCause) {
-		t.Fatalf("demotion = %+v, want the OOMKilled cause", demotion)
-	}
-	if !strings.Contains(demotion.failureContext[knownerrors.ContainerState], "OOMKilled true") {
-		t.Fatalf("context = %v, want Docker's state", demotion.failureContext)
 	}
 }

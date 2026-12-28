@@ -13,11 +13,12 @@ from httpx import ASGITransport, AsyncClient
 from control_plane.auth import require_user
 from control_plane.database import get_session
 from control_plane.service_uptime import (
-    ServiceUptimeDay,
     ServiceUptimeModel,
     ServiceUptimeResponse,
-    ServiceUptimeSegment,
     ServiceUptimeSurface,
+    SurfaceStarts,
+    UptimePeriod,
+    _periods_not_operational,
     router as uptime_router,
 )
 from control_plane.service_uptime_agent_reads import (
@@ -32,6 +33,8 @@ from control_plane.service_uptime_timeline import (
     TimelineEvent,
     router as timeline_router,
 )
+from control_plane.smoke_test_checks import SmokeTestCheck
+from control_plane.smoke_test_reasons import REASON_DEPLOYING
 
 from tests.control_plane.accounts import operator
 from tests.control_plane.smoke_test_series_fake import FakeCheck, FakeSmokeTestMetricsStore
@@ -109,19 +112,17 @@ async def test_the_overview_states_the_page_s_facts(uptime_api) -> None:
     assert row == {name: model[name] for name in row}
     assert short["uptime_percent"] == surface["uptime_percent"]
     segments = [segment for day in surface["days"] for segment in day["segments"]]
-    troubled = [each for each in segments if each["status"] not in ("operational", "not_deployed")]
-    periods = short["periods_not_operational"]
-    assert troubled and short["period_count"] == len(periods)
-    for name in ("checks", "passed"):
-        assert sum(period[name] for period in periods) == sum(each[name] for each in troubled)
-    # Every failed check lies inside a period, and the periods come newest first.
-    starts = [datetime.fromisoformat(period["started_at"]) for period in periods]
-    assert starts == sorted(starts, reverse=True)
-    failed_at = datetime.now(UTC) - timedelta(minutes=150)
-    assert any(
-        datetime.fromisoformat(each["started_at"]) <= failed_at < datetime.fromisoformat(each["ended_at"])
-        for each in periods
+    failed = sum(segment["checks"] - segment["passed"] for segment in segments)
+    # One outage is one period, however many of the page's segments it touches, and its
+    # moments are those of the test requests.
+    (period,) = short["periods_not_operational"]
+    assert (period["status"], period["failed_checks"], short["period_count"]) == ("outage", failed, 1)
+    first, last, passed = (
+        datetime.fromisoformat(period[name])
+        for name in ("first_seen_at", "last_seen_at", "passed_again_at")
     )
+    assert (last - first, passed - last) == (timedelta(minutes=55), timedelta(minutes=5))
+    assert "periods_not_operational" not in surface
 
 
 async def test_a_model_without_checks_is_refused_with_the_models(uptime_api) -> None:
@@ -170,34 +171,39 @@ async def test_a_window_the_page_does_not_have_is_refused(uptime_api) -> None:
     assert lost.status_code == 422 and "without a cursor" in lost.json()["detail"]
 
 
-def test_the_periods_join_neighbouring_segments_across_midnight() -> None:
-    def day(date: str, start: int, *statuses: str) -> ServiceUptimeDay:
-        return ServiceUptimeDay(
-            date=date,
-            start_segment=start,
-            segments=[
-                ServiceUptimeSegment(status=status, uptime_percent=None, average_latency_ms=None,
-                                     checks=2, passed=0, maintenance_checks=0, message=None)
-                for status in statuses
-            ],
+def test_a_period_ends_where_the_test_requests_say_so() -> None:
+    start = datetime(2026, 11, 9, 23, 58, tzinfo=UTC)
+
+    def check(minute: int, ok: bool, service: str = "service-a", reason: str | None = None) -> SmokeTestCheck:
+        return SmokeTestCheck(
+            checked_at=start + timedelta(minutes=minute), inference_service_id=service,
+            routing_model_id=MODEL, request_target="declared:/v1/chat/completions",
+            ok=ok, reason=reason, latency_ms=None, status_code=None,
         )
 
-    full = _response(
-        1,
-        [day("2026-11-09", 46, "operational", "outage"), day("2026-11-10", 0, "outage", "disrupted")],
-        timezone="Europe/Berlin",
-    )
-    (surface,) = uptime_overview(full).models[0].surfaces
-    assert [
-        (period.status, period.started_at.isoformat(), period.ended_at.isoformat(), period.checks)
-        for period in surface.periods_not_operational
-    ] == [
-        ("disrupted", "2026-11-09T23:30:00+00:00", "2026-11-10T00:00:00+00:00", 2),
-        ("outage", "2026-11-09T22:30:00+00:00", "2026-11-09T23:30:00+00:00", 4),
+    checks = [
+        check(0, True), check(1, False), check(2, False), check(3, False), check(4, True),
+        # Not sent while the model deploys, then sent and failed.
+        check(5, False, reason=REASON_DEPLOYING), check(6, False),
+        # Another service, then nobody checked for an hour.
+        check(7, False, "service-b"), check(67, False, "service-b"),
     ]
+    passes = [each.checked_at for each in checks if each.ok]
+    periods = _periods_not_operational(
+        checks[::-1], [], SurfaceStarts(starts=[], passes=passes), lambda _moment: False
+    )
+    minutes = [
+        tuple(
+            None if moment is None else int((moment - start).total_seconds() / 60)
+            for moment in (period.first_seen_at, period.last_seen_at, period.passed_again_at)
+        )
+        for period in periods
+    ]
+    assert minutes == [(1, 3, 4), (5, 5, None), (6, 6, None), (7, 7, None), (67, 67, None)]
+    assert [period.status for period in periods] == ["outage", "deploying", "outage", "outage", "outage"]
 
 
-def _response(models: int, days: list[ServiceUptimeDay], timezone: str = "UTC") -> ServiceUptimeResponse:
+def _response(models: int, periods: list[UptimePeriod]) -> ServiceUptimeResponse:
     return ServiceUptimeResponse(
         models=[
             ServiceUptimeModel(
@@ -212,7 +218,8 @@ def _response(models: int, days: list[ServiceUptimeDay], timezone: str = "UTC") 
                 surfaces=[
                     ServiceUptimeSurface(
                         request_target="declared:/v1/chat/completions",
-                        label="Chat", sublabel="", uptime_percent=99.99, days=days,
+                        label="Chat", sublabel="", uptime_percent=99.99, days=[],
+                        periods_not_operational=periods,
                     )
                 ],
                 latency_days=[],
@@ -220,23 +227,19 @@ def _response(models: int, days: list[ServiceUptimeDay], timezone: str = "UTC") 
         ]
         * models,
         segment_minutes=30,
-        timezone=timezone,
+        timezone="UTC",
         kv_cache_capacity_unavailable_reason=None,
         maintenance_unavailable_reason=None,
     )
 
 
 def test_the_default_answers_stay_short_with_heavy_records() -> None:
-    segments = [
-        ServiceUptimeSegment(status=status, uptime_percent=50.0, average_latency_ms=100.0,
-                             checks=6, passed=3, maintenance_checks=0, message="m" * 1000)
-        for status in ("outage", "operational") * 24
-    ]
-    days = [
-        ServiceUptimeDay(date=f"2026-11-0{index}", start_segment=0, segments=segments)
-        for index in range(1, 5)
-    ]
-    overview = uptime_overview(_response(30, days))
+    moment = datetime(2026, 11, 9, 11, 32, 7, 123000, tzinfo=UTC)
+    period = UptimePeriod(
+        status="maintenance", first_seen_at=moment, last_seen_at=moment, passed_again_at=moment,
+        failed_checks=1000, message="m" * 1000,
+    )
+    overview = uptime_overview(_response(30, [period] * 100))
     assert overview.total == 30
     assert len(overview.model_dump_json()) <= MAXIMUM_DEFAULT_ANSWER_CHARACTERS
 

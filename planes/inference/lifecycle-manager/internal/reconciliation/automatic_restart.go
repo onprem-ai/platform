@@ -254,11 +254,8 @@ func (r *ReplicaReconciler) failInStreak(tracked *trackedReplica, code, message 
 		return false
 	}
 	// The failure is classified before the streak groups it by its cause and
-	// before the restart note decorates it: the engine's log refines a
-	// container exit (the out-of-memory code and its cause), and an OOMKilled
-	// Cause line gets the machine's memory, which needs the bare line.
-	machine := readMachineMemoryNow()
-	code, message, failureContext = r.classifyFailure(tracked, code, message, failureContext, machine)
+	// before the restart note decorates it.
+	code, message, failureContext = r.classifyFailure(tracked, code, message, failureContext)
 	now := r.clock().Now()
 	cause := streakCause(code, message)
 	r.mu.Lock()
@@ -274,7 +271,7 @@ func (r *ReplicaReconciler) failInStreak(tracked *trackedReplica, code, message 
 		full = strings.TrimSpace(note) + " Why it stopped: " + full
 	}
 	if reportID != "" {
-		r.failClassifiedReplica(tracked, code, full, failureContext, machine, reportID)
+		r.failClassifiedReplica(tracked, code, full, failureContext, reportID)
 		r.mu.Lock()
 		streak.errorReportID = reportID
 		r.mu.Unlock()
@@ -287,7 +284,7 @@ func (r *ReplicaReconciler) failInStreak(tracked *trackedReplica, code, message 
 		}
 		failureContext[previousErrorReportIDContextKey] = previousReportID
 	}
-	r.failClassifiedReplica(tracked, code, full, failureContext, machine, "")
+	r.failClassifiedReplica(tracked, code, full, failureContext, "")
 	r.mu.Lock()
 	if tracked.err != nil {
 		streak.rememberReport(cause, tracked.err.Context[errorReportIDContextKey])

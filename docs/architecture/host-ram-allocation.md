@@ -147,7 +147,7 @@ lifecycle manager creates every replica container with `OomScoreAdj` 1000, the h
 processes (the lifecycle manager, the container engine, a control plane on the same
 machine) keep 0 or lower. The kernel therefore stops a replica first, and among several
 replicas the one holding the most memory; the replica fails with an error the node
-reports (`OOMKilled`), and the machine keeps running.
+reports ("Not enough RAM"), and the machine keeps running.
 
 - Raising a score needs no privilege. The node's container admission check
   (`planes/inference/container-admission-control/admission.go`) admits `OomScoreAdj` only

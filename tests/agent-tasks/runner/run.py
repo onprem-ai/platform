@@ -73,13 +73,16 @@ def load_tasks() -> list[Task]:
             if entry.get("later") and entry.get("todo"):
                 raise SystemExit(f"{file.name}: {entry['id']}: later and todo exclude each other")
             waits = entry.get("later") or entry.get("todo")
-            if ("machines" in entry) != ("check" in entry) or ("facts" in entry and "check" in entry):
+            if "check" in entry and "machines" not in entry:
+                raise SystemExit(f"{file.name}: {entry['id']}: a check needs machines")
+            names = [entry[key] for key in ("facts", "check") if key in entry]
+            if not names and not waits:
                 raise SystemExit(f"{file.name}: {entry['id']}: give facts, or machines and check")
-            name = entry.get("facts") or entry.get("check")
-            if name or not waits:
-                if not callable(getattr(module, name or "", None)):
+            for name in names:
+                if not callable(getattr(module, name, None)):
                     raise SystemExit(f"{file.name}: {entry['id']}: {file.stem}.py has no {name!r}")
-                entry["check_id"] = checks.check_id(file.stem, name, entry.get("machines"))
+            if names:
+                entry["check_id"] = checks.check_id(file.stem, names, entry.get("machines"))
             optimized = tuple(Optimization(**one) for one in entry.get("optimized", ()))
             changed = {"allowed_changes": allowed, "optimized": optimized}
             tasks.append(Task(**{**entry, **changed}, group=file.stem))
@@ -122,11 +125,12 @@ def _prepare(target: Target, task: Task, days: list[dt.date]) -> Ready | str:
 def _run_on_machines(
     host: list[str], folder_there: str, target: Target, ready: Ready, agent: str, folder: Path, limit: int
 ) -> Run:
-    """The agent changes machines of its own, and the machines are checked, not the answer."""
+    """The agent works on machines of its own. With a check it may change everything there, and the
+    machines are checked; with facts, its answer is."""
     folder.mkdir(parents=True)
     client, model = agent.split(":", 1)
     task = ready.task
-    question = ready.question + MACHINES_SUFFIX
+    question = ready.question + (MACHINES_SUFFIX if task.check else SUFFIX)
     answer, tokens, seconds, platform = "", 0, float(limit), ""
     relay = None
     try:
@@ -134,11 +138,12 @@ def _run_on_machines(
             own = machines.target(target)
             platform = own.version()
             before = facts_before(own)
+            facts = _facts(own, task, ready.day).facts if task.facts else []
 
             def shell(arguments: dict[str, Any]) -> dict[str, Any]:
                 return report(*machines.shell(str(arguments.get("machine")), str(arguments.get("command"))))
 
-            relay = Relay(own, extra_tools={"shell": ExtraTool(SHELL_TOOL, shell)})
+            relay = Relay(own, extra_tools={"shell": ExtraTool(SHELL_TOOL, shell)} if task.check else {})
             late = False
             try:
                 with relay as address:
@@ -146,10 +151,13 @@ def _run_on_machines(
                 answer, tokens, seconds = reply.answer, reply.tokens, reply.seconds
             except subprocess.TimeoutExpired:
                 late = True
-            reasons = getattr(checks.load(task.group), task.check or "")(machines, own, before)
+            reasons = getattr(checks.load(task.group), task.check)(machines, own, before) if task.check else []
             if late:
                 reasons.insert(0, f"not finished within {limit} seconds")
             verdict = "wrong" if reasons else "right"
+            if not late:
+                graded, more = grade(answer, facts)
+                verdict, reasons = "wrong" if reasons else graded, reasons + more
             if machines.lost:
                 verdict, reasons = "no answer", [machines.lost]
             elif not relay.calls:

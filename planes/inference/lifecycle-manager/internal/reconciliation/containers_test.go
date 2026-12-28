@@ -16,6 +16,8 @@ import (
 
 // fakeContainerExecutor simulates the Docker lifecycle for tests.
 type fakeContainerExecutor struct {
+	// events is what Docker answers for any container and window.
+	events         []containers.RuntimeEvent
 	mu             sync.Mutex
 	running        bool
 	started        []*ReplicaSpec
@@ -309,6 +311,10 @@ func (f *fakeContainerExecutor) ReadContainerLogs(ctx context.Context, container
 		}
 	}
 	return lines, nil
+}
+
+func (f *fakeContainerExecutor) ContainerEvents(context.Context, string, time.Time, time.Time) ([]containers.RuntimeEvent, error) {
+	return f.events, nil
 }
 
 func (f *fakeContainerExecutor) ReadContainerLogTail(ctx context.Context, containerID string, lineCount int) ([]containers.LogLine, error) {
@@ -695,7 +701,7 @@ func TestAContainerThatExitsDuringModelLoadingFailsWithinOnePoll(t *testing.T) {
 	if quote := failedStatuses[0].Error.Context[knownerrors.LogOutput]; !strings.Contains(quote, "MemoryError: cannot allocate 83.58 GiB") {
 		t.Fatalf("log output = %q, want the engine's last lines", quote)
 	}
-	if !strings.Contains(failedStatuses[0].StatusMessage, "Cause: python: MemoryError: cannot allocate 83.58 GiB") {
+	if !strings.Contains(failedStatuses[0].StatusMessage, "Cause: the engine says: python: MemoryError: cannot allocate 83.58 GiB") {
 		t.Fatalf("status line = %q, want the cause line", failedStatuses[0].StatusMessage)
 	}
 	if strings.Count(failedStatuses[0].StatusMessage, "\n") > 1 {

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/knownerrors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -37,16 +38,17 @@ const (
 	stopFailedCode           = "inference-service-replica-stop-timeout"
 )
 
-// OOMKilledCause is the Cause line of a container the kernel killed for
-// running out of memory: Docker's OOMKilled flag says so, whatever the
-// engine printed. It does not say whose memory ran out: the replica's
-// failure completes the line with the container's memory limit and the
-// machine's RAM and swap (reconciliation's withOOMKilledFacts).
-const OOMKilledCause = "the kernel stopped the container for lack of memory (OOMKilled)"
+// Docker's OOMKilled mark in words. It is Docker's conclusion, not an
+// observation, and Docker misses kills: of 20 containers the kernel killed at
+// their memory limit, two at a time, it marked 7.
+const (
+	DockerReportsMemoryKill   = "Docker reports a memory kill"
+	DockerReportsNoMemoryKill = "Docker reports no memory kill (it misses some)"
+)
 
 // ExecutorError is a replica operation failure; Code is stable, Message
 // complete and sanitized, Context the identifiers an operator needs: for a
-// container that did not start, its name, exit code and Docker's own state
+// container that did not start, its name, id, exit code and Docker's own state
 // of it (container_state).
 type ExecutorError struct {
 	Code    string
@@ -162,6 +164,7 @@ func (e *Executor) Start(
 				&ExecutorError{
 					Code:    ContainerStartFailedCode,
 					Message: fmt.Sprintf("Inference service replica %q: Docker refused to start container %q: %s", replicaID, containerPlan.containerName, err.Error()),
+					Context: map[string]string{"container_name": containerPlan.containerName, "container_id": containerID},
 				})
 		}
 
@@ -201,6 +204,7 @@ func (e *Executor) waitUntilRunning(
 				return ContainerInspection{}, &ExecutorError{
 					Code:    containerExitedCode,
 					Message: fmt.Sprintf("Container %q no longer exists in Docker during start", containerName),
+					Context: map[string]string{"container_name": containerName, "container_id": containerID},
 				}
 			}
 			return ContainerInspection{}, &ExecutorError{
@@ -263,10 +267,10 @@ func (e *Executor) waitUntilRunning(
 }
 
 // startFailure is the failure of a container that did not start: the
-// headline, then the Cause line when the executor knows it (Docker's
-// OOMKilled flag, the timeout's final state; otherwise the replica's failure
-// takes it from the engine's error line), the container's name, exit code
-// and Docker's own state of it in the context, and its whole log in LogText
+// headline, then the Cause line when the executor knows it (the timeout's
+// final state; otherwise the replica's failure concludes it from the
+// evidence), the container's name, id, exit code and Docker's own state of it
+// in the context, and its whole log in LogText
 // for the replica's failure to build its evidence from. A log that could not
 // be read, or that is empty, says so in log_output -- never a stand-in shown
 // as if the container had printed it.
@@ -276,13 +280,11 @@ func (e *Executor) startFailure(
 ) *ExecutorError {
 	failureContext := map[string]string{
 		"container_name":           containerName,
+		"container_id":             containerID,
 		knownerrors.ContainerState: ContainerStateText(containerStateFactsOf(inspect)),
 	}
 	if inspect.ExitCode != nil {
 		failureContext["exit_code"] = fmt.Sprintf("%d", *inspect.ExitCode)
-	}
-	if boolField(inspect.state(), "OOMKilled") {
-		cause = OOMKilledCause
 	}
 	message := headline
 	if cause != "" {
@@ -335,7 +337,11 @@ func ContainerStateText(facts ContainerStateFacts) string {
 	} else {
 		parts = append(parts, "exit code not reported")
 	}
-	parts = append(parts, fmt.Sprintf("OOMKilled %t", facts.OOMKilled))
+	if facts.OOMKilled {
+		parts = append(parts, DockerReportsMemoryKill)
+	} else {
+		parts = append(parts, DockerReportsNoMemoryKill)
+	}
 	if facts.Error != "" {
 		parts = append(parts, fmt.Sprintf("error %q", facts.Error))
 	} else {
@@ -607,6 +613,24 @@ func (e *Executor) ReadContainerLogTail(ctx context.Context, containerID string,
 		}
 	}
 	return windowLogLines(lines, logWindowBytes), nil
+}
+
+// ContainerEvents returns Docker's own events for one container in a closed
+// window, without the exec events of its health check. Docker answers for a
+// removed container too, and keeps only its newest events.
+func (e *Executor) ContainerEvents(ctx context.Context, containerID string, since, until time.Time) ([]RuntimeEvent, error) {
+	// The window's end is exclusive and in whole seconds: one second more
+	// holds the event that has just happened.
+	events, err := e.client.DaemonEvents(ctx, since.Unix(), until.Unix()+1)
+	if err != nil {
+		return nil, &ExecutorError{
+			Code:    DockerCallFailedCode,
+			Message: fmt.Sprintf("Could not read Docker's events for container %s: %s", containerID, err.Error()),
+		}
+	}
+	return slices.DeleteFunc(events, func(event RuntimeEvent) bool {
+		return event.ActorID != containerID || strings.HasPrefix(event.Action, "exec_")
+	}), nil
 }
 
 // windowLogLines keeps the newest lines whose combined text fits the byte

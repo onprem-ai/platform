@@ -102,7 +102,8 @@ func TestFailureEvidenceFillsEveryKeyTheCodeNames(t *testing.T) {
 			return []domain.ComputeDevice{{ComputeDeviceID: gpu}},
 				[]domain.ComputeDeviceTelemetry{{ComputeDeviceID: gpu, MemoryUsedBytes: &used, MemoryCapacityBytes: &total}}, nil
 		},
-		trackedReplicas: map[string]*trackedReplica{},
+		trackedReplicas:   map[string]*trackedReplica{},
+		containerExecutor: &fakeContainerExecutor{containerState: containerStateExited},
 	}
 	spec := &ReplicaSpec{
 		InferenceServiceReplicaID: "replica-failed",
@@ -111,7 +112,8 @@ func TestFailureEvidenceFillsEveryKeyTheCodeNames(t *testing.T) {
 			Name: "inference", ModelImageID: "vllm", Command: []string{"vllm", "serve", "/models/model"},
 		}}},
 	}
-	failed := &trackedReplica{spec: spec, pinnedImageReferences: map[string]string{"vllm": "vllm/vllm-openai@sha256:aaaa"}}
+	runtime := &ContainerRuntime{Containers: []containerRecordBoundary{{ContainerName: "inference", ContainerID: "container-1"}}}
+	failed := &trackedReplica{spec: spec, runtime: runtime, pinnedImageReferences: map[string]string{"vllm": "vllm/vllm-openai@sha256:aaaa"}}
 	neighbour := &trackedReplica{spec: &ReplicaSpec{InferenceServiceReplicaID: "replica-neighbour", GPU: gpuRequest{GPUUUIDs: []string{gpu}}}, phase: PhaseReady}
 	reconciler.trackedReplicas["replica-failed"] = failed
 	reconciler.trackedReplicas["replica-neighbour"] = neighbour
@@ -165,7 +167,7 @@ func TestAStartFailureIsRebuiltFromTheWholeLog(t *testing.T) {
 	if !strings.HasPrefix(failure.Context[knownerrors.LogOutput], "INFO vLLM API server starting") {
 		t.Fatalf("log tail = %q, want it to start at the log's first line", failure.Context[knownerrors.LogOutput])
 	}
-	if failure.Message != "The engine failed while loading the model.\nCause: ValueError: Free memory on device (12.4/95.6 GiB) on startup is less than desired GPU memory utilization (0.92, 88.0 GiB)." {
+	if failure.Message != "The engine failed while loading the model.\nCause: the engine says: ValueError: Free memory on device (12.4/95.6 GiB) on startup is less than desired GPU memory utilization (0.92, 88.0 GiB)." {
 		t.Fatalf("message = %q", failure.Message)
 	}
 }
@@ -178,7 +180,7 @@ func TestCauseSentenceStopsBeforeTheEnginesAdvice(t *testing.T) {
 		"RuntimeError: CUDA error: out of memory":  "RuntimeError: CUDA error: out of memory",
 		"ValueError: max_model_len 1.5e5 too big.": "ValueError: max_model_len 1.5e5 too big.",
 	} {
-		if got := causeSentence(line); got != want {
+		if got := causeSentence(line); got != engineSays+want {
 			t.Fatalf("causeSentence(%q) = %q, want %q", line, got, want)
 		}
 	}
@@ -240,7 +242,7 @@ func TestFailureEvidenceReadsDockersStateOfTheFailedContainer(t *testing.T) {
 		}},
 	}
 	evidence := reconciler.failureEvidence(tracked, containerExitedCode, map[string]string{"container_name": "engine"})
-	want := "engine: state CONTAINER_STATE_EXITED, exit code 137, OOMKilled false, no error text, not finished"
+	want := "engine: state CONTAINER_STATE_EXITED, exit code 137, Docker reports no memory kill (it misses some), no error text, not finished"
 	if evidence[knownerrors.ContainerState] != want {
 		t.Fatalf("container_state = %q, want %q", evidence[knownerrors.ContainerState], want)
 	}

@@ -164,6 +164,24 @@ public API consumers.
 - Add regression tests that assert actionable detail survives every error
   boundary and that secrets remain redacted.
 
+## Non-negotiable: evidence and conclusions are separate
+
+Evidence is what was observed: a line of the kernel's log, an exit code, a measured
+value. A conclusion is what somebody concluded from it: the cause we name, Docker's
+`OOMKilled`, a status such as READY or offline. A conclusion can be wrong, ours too, so
+whoever reads it must be able to question it. One line can hold both: that the engine
+printed "out of memory" is evidence, that memory ran out is the engine's conclusion.
+
+- Collect evidence by what happened (an engine ended), before any conclusion. Never
+  let the suspected cause decide what is collected.
+- A conclusion names who concluded it, the evidence it rests on and what it assumes.
+- Pass on another program's conclusion as that program's conclusion, never as
+  evidence. "Not seen" is never written as "did not happen".
+- Show evidence that contradicts the conclusion. Name what was not read, and why.
+- "The cause is unknown" is a right answer. A guess written as a fact is a defect.
+
+Why, with an example: `docs/proposals/agent-first.md` (Evidence and conclusions).
+
 ## Non-negotiable error classification
 
 Every failure an operator can see is either expected or unexpected, and the
@@ -763,6 +781,8 @@ later; it always does.
 | The control plane measuring one deployed replica with the load generator; performance figures, plus an accuracy figure from a full pass | replica benchmark | benchmark job, perf run |
 | An accuracy benchmark of a model working as an agent (suites `coding`, `office`), run outside the platform; its file ends in `agentbench-<suite>.yaml` | agentic benchmark | agentbench, quality benchmark |
 | A container that runs once next to one replica, on its inference node | replica job | task, one-off container |
+| What was observed at a failure: a log line, an exit code, a measured value | evidence | proof, hint |
+| What somebody (the platform, Docker, an engine, a person) concluded from evidence, such as a cause | conclusion | verdict, fact |
 
 Some of these are internal vocabulary and must never reach an operator. `lifecycle
 manager`, `management stream`, and `compute device` are engineering terms; in UI

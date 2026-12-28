@@ -9,7 +9,6 @@ what happened: the page's events in short rows, filtered. Both read what the pag
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Literal
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -24,7 +23,7 @@ from control_plane.service_uptime import (
     SEGMENT_MINUTES_BY_DAYS,
     ServiceUptimeModel,
     ServiceUptimeResponse,
-    ServiceUptimeSurface,
+    UptimePeriod,
     service_uptime_daily,
 )
 from control_plane.service_uptime_timeline import TimelineEvent, service_uptime_timeline
@@ -34,32 +33,18 @@ router = APIRouter(prefix="/api/v1/service-uptime", tags=["service uptime"])
 _STRICT = ConfigDict(extra="forbid", strict=True)
 
 OVERVIEW_MODELS = 8
-#: The newest periods a surface carries; all of them when one model is asked for.
-OVERVIEW_PERIODS = 3
+#: The newest periods a surface carries, and when one model is asked for.
+OVERVIEW_PERIODS = 2
+OVERVIEW_PERIODS_OF_ONE_MODEL = 50
 EVENTS_DEFAULT_LIMIT = 12
 EVENTS_MAXIMUM_LIMIT = 100
 MESSAGE_CHARACTERS = 140
-#: The segment statuses that are no period of trouble: it was up, or it was not there.
-_UNEVENTFUL = frozenset({"operational", "not_deployed"})
 
 
 def _cropped(text: str | None) -> str | None:
     if text is None or len(text) <= MESSAGE_CHARACTERS:
         return text
     return f"{text[: MESSAGE_CHARACTERS - 1].rstrip()}…"
-
-
-class UptimePeriod(BaseModel):
-    """Neighbouring segments of one status, exact to the segment (``segment_minutes``)."""
-
-    model_config = _STRICT
-
-    status: str
-    started_at: datetime
-    ended_at: datetime
-    checks: int
-    passed: int
-    message: str | None
 
 
 class UptimeOverviewSurface(BaseModel):
@@ -90,48 +75,13 @@ class UptimeOverviewResponse(BaseModel):
     #: Those that need attention first, models no longer deployed last.
     models: list[UptimeOverviewModel]
     total: int
-    segment_minutes: int
     #: Sources that could not be read, so facts above may be missing.
     unavailable_reasons: list[str]
-
-
-def _periods(
-    surface: ServiceUptimeSurface, segment_minutes: int, timezone: ZoneInfo
-) -> list[UptimePeriod]:
-    periods: list[UptimePeriod] = []
-    previous: str | None = None
-    for day in surface.days:
-        midnight = datetime.fromisoformat(day.date).replace(tzinfo=timezone)
-        for index, segment in enumerate(day.segments, start=day.start_segment):
-            if segment.status not in _UNEVENTFUL:
-                # Wall-clock arithmetic, as the grid's slots are counted.
-                started_at = midnight + timedelta(minutes=index * segment_minutes)
-                ended_at = (started_at + timedelta(minutes=segment_minutes)).astimezone(UTC)
-                if segment.status == previous:
-                    last = periods[-1]
-                    last.ended_at = ended_at
-                    last.checks += segment.checks
-                    last.passed += segment.passed
-                    last.message = _cropped(segment.message) or last.message
-                else:
-                    periods.append(
-                        UptimePeriod(
-                            status=segment.status,
-                            started_at=started_at.astimezone(UTC),
-                            ended_at=ended_at,
-                            checks=segment.checks,
-                            passed=segment.passed,
-                            message=_cropped(segment.message),
-                        )
-                    )
-            previous = segment.status
-    return periods[::-1]
 
 
 def uptime_overview(
     full: ServiceUptimeResponse, routing_model_id: str | None = None
 ) -> UptimeOverviewResponse:
-    timezone = ZoneInfo(full.timezone)
     models = [
         model
         for model in full.models
@@ -141,15 +91,17 @@ def uptime_overview(
     def row(model: ServiceUptimeModel) -> UptimeOverviewModel:
         surfaces: list[UptimeOverviewSurface] = []
         for surface in model.surfaces:
-            periods = _periods(surface, full.segment_minutes, timezone)
+            newest = surface.periods_not_operational[::-1]
+            shown = OVERVIEW_PERIODS if routing_model_id is None else OVERVIEW_PERIODS_OF_ONE_MODEL
             surfaces.append(
                 UptimeOverviewSurface(
                     request_target=surface.request_target,
                     uptime_percent=surface.uptime_percent,
-                    periods_not_operational=periods
-                    if routing_model_id is not None
-                    else periods[:OVERVIEW_PERIODS],
-                    period_count=len(periods),
+                    periods_not_operational=[
+                        period.model_copy(update={"message": _cropped(period.message)})
+                        for period in newest[:shown]
+                    ],
+                    period_count=len(newest),
                 )
             )
         return UptimeOverviewModel(
@@ -165,7 +117,6 @@ def uptime_overview(
     return UptimeOverviewResponse(
         models=[row(model) for model in models[:OVERVIEW_MODELS]],
         total=len(models),
-        segment_minutes=full.segment_minutes,
         unavailable_reasons=[
             reason
             for reason in (
@@ -182,15 +133,17 @@ async def service_uptime_overview(
     request: Request,
     days: int = Query(default=3, description="The window, ending now: 1, 3 or 30 days."),
     routing_model_id: str | None = Query(
-        default=None, description="Only this model, with every period."
+        default=None, description="Only this model, with its newest 50 periods."
     ),
     database_session: AsyncSession = Depends(get_session),
     _user: None = Depends(require_permission(Permission.SERVICE_UPTIME_READ)),
 ) -> UptimeOverviewResponse:
     """Uptime per model, removed models included: percent, latency, state now, and the
-    periods it was not operational (outage, disrupted, saturated, deploying, maintenance).
+    periods it was not operational (outage, saturated, deploying, maintenance).
 
-    Measured by the control plane's own test requests. What happened then: timeline_events.
+    Measured by the control plane's own test requests, one per minute: a period names the
+    first and the last that did not pass and the next that passed. What happened then:
+    timeline_events.
     """
     full = await service_uptime_daily(request, days, database_session, None)
     overview = uptime_overview(full, routing_model_id)
@@ -214,7 +167,7 @@ class TimelineEventsRequest(BaseModel):
         description="Words in the title or message, all of them, e.g. 'connection lost'.",
     )
     severity: Literal["critical", "warning", "recovered", "action", "info"] | None = Field(
-        default=None, description="action = an operator's deploy, restart, undeploy."
+        default=None, description="action = an operator's deploy, redeploy, restart, undeploy."
     )
     routing_model_id: str | None = Field(default=None, description="Only this model's.")
     inference_node_id: str | None = Field(default=None, description="Only this inference node's.")

@@ -205,9 +205,14 @@ def _wait_for_tools(port: int, folder: str) -> None:
         f"http://127.0.0.1:{port}/api/mcp?{place}", headers={"Authorization": f"Basic {login}"}
     )
     deadline = time.monotonic() + 60
+    states: list[dict[str, str]] = []
     while True:
-        with urllib.request.urlopen(request, timeout=10) as answer:
-            states = [server["status"] for server in json.load(answer)["data"]]
+        try:
+            with urllib.request.urlopen(request, timeout=10) as answer:
+                states = [server["status"] for server in json.load(answer)["data"]]
+        except urllib.error.HTTPError as error:
+            if error.code != 503:  # 503: it is still starting
+                raise
         if states and all(state["status"] == "connected" for state in states):
             return
         if time.monotonic() > deadline:

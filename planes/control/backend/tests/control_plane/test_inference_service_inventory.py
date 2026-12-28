@@ -1299,9 +1299,10 @@ async def test_a_removed_replica_is_stopping_and_keeps_its_vram_booking(tmp_path
 
 
 @pytest.mark.asyncio
-async def test_a_removed_replica_whose_stop_failed_shows_failed_with_its_error_report(
-    tmp_path,
-) -> None:
+async def test_a_removed_replica_shows_failed_only_when_its_stop_failed(tmp_path) -> None:
+    """A replica that had failed before it was removed is Stopping: its old failure is no
+    failed stop. The node enters STOPPING before every stop, so a failed one is the change
+    from STOPPING to FAILED."""
     engine, sessions, inference_node_id, _service, replica = await _deployed(
         tmp_path, "removed-failed.sqlite"
     )
@@ -1320,8 +1321,33 @@ async def test_a_removed_replica_whose_stop_failed_shows_failed_with_its_error_r
             "context": {"error_report_id": "___probe___-report"},
         }
         await session.commit()
-    await _removed(sessions, replica, at=datetime.now(UTC))
+    removed_at = datetime.now(UTC)
+    await _removed(sessions, replica, at=removed_at)
     async with sessions() as session:
+        snapshot = await build_inference_service_inventory(session)
+        view = _view_of(snapshot, inference_node_id, replica)
+        assert view.deploy_stage == "STOPPING"
+        assert view.deploy_stage_reason is not None
+        assert "could not stop it" not in view.deploy_stage_reason
+        session.add(
+            ObservedInferenceServiceReplicaEventRow(
+                event_id=str(uuid.uuid4()),
+                inference_node_id=inference_node_id,
+                inference_service_replica_id=replica.inference_service_replica_id,
+                event_sequence=1,
+                desired_state_revision=1,
+                spec_fingerprint="___probe___fingerprint",
+                transition_id="___probe___transition",
+                occurred_at=removed_at,
+                phase_from="INFERENCE_SERVICE_REPLICA_PHASE_STOPPING",
+                phase_to="INFERENCE_SERVICE_REPLICA_PHASE_FAILED",
+                kind="phase-changed",
+                error=None,
+                context={},
+                received_at=removed_at,
+            )
+        )
+        await session.commit()
         snapshot = await build_inference_service_inventory(session)
     view = _view_of(snapshot, inference_node_id, replica)
     assert view.deploy_stage == "FAILED"

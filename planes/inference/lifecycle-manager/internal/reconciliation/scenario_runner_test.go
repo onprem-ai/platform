@@ -1349,6 +1349,10 @@ func (r *scenarioProcessRuntime) ReadContainerLogs(ctx context.Context, containe
 	return r.runtime.ReadContainerLogs(ctx, containerID, since)
 }
 
+func (r *scenarioProcessRuntime) ContainerEvents(context.Context, string, time.Time, time.Time) ([]containers.RuntimeEvent, error) {
+	return nil, nil
+}
+
 func (r *scenarioProcessRuntime) ReadContainerLogTail(ctx context.Context, containerID string, lineCount int) ([]containers.LogLine, error) {
 	if err := r.process.check(); err != nil {
 		return nil, err
@@ -2001,6 +2005,10 @@ func (r *scenarioContainerRuntime) ReadContainerLogs(_ context.Context, containe
 		}
 	}
 	return lines, nil
+}
+
+func (r *scenarioContainerRuntime) ContainerEvents(context.Context, string, time.Time, time.Time) ([]containers.RuntimeEvent, error) {
+	return nil, nil
 }
 
 func (r *scenarioContainerRuntime) ReadContainerLogTail(ctx context.Context, containerID string, lineCount int) ([]containers.LogLine, error) {

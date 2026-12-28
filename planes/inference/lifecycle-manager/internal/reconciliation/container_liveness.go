@@ -53,20 +53,15 @@ func containerExitedWhileStartingError(
 		"container_name":               status.Name,
 		"exit_code":                    fmt.Sprintf("%d", status.ExitCode),
 	}
+	if status.RuntimeContainerID != "" {
+		failureContext["container_id"] = status.RuntimeContainerID
+	}
 	if status.State != "" {
 		failureContext[knownerrors.ContainerState] = containerStateEvidence(status)
 	}
-	switch {
-	case status.OOMKilled:
-		reason += "\nCause: " + containers.OOMKilledCause
-		if log.readFailed == "" {
-			for key, value := range logEvidence(log.text) {
-				failureContext[key] = value
-			}
-		}
-	case log.readFailed != "":
+	if log.readFailed != "" {
 		reason += "\nCause: " + redactSensitiveText(log.readFailed)
-	default:
+	} else {
 		evidence := logEvidence(log.text)
 		for key, value := range evidence {
 			failureContext[key] = value
@@ -83,7 +78,7 @@ func containerExitedWhileStartingError(
 }
 
 // containerStateEvidence is the container_state evidence of one observed
-// container: Docker's own state, exit code, OOMKilled flag, error text and
+// container: Docker's own state, exit code, memory kill mark, error text and
 // when it finished, in the executor's one spelling.
 func containerStateEvidence(status ContainerStatusObservation) string {
 	exitCode := int(status.ExitCode)
@@ -155,47 +150,6 @@ func exitedContainerByEngineLog(code, message string, failureContext map[string]
 			cutToCharacters(causeSentence(line), reportedLogLineMaxCharacters)
 	}
 	return code, message
-}
-
-// explainedByEngineLog reads the exited container's log now and applies
-// exitedContainerByEngineLog to the failure: the code (the out-of-memory
-// code when the log says so), the Cause line, and the log evidence in the
-// context. The log is read only when the failure carries none and the
-// replica has a runtime to read it from. The failure's classification
-// (classifyFailure) calls it before any other evidence is read, so the
-// evidence and a restart streak's grouping follow the failure's real cause;
-// any other failure passes unchanged.
-func (r *ReplicaReconciler) explainedByEngineLog(
-	tracked *trackedReplica, code, message string, failureContext map[string]string,
-) (string, string, map[string]string) {
-	if code != containerExitedCode {
-		return code, message, failureContext
-	}
-	failureContext = r.withEngineLogEvidence(tracked, failureContext)
-	code, message = exitedContainerByEngineLog(code, message, failureContext)
-	return code, message, failureContext
-}
-
-// withEngineLogEvidence adds the engine's log evidence (the log tail and the
-// engine's error line) to a failure that carries none, read now from the
-// replica's containers. A failure that carries a log, or a replica without
-// containers to read, passes unchanged.
-func (r *ReplicaReconciler) withEngineLogEvidence(
-	tracked *trackedReplica, failureContext map[string]string,
-) map[string]string {
-	r.mu.Lock()
-	runtime := tracked.runtime
-	spec := tracked.spec
-	executor := r.containerExecutor
-	r.mu.Unlock()
-	_, hasLog := failureContext[knownerrors.LogOutput]
-	if hasLog || runtime == nil || executor == nil || spec == nil {
-		return failureContext
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), evidenceReadTimeout)
-	defer cancel()
-	evidence := containerLogEvidence(ctx, executor, runtime, spec, failureContext["container_name"])
-	return withEvidence(failureContext, evidence)
 }
 
 // exitedContainerLogText is the log text an exit failure quotes when the

@@ -245,8 +245,11 @@ func decodeRuntimeEvent(event map[string]any) RuntimeEvent {
 	decoded.Type, _ = event["Type"].(string)
 	decoded.Action, _ = event["Action"].(string)
 	if actor, ok := event["Actor"].(map[string]any); ok {
+		decoded.ActorID, _ = actor["ID"].(string)
 		if attributes, ok := actor["Attributes"].(map[string]any); ok {
 			decoded.ActorName, _ = attributes["name"].(string)
+			decoded.Signal, _ = attributes["signal"].(string)
+			decoded.ExitCode, _ = attributes["exitCode"].(string)
 		}
 	}
 	return decoded

@@ -50,8 +50,8 @@ func oomKilledStreakKernel(t *testing.T) string {
 		machine: hardware.MachineMemory{AvailableBytes: 4 * gibByte / 10, TotalBytes: 616 * gibByte / 10, SwapTotalBytes: 10 * gibByte},
 	}
 	kernel.install(t)
-	return "\nCause: " + containers.OOMKilledCause +
-		"; after the kill the machine had 0.40 of 61.60 GiB RAM available and 0.00 of 10.00 GiB swap free"
+	return "\nCause: Docker reports that the engine was killed for lack of RAM " +
+		"(after the kill: 0.40 of 61.60 GiB available, swap 0.00 of 10.00 GiB free)"
 }
 
 // An OOMKilled exit of a READY replica fails it through its restart streak:
@@ -89,8 +89,8 @@ func TestAnOOMKilledAutomaticStartNamesTheMachinesMemory(t *testing.T) {
 	tracked.automaticRestart = &automaticRestartStart{}
 	reconciler.mu.Unlock()
 	reconciler.failTransitionReplica(tracked, containers.ContainerStartFailedCode,
-		"The engine's container \"engine\" exited with code 137 while starting.\nCause: "+containers.OOMKilledCause,
-		map[string]string{"container_name": "engine"})
+		"The engine's container \"engine\" exited with code 137 while starting.",
+		map[string]string{"container_name": "engine", knownerrors.ContainerState: containers.DockerReportsMemoryKill})
 
 	reports := recorder.recorded()
 	if len(reports) != 1 || !strings.Contains(reports[0].message, wantCause) || reports[0].code != hostOutOfMemoryCode {
@@ -99,14 +99,14 @@ func TestAnOOMKilledAutomaticStartNamesTheMachinesMemory(t *testing.T) {
 }
 
 // A start failure the kernel's kill turns into the host's out of memory
-// carries the evidence the FINAL code names: the other replicas on its GPUs
-// are host-out-of-memory evidence, not start-failed evidence.
+// carries the evidence that code names: it is the evidence of every engine
+// that ended.
 func TestAStartFailureReclassifiedAsHostOutOfMemoryCarriesItsEvidence(t *testing.T) {
 	oomKilledStreakKernel(t)
 	reconciler, tracked, recorder, _ := gpuStreakTestReconciler(t)
 	reconciler.failReplica(tracked, containers.ContainerStartFailedCode,
-		"The engine's container \"engine\" exited with code 137 while starting.\nCause: "+containers.OOMKilledCause,
-		map[string]string{"container_name": "engine"})
+		"The engine's container \"engine\" exited with code 137 while starting.",
+		map[string]string{"container_name": "engine", knownerrors.ContainerState: containers.DockerReportsMemoryKill})
 
 	reports := recorder.recorded()
 	if len(reports) != 1 || reports[0].code != hostOutOfMemoryCode {
@@ -116,7 +116,8 @@ func TestAStartFailureReclassifiedAsHostOutOfMemoryCarriesItsEvidence(t *testing
 	for _, key := range wantKeys {
 		if key == knownerrors.LatestCause || key == knownerrors.ContainerState ||
 			key == knownerrors.EngineErrorLine || key == knownerrors.LogOutput ||
-			key == knownerrors.EngineCommand || key == knownerrors.ImageReference {
+			key == knownerrors.EngineCommand || key == knownerrors.ImageReference ||
+			key == knownerrors.ContainerEvents {
 			// No runtime, no containers in the spec, no streak: nothing to read.
 			continue
 		}
@@ -145,29 +146,6 @@ func TestAnEngineLogDeclaredGPUOutOfMemoryCarriesTheHostMemory(t *testing.T) {
 	}
 	if _, present := reports[0].context[knownerrors.HostMemoryAtFailure]; !present {
 		t.Fatalf("the report lacks host_memory_at_failure: %+v", reports[0].context)
-	}
-}
-
-// A repeat of a cause in a restart streak names the cause's report and reads
-// no evidence again: only a report that is written needs it.
-func TestARepeatInARestartStreakReadsNoEvidence(t *testing.T) {
-	reconciler, tracked, recorder, reads := gpuStreakTestReconciler(t)
-	exited := "The engine's container \"engine\" exited with exit code 1 after it was running."
-
-	reconciler.failInStreak(tracked, containerExitedCode, exited, nil)
-	firstID := failureReportID(t, reconciler, tracked)
-	if got := reads.Load(); got != 1 {
-		t.Fatalf("the first failure read the GPUs %d times, want once", got)
-	}
-	reconciler.failInStreak(tracked, containerExitedCode, exited, nil)
-	if got := failureReportID(t, reconciler, tracked); got != firstID {
-		t.Fatalf("the repeat names report %q, want %q", got, firstID)
-	}
-	if got := reads.Load(); got != 1 {
-		t.Fatalf("the repeat read the GPUs again (%d reads in all), want no evidence read for a report not written", got)
-	}
-	if reports := recorder.recorded(); len(reports) != 1 {
-		t.Fatalf("reports = %+v, want one", reports)
 	}
 }
 
@@ -201,13 +179,16 @@ func TestAStreakCauseIgnoresTheFiguresThatChangeOnEveryFailure(t *testing.T) {
 		"(pid 51515, container 9c0d1e2f3a4b, request 7d6c5b4a-9e8f-4a1b-8c2d-fedcba987654)"
 	other := "The engine's container \"engine\" exited after it was running.\nCause: KeyError: 'rope_scaling'"
 
-	reconciler.failInStreak(tracked, containerExitedCode, first, nil)
+	// The engine's own error line is in the evidence, as every failure that
+	// quotes one carries it.
+	engineLine := func() map[string]string { return map[string]string{knownerrors.EngineErrorLine: "___probe___ line"} }
+	reconciler.failInStreak(tracked, containerExitedCode, first, engineLine())
 	firstID := failureReportID(t, reconciler, tracked)
-	reconciler.failInStreak(tracked, containerExitedCode, second, nil)
+	reconciler.failInStreak(tracked, containerExitedCode, second, engineLine())
 	if got := failureReportID(t, reconciler, tracked); got != firstID {
 		t.Fatalf("a failure differing only in its figures names report %q, want %q", got, firstID)
 	}
-	reconciler.failInStreak(tracked, containerExitedCode, other, nil)
+	reconciler.failInStreak(tracked, containerExitedCode, other, engineLine())
 	if got := failureReportID(t, reconciler, tracked); got == firstID || got == "" {
 		t.Fatalf("another cause names report %q, want one of its own", got)
 	}

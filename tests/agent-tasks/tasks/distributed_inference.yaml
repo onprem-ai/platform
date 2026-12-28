@@ -115,14 +115,11 @@
 - id: new-version-without-a-gap
   kind: act
   question: >-
-    Move the model {model}, which has two replicas, to the newest version of its profile without
-    an outage.
+    The model small-chat runs with two replicas, and people use it all the time. Move it to the
+    newest version of its profile without an outage.
   source: https://github.com/onprem-ai/platform/issues/24
-  todo: >-
-    needs two inference nodes and a runner that undoes the change after each run; then write the
-    facts; until the issue is done, the replicas have to be moved one by one. needs a GPU and
-    two inference nodes. Start: {model}, 2 replicas on old revision. Check: replicas on the current
-    revision; downtime ±60 s of the uptime timeline
+  machines: models
+  check: new_version_without_a_gap
 
 - id: compare-two-versions-side-by-side
   kind: act

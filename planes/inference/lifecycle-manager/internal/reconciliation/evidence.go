@@ -12,6 +12,7 @@ package reconciliation
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -160,8 +161,8 @@ var engineProcessEndedLine = regexp.MustCompile(
 
 // engineEndedWithoutOwnErrorCause is the Cause line of an engine whose log
 // shows one of its processes ended without an error of its own, when nothing
-// shows why: it was stopped from outside the engine.
-const engineEndedWithoutOwnErrorCause = "an engine process ended without an error of its own: something outside the engine stopped it (a signal such as SIGKILL)"
+// shows why.
+const engineEndedWithoutOwnErrorCause = "an engine process ended and printed no error of its own"
 
 // engineDiedWithoutOwnError reports whether the log shows an engine process
 // that ended without an error of its own: a line saying a process of the
@@ -210,15 +211,6 @@ func logEvidence(text string) map[string]string {
 func (r *ReplicaReconciler) failureEvidence(
 	tracked *trackedReplica, code string, failureContext map[string]string,
 ) map[string]string {
-	return r.failureEvidenceWithMachine(tracked, code, failureContext, readMachineMemoryNow())
-}
-
-// failureEvidenceWithMachine is failureEvidence with the machine's RAM and
-// swap already read, so the failure's Cause line and its evidence quote one
-// reading.
-func (r *ReplicaReconciler) failureEvidenceWithMachine(
-	tracked *trackedReplica, code string, failureContext map[string]string, machine machineMemoryReading,
-) map[string]string {
 	keys, known := knownerrors.Evidence(code)
 	if !known {
 		return nil
@@ -244,18 +236,17 @@ func (r *ReplicaReconciler) failureEvidenceWithMachine(
 	if missing(knownerrors.HostMemoryAtFailure) {
 		hostProcesses = r.replicaHostProcessesLocked(replicaID)
 	}
-	readKillLines := missing(knownerrors.OutOfMemoryKillLines)
-	var killedReplica replicaProcessesAndContainers
-	if readKillLines {
-		killedReplica = failedReplicaProcessesLocked(tracked)
-	}
+	containerID := failureContext["container_id"]
+	failed := failedReplicaProcessesLocked(tracked, containerID)
+	containerRoots := maps.Clone(tracked.containerProcessIDs)
 	r.mu.Unlock()
 
 	evidence := map[string]string{}
-	if readKillLines {
+	if missing(knownerrors.OutOfMemoryKillLines) {
 		// A context of its own: the journal reads must not take the time
 		// the Docker reads below need, or the other way round.
-		evidence[knownerrors.OutOfMemoryKillLines] = outOfMemoryKillLines(context.Background(), killedReplica, time.Now())
+		evidence[knownerrors.OutOfMemoryKillLines] = outOfMemoryKillLines(context.Background(), failed, time.Now()) +
+			controlGroupKillText(containerRoots)
 	}
 	if missing(knownerrors.LastStatus) {
 		evidence[knownerrors.LastStatus] = lastStatusEvidence(phase, statusMessage)
@@ -270,7 +261,7 @@ func (r *ReplicaReconciler) failureEvidenceWithMachine(
 		evidence[knownerrors.OtherReplicasOnGPUsAtFailure] = others
 	}
 	if missing(knownerrors.HostMemoryAtFailure) {
-		evidence[knownerrors.HostMemoryAtFailure] = hostMemoryEvidence(machine, hostProcesses)
+		evidence[knownerrors.HostMemoryAtFailure] = hostMemoryEvidence(readMachineMemoryNow(), hostProcesses)
 	}
 	if spec.Containers != nil {
 		if missing(knownerrors.EngineCommand) {
@@ -286,6 +277,14 @@ func (r *ReplicaReconciler) failureEvidenceWithMachine(
 				evidence[key] = value
 			}
 		}
+	}
+	// Last: Docker answers up to a second later, when the window has closed.
+	if missing(knownerrors.ContainerEvents) && executor != nil {
+		containerIDs := failed.containerIDs
+		if containerID != "" {
+			containerIDs = []string{containerID}
+		}
+		evidence[knownerrors.ContainerEvents] = containerEventsEvidence(ctx, executor, containerIDs, time.Now())
 	}
 	return evidence
 }
@@ -324,6 +323,40 @@ func containerStateNow(
 		}
 	}
 	return chosen.Name + ": " + containerStateEvidence(*chosen)
+}
+
+// containerEventsEvidence is the container_events evidence: Docker's own
+// events for the containers in the capture window, oldest first.
+func containerEventsEvidence(
+	ctx context.Context, executor ContainerRuntimeExecutor, containerIDs []string, now time.Time,
+) string {
+	if len(containerIDs) == 0 {
+		return "not read: this replica had no container"
+	}
+	var lines []string
+	for _, containerID := range containerIDs {
+		events, err := executor.ContainerEvents(ctx, containerID, now.Add(-errorreports.CaptureWindowSeconds*time.Second), now)
+		if err != nil {
+			return "Docker's events could not be read: " + err.Error()
+		}
+		for _, event := range events {
+			line := event.Action
+			if event.OccurredAt != nil {
+				line = event.OccurredAt.Format(time.RFC3339) + " " + line
+			}
+			if event.Signal != "" {
+				line += ", signal " + event.Signal
+			}
+			if event.ExitCode != "" {
+				line += ", exit code " + event.ExitCode
+			}
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 0 {
+		return "none: the newest events Docker keeps name no container of this replica"
+	}
+	return strings.Join(lines, "\n")
 }
 
 // otherReplicasOnGPUsLocked names the other tracked replicas that hold any
@@ -425,6 +458,13 @@ func imageReferenceEvidence(specs []ContainerSpec, pinned map[string]string) str
 	return strings.Join(lines, "\n")
 }
 
+// containerLogNotRead begins a log_output that says why there is no log;
+// containerLogEmpty is the log_output of a container that printed nothing.
+const (
+	containerLogNotRead = "the container's log could not be read: "
+	containerLogEmpty   = "the container printed nothing"
+)
+
 // containerLogEvidence reads the failing container's log now: the container
 // the failure names, else the first that declares log-phase markers (the
 // engine), else the first. A read that fails says so in log_output.
@@ -452,7 +492,10 @@ func containerLogEvidence(
 	}
 	lines, err := executor.ReadContainerLogTail(ctx, containerID, containers.EvidenceLogLines)
 	if err != nil {
-		return map[string]string{knownerrors.LogOutput: "the container's log could not be read: " + err.Error()}
+		return map[string]string{knownerrors.LogOutput: containerLogNotRead + err.Error()}
+	}
+	if len(lines) == 0 {
+		return map[string]string{knownerrors.LogOutput: containerLogEmpty}
 	}
 	return logEvidence(logLinesText(lines))
 }
@@ -474,10 +517,18 @@ func withEvidence(failureContext, evidence map[string]string) map[string]string 
 // that names what went wrong. Engines often append their own advice ("Decrease
 // GPU memory utilization or ..."), which is a guess about the fix, not the
 // cause, so the operator message's Cause line stops before it. The whole line
-// stays in the failure's engine_error_line and log tail. A sentence ends at a
+// stays in the failure's engine_error_line and log tail. engineSays marks it as
+// the engine's words: an engine can be wrong about its own end. A sentence ends at a
 // period followed by a space and an upper-case letter, so "0.92" or "(12.4/95.6
 // GiB)" never split it.
 func causeSentence(line string) string {
+	return engineSays + firstSentence(line)
+}
+
+// engineSays starts a Cause that only the engine's log names.
+const engineSays = "the engine says: "
+
+func firstSentence(line string) string {
 	runes := []rune(line)
 	for index := 0; index+2 < len(runes); index++ {
 		if runes[index] == '.' && runes[index+1] == ' ' && unicode.IsUpper(runes[index+2]) {

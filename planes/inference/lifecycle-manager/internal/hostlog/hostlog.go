@@ -362,7 +362,8 @@ func (r *reader) readJournal(ctx context.Context, query JournalQuery) (JournalLi
 		argv = append(argv, "--since=@"+strconv.FormatInt(query.Since.Unix(), 10))
 	}
 	if !query.Until.IsZero() {
-		argv = append(argv, "--until=@"+strconv.FormatInt(query.Until.Unix(), 10))
+		// Up to the next whole second: a window that ends now holds what was just logged.
+		argv = append(argv, "--until=@"+strconv.FormatInt(query.Until.Add(time.Second-1).Unix(), 10))
 	}
 	argv = append(argv, "--lines="+strconv.Itoa(maxLines+1))
 	argv = append(argv, query.Selection...)

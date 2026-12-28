@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/containers"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/hardware"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/hostlog"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/knownerrors"
@@ -183,8 +182,5 @@ func TestAHostOutOfMemoryReportCarriesTheKillLines(t *testing.T) {
 	if !strings.Contains(lines, "Out of memory: Killed process 3051524 (VLLM::Worker_TP)") ||
 		!strings.Contains(lines, `sending SIGTERM to process 3051524`) {
 		t.Fatalf("%s = %q, want the kernel's and earlyoom's lines about the replica", knownerrors.OutOfMemoryKillLines, lines)
-	}
-	if strings.Contains(containers.OOMKilledCause, "journal") {
-		t.Fatal("the Cause line must stay the kill, the lines are evidence")
 	}
 }

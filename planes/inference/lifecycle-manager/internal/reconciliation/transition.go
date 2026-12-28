@@ -440,99 +440,32 @@ func (r *ReplicaReconciler) setPhase(
 // error report through the recorder seam, then the FAILED phase. The same
 // revision never retries a FAILED replica; a newer one may.
 func (r *ReplicaReconciler) failReplica(tracked *trackedReplica, code, message string, failureContext map[string]string) {
-	machine := readMachineMemoryNow()
-	code, message, failureContext = r.classifyFailure(tracked, code, message, failureContext, machine)
-	r.failClassifiedReplica(tracked, code, message, failureContext, machine, "")
+	code, message, failureContext = r.classifyFailure(tracked, code, message, failureContext)
+	r.failClassifiedReplica(tracked, code, message, failureContext, "")
 }
 
-// classifyFailure decides a failure's final code and message before any
-// evidence is read, so the evidence read afterwards is the one the final
-// code names. It needs only the engine's log and the machine's memory:
-//
-//   - A container that exited is explained by its engine's log (read now
-//     when the failure carries none): the out-of-memory code when the log
-//     says so, and the Cause line from the engine's error line.
-//   - A container the kernel killed for lack of memory: the Cause line says
-//     which memory ran out, the container's limit or the machine's, from the
-//     machine reading the evidence quotes. Every OOMKilled path (the
-//     executor's start failure, the exit while starting, the exit after
-//     READY) arrives with the bare Cause line.
-//   - Such a container is not an engine crash: it has its own code, so the
-//     report says "Not enough RAM", not a defect.
-//   - An out-of-memory kill Docker's OOMKilled flag does not show is found
-//     on every path an engine's end can take (its log, its exit, its health
-//     check): the container's control group counted an out-of-memory kill,
-//     or an engine process ended without an error of its own while the
-//     machine's memory was exhausted (outOfMemoryKill).
-//
-// Classifying twice changes nothing.
+// classifyFailure reads the failure's evidence, then concludes its code and
+// cause from it. The code the failure arrives with says what happened and so
+// names what is read; what is concluded never does. For an engine that ended
+// (or stopped answering) the evidence is the same whatever ended it, and
+// concludeEngineEnd draws the conclusion from it.
 func (r *ReplicaReconciler) classifyFailure(
-	tracked *trackedReplica, code, message string, failureContext map[string]string, machine machineMemoryReading,
+	tracked *trackedReplica, code, message string, failureContext map[string]string,
 ) (string, string, map[string]string) {
-	code, message, failureContext = r.explainedByEngineLog(tracked, code, message, failureContext)
-	if outOfMemoryKillCodes[code] && !hasOutOfMemoryCause(message) {
-		failureContext = r.withEngineLogEvidence(tracked, failureContext)
-		if cause, killed := r.outOfMemoryKill(tracked, failureContext, machine); killed {
-			message = withReplacedCause(message, cause)
-		}
+	failureContext = withEvidence(failureContext, r.failureEvidence(tracked, code, failureContext))
+	if _, engineEnded := failureContext[knownerrors.OutOfMemoryKillLines]; !engineEnded {
+		return code, message, failureContext
 	}
+	code, message = exitedContainerByEngineLog(code, message, failureContext)
 	r.mu.Lock()
 	limitBytes, limitKnown := containerMemoryLimit(tracked.spec, failureContext["container_name"])
 	r.mu.Unlock()
-	message = withOOMKilledFacts(message, limitBytes, limitKnown, machine)
-	if outOfMemoryKillCodes[code] && hasOutOfMemoryCause(message) {
-		code = hostOutOfMemoryCode
+	code, cause := concludeEngineEnd(code, failureContext, limitBytes, limitKnown)
+	if cause != "" {
+		message = withReplacedCause(message, cause)
 	}
+	failureContext[concludedFromContextKey] = concludedFrom(failureContext)
 	return code, message, failureContext
-}
-
-// outOfMemoryKillCodes are the failures an engine killed for lack of host
-// memory arrives as: its container exited or did not start, its log declared
-// the failure (the engine core's death made the API server print a
-// traceback), or it stopped answering its health check (a killed worker
-// left the engine hung).
-var outOfMemoryKillCodes = map[string]bool{
-	containerExitedCode:                 true,
-	containers.ContainerStartFailedCode: true,
-	engineLogDeclaredFailureCode:        true,
-	observationHealthCheckTimeoutCode:   true,
-}
-
-// outOfMemoryKill is the Cause line of an out-of-memory kill Docker's
-// OOMKilled flag does not show, when the evidence holds one:
-//
-//   - the control group of one of the replica's containers counted an
-//     out-of-memory kill (memory.events oom_kill): the kernel killed a
-//     process inside a container that may still run;
-//   - the engine's log shows a process of the engine ended without an error
-//     of its own, and the machine's memory is exhausted (machineMemoryExhausted):
-//     a userspace killer such as earlyoom stopped it, which leaves no trace in
-//     Docker's state or the control group.
-//
-// Nothing is guessed from memory alone: a replica that failed for another
-// reason while the machine was short of memory keeps its own cause.
-func (r *ReplicaReconciler) outOfMemoryKill(
-	tracked *trackedReplica, failureContext map[string]string, machine machineMemoryReading,
-) (string, bool) {
-	r.mu.Lock()
-	roots := maps.Clone(tracked.containerProcessIDs)
-	r.mu.Unlock()
-	for _, name := range slices.Sorted(maps.Keys(roots)) {
-		if roots[name] <= 0 {
-			continue
-		}
-		sample, err := hostMemoryReads.containerMemory(roots[name])
-		if err == nil && sample.OOMKills != nil && *sample.OOMKills > 0 {
-			return cgroupOOMKillCause, true
-		}
-	}
-	if failureContext[knownerrors.EngineErrorLine] == "" &&
-		engineProcessEndedLine.MatchString(failureContext[knownerrors.LogOutput]) {
-		if _, exhausted := machineMemoryExhausted(machine); exhausted {
-			return killedWhileMemoryExhaustedCause, true
-		}
-	}
-	return "", false
 }
 
 // withReplacedCause puts cause on the message's Cause line: it replaces the
@@ -552,15 +485,12 @@ func withReplacedCause(message, cause string) string {
 }
 
 // failClassifiedReplica fails one replica whose failure classifyFailure
-// already decided, with the machine reading it used. An empty
-// existingReportID writes a report with the evidence the code names, read
-// now, while the failure's GPUs, containers and neighbours are as they
-// were: the report alone must hold the cause. A failure that names an
-// earlier report (a repeat in a restart streak) reads no evidence, because
-// no report is written for it, and counts one more occurrence on that report.
+// already decided, with the evidence it read in the context. An empty
+// existingReportID writes a report. A failure that names an earlier report (a
+// repeat in a restart streak) writes none and counts one more occurrence on
+// that report.
 func (r *ReplicaReconciler) failClassifiedReplica(
-	tracked *trackedReplica, code, message string, failureContext map[string]string,
-	machine machineMemoryReading, existingReportID string,
+	tracked *trackedReplica, code, message string, failureContext map[string]string, existingReportID string,
 ) {
 	// The deployment's console log stream ends with the failure it observed
 	// — nil-safe for every failure that never had one (a spec refused
@@ -568,9 +498,6 @@ func (r *ReplicaReconciler) failClassifiedReplica(
 	// already finished).
 	r.finishReplicaConsoleLog(
 		tracked, platformv1.ConsoleLogStreamOutcome_CONSOLE_LOG_STREAM_OUTCOME_FAILED)
-	if existingReportID == "" {
-		failureContext = withEvidence(failureContext, r.failureEvidenceWithMachine(tracked, code, failureContext, machine))
-	}
 	r.mu.Lock()
 	replicaID := tracked.spec.InferenceServiceReplicaID
 	recorder := r.recordErrorReport

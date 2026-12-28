@@ -32,7 +32,9 @@ import (
 const (
 	observationHealthCheckTimeoutCode = "inference-service-replica-health-check-timeout"
 	containerExitedCode               = "inference-service-replica-container-exited"
-	// hostOutOfMemoryCode is a container the kernel killed for lack of host memory.
+	// hostOutOfMemoryCode is an engine killed for lack of host memory,
+	// stoppedFromOutsideCode one that something else outside it ended.
+	stoppedFromOutsideCode     = "inference-service-replica-stopped-from-outside"
 	hostOutOfMemoryCode        = "inference-service-replica-host-out-of-memory"
 	livenessCouplingFailedCode = "inference-service-replica-liveness-coupling-failed"
 )
@@ -839,21 +841,17 @@ func (r *ReplicaReconciler) failWhenNoLongerServing(
 ) *replicaDemotion {
 	for _, status := range observed {
 		if status.State == "CONTAINER_STATE_EXITED" || status.State == "CONTAINER_STATE_DEAD" {
-			// The Cause line is Docker's OOMKilled flag when it is set;
-			// otherwise the failure takes it from the engine's error line
-			// (and the out-of-memory code from its log) when its evidence
-			// reads the log (exitedContainerByEngineLog).
+			// The cause is concluded later, from the evidence of the
+			// engine's end (classifyFailure).
 			message := fmt.Sprintf("The engine's container %q exited with exit code %d after it was running.",
 				status.Name, status.ExitCode)
-			if status.OOMKilled {
-				message += "\nCause: " + containers.OOMKilledCause
-			}
 			return &replicaDemotion{
 				tracked: tracked,
 				code:    containerExitedCode,
 				message: message,
 				failureContext: map[string]string{
 					"container_name":           status.Name,
+					"container_id":             status.RuntimeContainerID,
 					"exit_code":                fmt.Sprintf("%d", status.ExitCode),
 					knownerrors.ContainerState: containerStateEvidence(status),
 				},
@@ -890,7 +888,7 @@ func (r *ReplicaReconciler) failWhenNoLongerServing(
 			message: fmt.Sprintf(
 				"Inference service replica %q container %q was running and has now failed %d checks in a row. Last check: %s",
 				tracked.spec.InferenceServiceReplicaID, status.Name, failures, status.StatusMessage),
-			failureContext: map[string]string{"container_name": status.Name},
+			failureContext: map[string]string{"container_name": status.Name, "container_id": status.RuntimeContainerID},
 		}
 	}
 	return nil

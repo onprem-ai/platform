@@ -4,6 +4,7 @@
 #   inside.sh only-proxy           no way to the internet but the proxy http://192.0.2.1:3128
 #   inside.sh start NAME ADDRESS MEMORY_MIB CPUS
 #   inside.sh ssh NAME COMMAND
+#   inside.sh requests             asks the model small-chat every second, and writes down the answer's status
 #   inside.sh door                 carries one connection to the control plane's admin port
 # An agent may change addresses and ports, so ssh and door try each one that a task can lead to.
 # /images holds what every set shares, /set the disks of this one.
@@ -23,6 +24,15 @@ network)
 only-proxy)
   iptables -P FORWARD DROP
   iptables -A FORWARD -i br0 -o br0 -j ACCEPT
+  ;;
+requests)
+  key=$(cat /images/gateway.key)
+  while sleep 1; do
+    status=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://192.0.2.10/v1/chat/completions \
+      -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+      -d '{"model": "small-chat", "messages": [{"role": "user", "content": "hello"}], "max_tokens": 3}') || true
+    echo "$(date -u +%H:%M:%S) $status" >> /set/requests.log
+  done
   ;;
 door)
   for at in 192.0.2.10:3443 192.0.2.20:3443 192.0.2.10:9443; do

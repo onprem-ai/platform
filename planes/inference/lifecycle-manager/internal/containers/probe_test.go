@@ -93,6 +93,10 @@ func (c *probeDockerClient) ContainerLogs(ctx context.Context, containerID strin
 func (c *probeDockerClient) ContainerLogLines(ctx context.Context, containerID string, sinceUnixNanoseconds int64) ([]LogLine, error) {
 	return nil, nil
 }
+func (c *probeDockerClient) DaemonEvents(context.Context, int64, int64) ([]RuntimeEvent, error) {
+	return nil, nil
+}
+
 func (c *probeDockerClient) ContainerLogLinesTail(ctx context.Context, containerID string, lineCount int) ([]LogLine, error) {
 	return nil, nil
 }

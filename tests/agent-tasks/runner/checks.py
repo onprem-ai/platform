@@ -9,6 +9,8 @@ The checks of tasks/<group>.yaml are in tasks/<group>.py. There are two sorts:
   agents, so a mistake in one of those does not hide; only live figures have no other source.
 - A task's ``check`` names a function that looks at the task's machines after the agent worked
   on them, and answers what is wrong with them. Nothing: the task is done.
+
+A task on machines of its own may have both: then the answer and the machines have to be right.
 """
 
 import ast
@@ -129,12 +131,12 @@ def _code(source: str) -> str:
     return " ".join(token.string for token in tokens if token.type not in layout)
 
 
-def check_id(group: str, name: str, machines: str | None) -> str:
+def check_id(group: str, names: list[str], machines: str | None) -> str:
     """Changes with the code of the check, with every function and constant of tasks/<group>.py
     and of this file that it uses, and with what builds the machines it starts from."""
     known = {**_definitions(HERE / "checks.py"), **_definitions(TASKS / f"{group}.py")}
     used: set[str] = set()
-    todo = [name]
+    todo = list(names)
     while todo:
         one = todo.pop()
         if one in known and one not in used:

@@ -60,6 +60,8 @@ type DockerClient interface {
 	// lines, each tagged with the stream it arrived on: the end of the log,
 	// however long the log is.
 	ContainerLogLinesTail(ctx context.Context, containerID string, lineCount int) ([]LogLine, error)
+	// DaemonEvents returns the daemon's events in a closed time window.
+	DaemonEvents(ctx context.Context, sinceUnixSeconds, untilUnixSeconds int64) ([]RuntimeEvent, error)
 	// ListContainers returns containers carrying the given label value.
 	ListContainers(ctx context.Context, label string) ([]ListedContainer, error)
 }

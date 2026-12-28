@@ -36,6 +36,7 @@ const (
 	RegistrySignIn               = "registry_sign_in"
 	GPUMemoryHolders             = "gpu_memory_holders"
 	ContainerState               = "container_state"
+	ContainerEvents              = "container_events"
 	LastStatus                   = "last_status"
 	HostMemoryAtFailure          = "host_memory_at_failure"
 	PreviousBootKernelLines      = "previous_boot_kernel_lines"
@@ -51,7 +52,7 @@ const (
 var evidenceKeys = []string{
 	EngineErrorLine, LogOutput, GPUMemoryAtFailure, OtherReplicasOnGPUsAtFailure,
 	EngineCommand, ImageReference,
-	WaitingReplicas, DownloadSource, DownloadHTTPResponse, DownloadProgress, ProxyInUse, DiskSpace, LatestCause, ImagePullProgress, DockerDiskSpace, RegistrySignIn, GPUMemoryHolders, ContainerState, LastStatus, HostMemoryAtFailure, PreviousBootKernelLines, MachineRestartStreak,
+	WaitingReplicas, DownloadSource, DownloadHTTPResponse, DownloadProgress, ProxyInUse, DiskSpace, LatestCause, ImagePullProgress, DockerDiskSpace, RegistrySignIn, GPUMemoryHolders, ContainerState, ContainerEvents, LastStatus, HostMemoryAtFailure, PreviousBootKernelLines, MachineRestartStreak,
 	OutOfMemoryKillLines, PanicOnOutOfMemory, PreviousProcessLogReadError,
 }
 

@@ -1591,7 +1591,7 @@ def server_instructions(skills: list[SkillPlacement], *, hierarchical: bool) -> 
         f"guide: {search}. "
         f"{tools} Destructive operation: user confirms first. These tools, not SSH. A guide "
         "names a command for a machine: run it there; no shell = give it to the user. "
-        f"Step impossible or calls wasted: tell user, offer issue at {IMPROVEMENT_ISSUES_URL} "
+        f"Step impossible, calls wasted or a cause named wrongly: tell user, offer issue at {IMPROVEMENT_ISSUES_URL} "
         "(tried, got, fix; no names, addresses or data of this installation). More (live "
         f"snapshots, HTTP API, OpenAPI): {docs}."
     )

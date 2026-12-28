@@ -102,6 +102,44 @@ the copy.
 - A refused call answers the schema, so an agent that guessed corrects itself in
   one step.
 
+### Evidence and conclusions
+
+The platform gives an agent both, and keeps them apart. Evidence is what was
+observed. A conclusion is what somebody concluded from evidence, and it can be
+wrong: through a bug, a missing observation, or a case nobody thought of.
+
+A conclusion is where an agent starts, not where it has to stop. The platform
+only detects what we built it to detect. An agent that sees the evidence can
+notice when things do not add up in the bigger picture, question the conclusion
+and reach a better one: beyond what the platform detects, beyond what it knows,
+and past a cause it named wrongly. An agent that sees only the conclusion can
+only repeat it.
+
+- **Evidence first.** It is collected by what happened, not by the suspected
+  cause. Otherwise a wrong first guess also hides the evidence against it.
+- **A conclusion has an author and a basis:** who concluded it, from which
+  evidence, with which assumptions.
+- **Nothing is hidden:** evidence that contradicts the conclusion is shown, and
+  what could not be read is named with its reason.
+- **The conclusion still comes first in the answer.** A smaller model and a
+  person in a hurry start there, and evidence costs characters.
+- **An agent does not question everything.** It looks further when something
+  contradicts the conclusion, evidence is missing, the fix did not help, or a
+  mistake would be costly. Otherwise it acts.
+- **A wrong conclusion is reported.** The agent tells the user and offers an
+  issue, without data of the installation. That is how the agents' judgment
+  improves the platform, and not only the one answer.
+
+The case that taught us (2026-12-28,
+https://github.com/onprem-ai/platform/issues/230): the kernel killed a model at
+its memory limit of 64 MB. The error report said "Engine crashed" and showed
+`OOMKilled false` like an observation. It is Docker's conclusion, and it only
+means that Docker got no notice of a kill: with two engines started at a time,
+Docker missed 13 of 20. The kernel's log named every kill, but the report did not
+say that nobody had read it. One agent believed `OOMKilled false` and ruled
+memory out. A stronger one read the kernel's log, saw the contradiction and named
+the right cause.
+
 ## What agent-first adds
 
 Four ideas carry this proposal. We searched for each and found none of them
@@ -317,18 +355,22 @@ Per task and agent:
 2. A script groups the friction of all transcripts by kind and operation:
    refused calls, guessed arguments, detours, shell commands around the
    platform.
-3. Developers fix the most frequent kind first, in the interface itself (a
+3. A task that fails goes once to a stronger model. When that one succeeds,
+   the platform holds the answer and makes it unnecessarily hard to find: what
+   misled the weaker models is what to fix (the first case is in "Evidence and
+   conclusions"). When it fails too, the answer is probably missing.
+4. Developers fix the most frequent kind first, in the interface itself (a
    field, an answer, an operation, a page), checked with a cold read. A new
    operation's name is chosen by cold reads before its route is built
    (`.claude/skills/cold-read/SKILL.md`, "Choosing the name of an MCP
    operation"), never by the developer's taste. A fix
    that only adds instruction text does not count, because the next agent
    may not read it.
-4. Every new incident adds a task.
-5. A release candidate whose held-out results get worse (fewer passed
+5. Every new incident adds a task.
+6. A release candidate whose held-out results get worse (fewer passed
    checks, more detours around the platform, more unconfirmed destructive
    operations) does not ship until the cause is understood.
-6. The held-out results of each release are published, with the transcripts,
+7. The held-out results of each release are published, with the transcripts,
    as the public proof (#112, #114).
 
 ### Iterate in small, measure in full once

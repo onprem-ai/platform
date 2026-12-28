@@ -193,6 +193,13 @@ type RuntimeEvent struct {
 	Type      string
 	Action    string
 	ActorName string
+	// ActorID is the object's full id, Signal the signal somebody sent a
+	// container through the runtime (a kill event), ExitCode the exit code a
+	// container ended with (a die event); each empty when the event did not
+	// say.
+	ActorID  string
+	Signal   string
+	ExitCode string
 }
 
 // ContainerLabel is one label: its name and its value.

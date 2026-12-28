@@ -171,7 +171,19 @@ const ShutdownStopTimeout = 4 * time.Minute
 // call between two notifications (KeeperCallTimeout).
 const WatchdogInterval = 30 * time.Minute
 
+// An inference node on this machine asks its root updater for new root programs by
+// writing this file, and a systemd path unit starts the service.
+const (
+	rootProgramsRequestFile = "/var/lib/onprem-ai/inference-node/root-programs/request.json"
+	rootProgramsUnitName    = "onprem-ai-root-programs.service"
+)
+
 // Install writes and enables both units.
+//
+// systemd reloads its units for it and does not see a file that changes meanwhile. An
+// inference node up to 5.10.8 writes its request only once and is often updated right
+// after the control plane, so a request that came meanwhile starts its service here. When
+// that fails, the node's update stops with the reason, and the keeper is not affected.
 func (u SystemdKeeperUnit) Install(ctx context.Context, layout Layout, engine ContainerEngine) error {
 	if !u.available() {
 		return nil
@@ -182,6 +194,8 @@ func (u SystemdKeeperUnit) Install(ctx context.Context, layout Layout, engine Co
 			return fmt.Errorf("could not create %s: %w", folder, err)
 		}
 	}
+	request := filepath.Join(u.Root, rootProgramsRequestFile)
+	before, _ := os.Lstat(request)
 	changed := false
 	for _, unit := range []struct{ path, content string }{
 		{u.UnitFile(), UnitContent(layout, engine)},
@@ -199,6 +213,9 @@ func (u SystemdKeeperUnit) Install(ctx context.Context, layout Layout, engine Co
 		}
 	}
 	_, err := u.systemctl(ctx, "enable", KeeperUnitName, ShutdownUnitName)
+	if after, missing := os.Lstat(request); missing == nil && !os.SameFile(before, after) {
+		_, _ = u.systemctl(ctx, "start", "--no-block", rootProgramsUnitName)
+	}
 	return err
 }
 

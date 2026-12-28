@@ -91,6 +91,13 @@ const rootProgramsAnswerTimeout = 2 * time.Minute
 // nothing; a longer interval only delays the switch.
 const rootProgramsAnswerPollInterval = time.Second
 
+// rootProgramsRequestRepeatAfter is when an unanswered request is written a second
+// time. systemd does not see a file that changes while it reloads its units (every
+// systemctl daemon-reload on the machine, a tenth of a second and more), and no run
+// starts then. Ten seconds is longer than a usual run; a request written again while
+// the run goes on is not noticed, and one that has its answer installs nothing.
+const rootProgramsRequestRepeatAfter = 10 * time.Second
+
 // RootProgramsUpdate is where this machine keeps the programs that run as root
 // and the files the inference node asks the root updater through. The zero value
 // is a machine whose software installs no program that runs as root (macOS): an
@@ -300,10 +307,12 @@ func (c *Consumer) writeRootProgramsRequest(requestID string, release version.Re
 }
 
 // awaitRootProgramsAnswer polls the answer file until it names this request, bounded
-// by rootProgramsAnswerTimeout. An answer naming another request is an earlier
-// run's and is waited past.
+// by rootProgramsAnswerTimeout, and writes the request a second time when no answer
+// came (rootProgramsRequestRepeatAfter). An answer naming another request is an
+// earlier run's and is waited past.
 func (c *Consumer) awaitRootProgramsAnswer(ctx context.Context, requestID string, release version.ReleaseVersion, programs string) (RootProgramsResult, error) {
-	deadline := c.RootPrograms.now().Add(rootProgramsAnswerTimeout)
+	started, repeated := c.RootPrograms.now(), false
+	deadline := started.Add(rootProgramsAnswerTimeout)
 	for {
 		answer, found, err := c.readRootProgramsAnswer()
 		if err != nil {
@@ -317,6 +326,12 @@ func (c *Consumer) awaitRootProgramsAnswer(ctx context.Context, requestID string
 				"this inference node asked the machine to install the programs it runs as root (%s) from release %s and got no answer within %d minutes, so nothing was switched. "+
 					"The machine's service %s installs them: run 'sudo journalctl -u %s' on the machine to see why it did not answer, then retry the update from the control plane",
 				programs, release.Exact(), int(rootProgramsAnswerTimeout/time.Minute), c.RootPrograms.ServiceName, c.RootPrograms.ServiceName)
+		}
+		if !repeated && c.RootPrograms.now().Sub(started) >= rootProgramsRequestRepeatAfter {
+			repeated = true
+			if err := c.writeRootProgramsRequest(requestID, release); err != nil {
+				return RootProgramsResult{}, err
+			}
 		}
 		if err := c.RootPrograms.sleep(ctx, rootProgramsAnswerPollInterval); err != nil {
 			return RootProgramsResult{}, expectedFailure("root-programs-wait-interrupted",

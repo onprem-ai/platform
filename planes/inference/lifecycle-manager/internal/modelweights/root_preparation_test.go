@@ -156,6 +156,31 @@ func TestAnEarlierRunsAnswerIsWaitedPastAndNoAnswerNamesTheJournal(t *testing.T)
 	}
 }
 
+func TestARequestTheMachineMissedIsWrittenOnceMore(t *testing.T) {
+	// systemd does not see a file that changes while it reloads its units.
+	machine := &fakeMachine{answer: answering(directorypreparation.OutcomePrepared, "")}
+	preparation := newRequestedPreparation(t, machine)
+	answerNextRequest := preparation.Sleep
+	preparation.Sleep = func(ctx context.Context, d time.Duration) error {
+		if machine.clock.Unix() == 1_800_000_000 {
+			if err := os.Remove(preparation.RequestFile); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := os.Stat(preparation.RequestFile); err == nil {
+			return answerNextRequest(ctx, d)
+		}
+		machine.clock = machine.clock.Add(d)
+		return nil
+	}
+	if err := preparation.Prepare(context.Background(), "/data/models"); err != nil {
+		t.Fatalf("the second request was answered, got %v", err)
+	}
+	if waited := machine.clock.Unix() - 1_800_000_000; waited > 15 {
+		t.Fatalf("the second request came after %d seconds, want about 10", waited)
+	}
+}
+
 func TestAMachineWithoutTheProgramOrItsWatcherIsNotAvailable(t *testing.T) {
 	preparation := newRequestedPreparation(t, &fakeMachine{})
 	if missing := preparation.Available(); missing != "" {

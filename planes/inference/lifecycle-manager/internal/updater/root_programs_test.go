@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -256,6 +257,43 @@ func TestAnUpdateThatChangesARootProgramAsksTheMachineAndSwitchesOnInstalled(t *
 	}
 	if strings.Index(lines, "The machine installed") > strings.Index(lines, "42/switching") {
 		t.Fatalf("the switch must come after the machine's answer:\n%s", lines)
+	}
+}
+
+func TestARequestTheMachineMissedIsWrittenOnceMore(t *testing.T) {
+	// systemd does not see a file that changes while it reloads its units.
+	machine := newRootProgramsMachine(t)
+	machine.installRootUpdater()
+	machine.writeFile(filepath.Join(machine.update.ProgramDirectory, "container-admission-control"), installedProxy)
+	started := machine.now
+	var missed os.FileInfo
+	machine.answer = func(request map[string]string) *RootProgramsResult {
+		written, err := os.Stat(machine.update.RequestFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if missed == nil {
+			missed = written
+		}
+		if os.SameFile(missed, written) {
+			return nil
+		}
+		return &RootProgramsResult{
+			RequestID: request["request_id"], Release: mustVersion(t, request["release"]),
+			Outcome: RootProgramsOutcomeInstalled, Message: "installed", CompletedAt: machine.now,
+		}
+	}
+	trial := newRootProgramsUpdate(t, machine, releasedProxy)
+
+	switching, err := trial.consumer.HandlePin(context.Background(), 42, trial.pin)
+	if err != nil || !switching || trial.activeVersion(t) != "3.2.0" {
+		t.Fatalf("the update must go on when the second request is answered: switching=%v active=%s error=%v", switching, trial.activeVersion(t), err)
+	}
+	if waited := machine.now.Sub(started); waited > 15*time.Second {
+		t.Fatalf("the second request came after %v, want about 10 seconds", waited)
+	}
+	if first, last := machine.written[0], machine.written[len(machine.written)-1]; !maps.Equal(first, last) {
+		t.Fatalf("the second request %v is not the first one %v", last, first)
 	}
 }
 

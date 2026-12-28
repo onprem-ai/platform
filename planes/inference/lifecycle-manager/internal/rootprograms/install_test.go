@@ -90,6 +90,30 @@ func TestRunInstallsTheReleaseAlreadyRecordedOnThisMachine(t *testing.T) {
 	}
 }
 
+func TestRunInstallsNothingForARequestThatHasItsAnswer(t *testing.T) {
+	trial, _ := newInstallTestRoot(t, "3.2.0")
+	const before = "#!/bin/sh\necho the version before the update\n"
+	trial.writeRootProgram(selfUpdateProgram, before)
+	if err := Run(t.Context(), trial.deps); err != nil {
+		t.Fatal(err)
+	}
+	_, answer := trial.readWrittenResult()
+	commands := len(trial.runner.everyCommand())
+
+	if err := Run(t.Context(), trial.deps); err != nil {
+		t.Fatalf("Run() error = %v, want the second run of an answered request to end well", err)
+	}
+	if got := trial.readKeptRootProgram(selfUpdateProgram); got != before {
+		t.Fatalf("the kept previous version of %s was replaced:\n%s", selfUpdateProgram, got)
+	}
+	if again := trial.runner.everyCommand()[commands:]; len(again) != 0 {
+		t.Fatalf("the second run started %v, want no command", again)
+	}
+	if _, now := trial.readWrittenResult(); now != answer {
+		t.Fatalf("the second run changed the answer:\n%s", now)
+	}
+}
+
 func TestRunFailsWhenTheManifestDoesNotMatchTheDigestPublishedBesideIt(t *testing.T) {
 	trial, distribution := newInstallTestRoot(t, "3.2.0")
 	distribution.tamperWithManifest()

@@ -478,9 +478,9 @@ WantedBy=multi-user.target
 Description=onprem.ai root-run program update request
 
 [Path]
-# Watching this one file is the only thing that starts an update of the programs
-# that run as root. The inference node writes it in a directory it owns, and the
-# request inside is data root reads, never something root runs.
+# The inference node asks for an update of the programs that run as root by
+# writing this one file, in a directory it owns. The request inside is data root
+# reads, never something root runs.
 PathChanged=%[1]s
 Unit=%[2]s
 

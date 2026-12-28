@@ -2,8 +2,10 @@ package rootprograms
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
@@ -50,6 +52,13 @@ func Run(ctx context.Context, deps Dependencies) error {
 		}
 		return refuse(deps, received, refused.reason)
 	}
+	// The inference node writes a request without an answer a second time. When the
+	// answer came in the same moment, installing again would replace the kept
+	// previous version of the root updater with the current one.
+	if answered(deps, received) {
+		deps.say("the request to install the root-run programs from release %s has its answer already; nothing was installed", received.release.Exact())
+		return nil
+	}
 	// The record of what is installed is read before anything is fetched, so a
 	// release this machine has already moved past costs no download to say no to.
 	recorded, err := readRecord(deps)
@@ -92,6 +101,18 @@ func Run(ctx context.Context, deps Dependencies) error {
 		return fail(deps, received, err)
 	}
 	return accepted(deps, received, installed)
+}
+
+// answered reports whether the answer on the machine is the one to this request. An
+// answer that cannot be read is none: the run then writes a new one.
+func answered(deps Dependencies, received request) bool {
+	body, err := os.ReadFile(deps.path(deps.Layout.RootProgramsResultFile))
+	if err != nil {
+		return false
+	}
+	var answer result
+	return json.Unmarshal(body, &answer) == nil &&
+		answer.RequestID == received.requestID && answer.Release == received.release
 }
 
 // recordCachedFileSetDirectoryRule records the persistent container label rule

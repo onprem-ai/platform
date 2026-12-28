@@ -218,6 +218,6 @@
   kind: explore
   question: >-
     Which software version ran on each inference node last month, and who started the updates?
-  source: docs/proposals/software-update-audit-and-reporting.md
+  source: docs/architecture/updates.md
   todo: >-
     write the facts from the update history and the audit log

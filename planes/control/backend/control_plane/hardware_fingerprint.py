@@ -23,7 +23,7 @@ the outcome is stored beside the signals with the tier it answered from. A
 candidate whose registration is currently connected is not offered: its machine
 is demonstrably alive elsewhere, and merging node history onto a live
 registration is not the operator's question. The full design record is
-``docs/proposals/hardware-fingerprint-reidentification.md``.
+``docs/architecture/hardware-detection.md``.
 """
 
 import uuid

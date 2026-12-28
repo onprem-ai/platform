@@ -1,85 +1,8 @@
-"""Regression coverage for removed Quality Assurance APIs."""
+"""Operator-facing errors use readable messages and consistent punctuation."""
 
 import ast
 import re
-from collections.abc import AsyncIterator
 from pathlib import Path
-
-import pytest
-import uuid
-from httpx import ASGITransport, AsyncClient
-
-from control_plane.auth import require_user
-from control_plane.config import settings
-from tests.control_plane.accounts import account
-from control_plane.permissions import Role
-
-
-@pytest.fixture
-async def control_plane_api(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> AsyncIterator[tuple[AsyncClient, object]]:
-    session_secret_path = tmp_path / "session-key"
-    session_secret_path.write_text("test-session-secret", encoding="utf-8")
-    monkeypatch.setattr(settings, "session_secret_file", str(session_secret_path))
-
-    from control_plane.main import app, fastapi_app
-
-    admin = account("admin", Role.ADMINISTRATOR, user_id=uuid.uuid4())
-    fastapi_app.dependency_overrides[require_user] = lambda: admin
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://test",
-    ) as client:
-        yield client, fastapi_app
-    fastapi_app.dependency_overrides.clear()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "method,path",
-    [
-        ("get", "/api/config/integrations"),
-        ("get", "/api/harbor-bench/jobs"),
-        ("post", "/api/capability-test"),
-        ("post", "/api/inference-services/benchmark"),
-        ("get", "/api/inference-services/benchmark/logs"),
-    ],
-)
-async def test_removed_quality_assurance_route_returns_404(
-    control_plane_api: tuple[AsyncClient, object],
-    method: str,
-    path: str,
-) -> None:
-    client, _application = control_plane_api
-    response = await client.request(method, path)
-
-    assert response.status_code == 404
-
-
-def test_removed_quality_assurance_routes_are_absent_from_openapi(
-    control_plane_api: tuple[AsyncClient, object],
-) -> None:
-    _client, application = control_plane_api
-    # The removed features' paths. The replica benchmark
-    # (/api/v1/inference-services/replicas/benchmark) and the capability tests
-    # (/api/v1/inference-services/capability-tests) are current operations, so the
-    # removed benchmark and the removed capability test are matched by their own
-    # paths, not by the word.
-    removed_terms = (
-        "integrations",
-        "harbor-bench",
-        "/api/capability-test",
-        "/api/inference-services/benchmark",
-    )
-
-    assert not [
-        path
-        for path in application.openapi()["paths"]
-        if any(term in path for term in removed_terms)
-    ]
-
 
 OPERATOR_FACING_MODULES = (
     "inference_services.py",

@@ -130,6 +130,7 @@ async def test_connection_states_and_connected_first_ordering(tmp_path) -> None:
         "disconnected",
         "lost",
     ]
+    assert nodes[0].lifecycle_manager_version == "test"
     assert nodes[0].scheduling_eligible is True
     assert len(nodes_with_removed) == 4
     await engine.dispose()

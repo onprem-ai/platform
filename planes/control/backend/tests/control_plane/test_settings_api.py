@@ -111,12 +111,12 @@ async def test_timezone_defaults_to_utc_and_persists(settings_api) -> None:
 
 
 @pytest.mark.asyncio
-async def test_system_config_rejects_removed_fields(settings_api) -> None:
+async def test_system_config_rejects_unknown_fields(settings_api) -> None:
     client, _session_factory = settings_api
 
     response = await client.put(
         "/api/config/system",
-        json={"timezone": "UTC", "syslog_server": "logs.example.com"},
+        json={"timezone": "UTC", "unknown_setting": "value"},
     )
 
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT

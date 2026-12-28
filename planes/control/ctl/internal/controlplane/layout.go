@@ -201,7 +201,7 @@ func (l Layout) SecretsDirectory() string { return filepath.Join(l.DataDirectory
 // TrustedCertificateAuthoritiesDirectory is the operator's own certificate
 // authorities: the machine's one folder for them, at a fixed path per
 // operating system and never in the install directory
-// (docs/proposals/trusted-certificate-authorities-per-machine.md), so the
+// (docs/architecture/certificate-management.md), so the
 // control plane and the inference node on one machine read the same folder.
 // The control plane's containers read it mounted read-only (.env names it,
 // TRUSTED_CERTIFICATE_AUTHORITIES_DIRECTORY), the install's proxy check and

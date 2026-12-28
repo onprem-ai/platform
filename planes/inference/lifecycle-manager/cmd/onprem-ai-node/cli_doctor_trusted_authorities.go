@@ -13,7 +13,7 @@ import (
 
 // doctorTrustedAuthoritiesRow is the machine's trusted certificate
 // authorities folder in the doctor's report
-// (docs/proposals/trusted-certificate-authorities-per-machine.md): what every
+// (docs/architecture/certificate-management.md): what every
 // outbound TLS connection of this node trusts beside the system roots, what
 // it refuses and why, and the certs.d files the container admission control
 // wrote for the engine's image pulls.

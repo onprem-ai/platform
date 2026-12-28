@@ -3,7 +3,7 @@ package main
 // Before it forwards an image pull of the inference node, the container
 // admission control writes the machine's trusted certificate authorities
 // into the container engine's certs.d file for the image's registry
-// (docs/proposals/trusted-certificate-authorities-per-machine.md): the
+// (docs/architecture/certificate-management.md): the
 // engine reads that file at the pull, so a registry behind a proxy that
 // inspects TLS, or one with a company certificate authority, is trusted with
 // no engine restart and no list of registries to keep. The folder is read at

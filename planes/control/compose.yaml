@@ -23,7 +23,7 @@ x-outbound-proxy-environment: &outbound-proxy-environment
   no_proxy: *outbound-no-proxy
 
 # The machine's own certificate authorities folder, the one fixed folder every
-# plane on this machine reads (docs/proposals/trusted-certificate-authorities-per-machine.md),
+# plane on this machine reads (docs/architecture/certificate-management.md),
 # mounted read-only as the release mounts it. sudo dev/setup.sh creates it;
 # ./dev/run-dev.sh refuses to start without it, so Docker never creates it.
 x-machine-trusted-certificate-authorities-mount: &machine-trusted-certificate-authorities-mount /etc/onprem-ai/trusted-certificate-authorities:/var/lib/onprem-ai/trusted-certificate-authorities:ro

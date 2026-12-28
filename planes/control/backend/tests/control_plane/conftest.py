@@ -84,8 +84,7 @@ def files_are_written_as_an_installer_writes_them() -> Iterator[None]:
     022, so group and others cannot write it.
 
     The trusted-certificate-authorities reader refuses a folder or a file that group
-    or others can write (docs/proposals/trusted-certificate-authorities-per-machine.md,
-    rule 3). A machine whose login umask is 002 would otherwise make every test that
+    or others can write (docs/architecture/certificate-management.md). A machine whose login umask is 002 would otherwise make every test that
     copies a certificate into a folder see it refused."""
     previous = os.umask(0o022)
     yield

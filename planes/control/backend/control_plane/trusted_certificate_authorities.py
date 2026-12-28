@@ -2,7 +2,7 @@
 
 Each machine has one folder for them, ``/etc/onprem-ai/trusted-certificate-authorities/``
 (on a Mac ``/Users/Shared/onprem-ai/trusted-certificate-authorities/``;
-docs/proposals/trusted-certificate-authorities-per-machine.md). An identity provider
+docs/architecture/certificate-management.md). An identity provider
 or a git server whose certificate comes from the operator's own certificate authority
 is trusted once that authority's certificate is in the control plane machine's
 folder: the release's compose file mounts it read-only into the control plane at

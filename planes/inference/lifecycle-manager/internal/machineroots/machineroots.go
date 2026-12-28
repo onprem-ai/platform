@@ -2,7 +2,7 @@
 // inference node trusts: this machine's system roots plus the operator's own
 // certificate authorities in the machine's one folder for them,
 // /etc/onprem-ai/trusted-certificate-authorities
-// (docs/proposals/trusted-certificate-authorities-per-machine.md). The folder
+// (docs/architecture/certificate-management.md). The folder
 // is read once per process, at its first use: the service at its start, a
 // command at each run. A change takes effect when the service restarts.
 package machineroots

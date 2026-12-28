@@ -327,7 +327,7 @@ else
   flunk "the shared trust bundle is one named volume, mounted read-only by its readers"
 fi
 # The machine's one trusted-certificate-authorities folder
-# (docs/proposals/trusted-certificate-authorities-per-machine.md): the path
+# (docs/architecture/certificate-management.md): the path
 # .env names (onprem-ai-ctl writes it from the operating system), else
 # Linux's fixed path; never a folder in the install directory.
 folder_source='${TRUSTED_CERTIFICATE_AUTHORITIES_DIRECTORY:-/etc/onprem-ai/trusted-certificate-authorities}'

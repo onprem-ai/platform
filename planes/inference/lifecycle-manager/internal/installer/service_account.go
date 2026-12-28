@@ -397,7 +397,7 @@ func (i *Installer) EnsureRootProgramDirectories(ctx context.Context) error {
 // EnsureTrustedCertificateAuthoritiesDirectory creates the machine's
 // trusted certificate authorities folder, root's and 0755, when it does not
 // exist, so the operator has the place to copy a certificate authority into
-// (docs/proposals/trusted-certificate-authorities-per-machine.md). An
+// (docs/architecture/certificate-management.md). An
 // existing folder is the operator's and stays as it is, its files and its
 // mode included: doctor names a folder the node cannot use. A layout with no
 // folder (macOS) creates nothing.

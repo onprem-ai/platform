@@ -5,7 +5,7 @@ package trustedauthorities
 // at every pull, and adds the certificates to the system roots. The platform
 // writes one file of its own there per registry it pulls from, with the
 // folder's trusted certificates, and never touches any other file
-// (docs/proposals/trusted-certificate-authorities-per-machine.md). No engine
+// (docs/architecture/certificate-management.md). No engine
 // restart is needed.
 
 import (

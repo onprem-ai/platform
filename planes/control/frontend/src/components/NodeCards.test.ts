@@ -470,6 +470,26 @@ describe('the inference node card', () => {
     expect(publicAddress).toContain('observed')
   })
 
+  it.each([
+    ['downloading', 'Updating'],
+    ['verifying', 'Updating'],
+    ['installing', 'Updating'],
+    ['switching', 'Restarting'],
+    ['healthy', 'Updated'],
+    ['rolled-back', 'Rolled back'],
+    ['failed', 'Update failed'],
+  ])('shows the %s phase as %s beside the node version', async (phase, label) => {
+    liveStats.softwareUpdateNotices = [{
+      inference_node_id: 'node-1', phase, message: 'Update progress', occurred_at: new Date().toISOString(),
+    }]
+    try {
+      const wrapper = await mountCardsWithSettle()
+      expect(wrapper.get('[data-testid="software-update-phase-node-1"]').text()).toBe(label)
+    } finally {
+      liveStats.softwareUpdateNotices = []
+    }
+  })
+
   it('shows the version the inference node reported, labelled, in the Software section', async () => {
     const wrapper = mountCards()
     await settle()

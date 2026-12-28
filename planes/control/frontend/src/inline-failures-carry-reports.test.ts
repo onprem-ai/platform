@@ -19,8 +19,8 @@ import {
 // sink that only takes text takes `formatApiErrorWithReport`, which keeps the id in
 // the text. This test keeps a bare `formatApiError` from coming back to a surface.
 //
-// dirname(fileURLToPath(import.meta.url)): see removed-kserve-surface.test.ts for why
-// not the two-argument URL form under happy-dom.
+// happy-dom resolves a relative URL against the document's HTTP address.
+// Take the directory from the module's file URL directly.
 const SOURCE_ROOT = dirname(fileURLToPath(import.meta.url))
 
 // A call of the sentence-only formatters. `formatApiErrorWithReport` is not matched.

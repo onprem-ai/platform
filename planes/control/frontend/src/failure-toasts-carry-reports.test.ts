@@ -10,8 +10,8 @@ import { describe, expect, it } from 'vitest'
 // such toast goes through `showFailureToast`, which adds the id and the link whenever
 // there is one. This test keeps a hand-built API failure toast from coming back.
 //
-// dirname(fileURLToPath(import.meta.url)): see removed-kserve-surface.test.ts for why
-// not the two-argument URL form under happy-dom.
+// happy-dom resolves a relative URL against the document's HTTP address.
+// Take the directory from the module's file URL directly.
 const SOURCE_ROOT = dirname(fileURLToPath(import.meta.url))
 
 // `toast.error(` whose arguments format an API error: the one pattern that drops the id.

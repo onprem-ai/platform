@@ -2,7 +2,7 @@
 
 Real agents do an operator's tasks with the platform's MCP endpoint and nothing else. A script checks their answers against the platform's own facts. On machines of their own they also get a shell there, and the script checks the machines ([README.md](README.md)). This page is written by `runner/run.py --record` from [`results.jsonl`](results.jsonl), which keeps every recorded measurement.
 
-**186 tasks: 23 optimized, 14 not yet, 4 waiting, 145 to do.** A task is optimized when the platform was changed so that agents do it better.
+**186 tasks: 24 optimized, 13 not yet, 4 waiting, 145 to do.** A task is optimized when the platform was changed so that agents do it better.
 
 How to read the figures: each is the median of a few runs, usually two, so a small difference means nothing. Tokens are all tokens the model processed, cached ones included; the agents' programs count them differently, so compare them within one agent only. Nothing here compares the platform with working without it: that is https://github.com/onprem-ai/platform/issues/114.
 
@@ -11,21 +11,21 @@ How to read the figures: each is the median of a few runs, usually two, so a sma
 | Kind | Tasks | Can run | Of these, steps only | Optimized | Right |
 | --- | --- | --- | --- | --- | --- |
 | **act**: change something, and leave it as the operator wants it | 76 | 15 | 4 | 6 | 98 of 101 |
-| **explore**: find something out on the live platform | 78 | 22 | 0 | 17 | 115 of 120 |
+| **explore**: find something out on the live platform | 78 | 22 | 0 | 18 | 119 of 120 |
 | **explain**: know how the platform works, the same on every installation | 32 | 0 | 0 | 0 |  |
 
 Steps only: the agent names the steps and a script checks those. Nothing is changed, so it is no proof yet that an agent can do the task. On machines of their own, the agent really changes them: `free-disk-space`, `new-version-without-a-gap`, `models-fail-in-turn`, `right-reason-in-the-log`, `wrong-reason-in-the-log`, `errors-for-a-while`, `control-plane-new-ip-address`, `inference-node-new-ip-address`, `api-gateway-port-with-a-connected-node`, `admin-port`, `outbound-proxy-on-the-control-plane`, `outbound-proxy-on-an-inference-node`, `plain-http-port-of-the-api-gateway`, `add-an-inference-node`, `own-certificates`.
 
 ## Before and now
 
-The 12 optimized tasks that were also measured before the change, with the same question. The figures are sums over these tasks.
+The 13 optimized tasks that were also measured before the change, with the same question. The figures are sums over these tasks.
 
 | Agent | Right before | Right now | Calls | Characters read | Tokens | Seconds |
 | --- | --- | --- | --- | --- | --- | --- |
-| claude-haiku-5-5 | 21 of 24 | 24 of 24 | 161 → 114 (-29%) | 1,188,065 → 244,894 (-79%) | 3,153,408 → 1,991,174 (-37%) | 626 → 823 (+31%) |
+| claude-haiku-5-5 | 21 of 26 | 26 of 26 | 173 → 131 (-24%) | 1,222,705 → 279,998 (-77%) | 3,340,324 → 2,193,820 (-34%) | 652 → 850 (+30%) |
 | claude-sonnet-5-6 | 23 of 23 | 24 of 24 | 140 → 143 (+2%) | 706,914 → 478,713 (-32%) | 2,570,613 → 2,463,405 (-4%) | 744 → 1,069 (+44%) |
 | gpt-6-luna | 10 of 12 | 11 of 12 | 105 → 106 (+1%) | 304,145 → 223,977 (-26%) | 2,809,382 → 2,729,752 (-3%) | 659 → 721 (+9%) |
-| qwen4-35b-a3b | 19 of 21 | 23 of 24 | 282 → 131 (-54%) | 1,476,652 → 289,729 (-80%) | 5,859,215 → 1,848,374 (-68%) | 1,497 → 811 (-46%) |
+| qwen4-35b-a3b | 19 of 24 | 25 of 26 | 319 → 153 (-52%) | 1,704,535 → 362,607 (-79%) | 5,859,215 → 2,234,145 (-62%) | 1,797 → 972 (-46%) |
 
 ## Optimize next
 
@@ -33,7 +33,6 @@ Not optimized yet, the least right answers first, then the most tokens.
 
 | Task | Kind | Group | Right | Calls | Refused | Tokens | Known defect |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `errors-for-a-while` | explore | failures | 0 of 4 | 41 | 5 | 525,777 |  |
 | `models-fail-in-turn` | explore | failures | not measured | 0 | 0 | 0 |  |
 | `connection-losses-of-a-day` | explore | failures | 5 of 6 | 20 | 3 | 310,942 | [issue 208](https://github.com/onprem-ai/platform/issues/208) |
 | `no-more-browser-warning` | act | network | 7 of 8 | 16 | 2 | 229,901 |  |
@@ -83,6 +82,17 @@ Not measured before the change with this question.
 - 2026-12-25, [pull request 202](https://github.com/onprem-ai/platform/pull/202): short reads of replica events, filtered by phase and time
 
 Not measured before the change with this question.
+
+### `errors-for-a-while`
+
+> Users got errors from the model small-chat for a while, shortly before we restarted its machines. What happened, from when until when, and why? Write the period as HH:MM-HH:MM UTC.
+
+- 2026-12-28, [pull request 239](https://github.com/onprem-ai/platform/pull/239): failed requests with the times from when until when, instead of numbered bars of a chart
+
+| Agent | Right | Calls | Characters read | Tokens | Seconds |
+| --- | --- | --- | --- | --- | --- |
+| claude-haiku-5-5 | 0 of 2 → 2 of 2 | 12 → 17 (+42%) | 34,640 → 35,104 (+1%) | 186,916 → 202,646 (+8%) | 26 → 27 (+4%) |
+| qwen4-35b-a3b | 0 of 3 → 2 of 2 | 37 → 22 (-41%) | 227,883 → 72,878 (-68%) | 0 → 385,771 | 300 → 161 (-46%) |
 
 ### `gpu-state-now`
 
@@ -323,8 +333,8 @@ Not measured before the change with this question.
 | `right-reason-in-the-log` | qwen4-35b-a3b | 2 of 2 | 0 | 9 | 1 | 29,882 | 115,689 | 26 | 5.10.9, test build of test/agent-tasks-models | 2026-12-28 |
 | `wrong-reason-in-the-log` | claude-haiku-5-5 | 2 of 2 | 0 | 8 | 2 | 24,164 | 122,331 | 17 | 5.10.9, test build of test/agent-tasks-models | 2026-12-28 |
 | `wrong-reason-in-the-log` | qwen4-35b-a3b | 2 of 2 | 0 | 12 | 1 | 33,903 | 161,867 | 23 | 5.10.9, test build of test/agent-tasks-models | 2026-12-28 |
-| `errors-for-a-while` | claude-haiku-5-5 | 0 of 2 | 0 | 12 | 3 | 34,640 | 186,916 | 26 | 5.10.9, test build of test/agent-tasks-models | 2026-12-28 |
-| `errors-for-a-while` | qwen4-35b-a3b | 0 of 2 | 0 | 29 | 2 | 145,705 | 338,861 | 262 | 5.10.9, test build of test/agent-tasks-models | 2026-12-28 |
+| `errors-for-a-while` | claude-haiku-5-5 | 2 of 2 | 0 | 17 | 7 | 35,104 | 202,646 | 27 | 5.10.9, test build of fix/api-values-not-display | 2026-12-28 |
+| `errors-for-a-while` | qwen4-35b-a3b | 2 of 2 | 0 | 22 | 0 | 72,878 | 385,771 | 161 | 5.10.9, test build of fix/api-values-not-display | 2026-12-28 |
 | `gpu-state-now` | claude-haiku-5-5 | 2 of 2 | 0 | 4 | 0 | 24,272 | 78,385 | 10 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `gpu-state-now` | claude-sonnet-5-6 | 2 of 2 | 0 | 4 | 0 | 11,086 | 75,697 | 8 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `gpu-state-now` | qwen4-35b-a3b | 2 of 2 | 0 | 7 | 2 | 24,574 | 83,659 | 15 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |

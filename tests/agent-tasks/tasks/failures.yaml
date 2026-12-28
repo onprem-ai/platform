@@ -212,6 +212,10 @@
   source: https://github.com/onprem-ai/platform/issues/114
   machines: models
   facts: errors_for_a_while
+  optimized:
+    - date: '2026-12-28'
+      change: https://github.com/onprem-ai/platform/pull/239
+      what: failed requests with the times from when until when, instead of numbered bars of a chart
 
 - id: deploying-for-30-minutes
   kind: explore

@@ -15,6 +15,8 @@ on:
 
 permissions:
   contents: read
+  # The OIDC token the release server checks before it stores the badge value.
+  id-token: write
 
 jobs:
   sonarcloud:
@@ -30,7 +32,6 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository
     env:
       HAS_SONAR_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
-      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
 
     steps:
       - name: Checkout repository
@@ -100,12 +101,8 @@ jobs:
       # the badge shows how that step ended. Without SONAR_TOKEN both the scan
       # and this badge are skipped.
       - name: Update quality gate badge
-        if: ${{ !cancelled() && env.HAS_SONAR_TOKEN == 'true' && env.HAS_GIST_SECRET == 'true' }}
-        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        if: ${{ !cancelled() && env.HAS_SONAR_TOKEN == 'true' }}
+        uses: ./.github/actions/write-badges
         with:
-          auth: ${{ secrets.GIST_SECRET }}
-          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
-          filename: platform-sonar-quality-gate.json
-          label: Sonar quality gate
-          message: ${{ steps.scan.outcome == 'success' && 'passed' || 'failed' }}
-          color: ${{ steps.scan.outcome == 'success' && 'green' || 'red' }}
+          badges: |
+            [{"name": "sonar-quality-gate", "label": "Sonar quality gate", "message": "${{ steps.scan.outcome == 'success' && 'passed' || 'failed' }}", "color": "${{ steps.scan.outcome == 'success' && 'green' || 'red' }}"}]

@@ -1,0 +1,48 @@
+name: Write README badge values
+description: >-
+  Writes the current values of the README badges this job reports to the
+  release server, which serves them to shields.io (license-server
+  docs/badges.md). The job's GitHub OIDC token is the only credential: the
+  server's badge policy for this repository names the workflows, refs, events
+  and badge names allowed, and pull requests never write. Each call asks
+  GitHub for a fresh token, which the server takes once. A failed write is a warning, never a
+  failed job: a badge must not fail the tests or the release it reports on.
+  The job needs the permission id-token: write.
+inputs:
+  badges:
+    description: >-
+      JSON array of badges. Each has name and label, then either message and
+      color (a shields.io color name or hex), or coverage (a whole percentage,
+      shown as "N%" in a color from red below 50 to brightgreen from 90).
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Write the badge values
+      shell: bash
+      env:
+        BADGES: ${{ inputs.badges }}
+        API: https://license.api.onprem.ai/v1/badges/publisher/github/write-badge-values
+        AUDIENCE: https://license.api.onprem.ai/publisher
+      run: |
+        set -uo pipefail
+        warn() { echo "::warning title=README badges::$1 The badges keep their last value."; exit 0; }
+        body_badges="$(jq -c 'map(
+          if has("coverage") then
+            {name, label, message: "\(.coverage)%", color: (
+              if .coverage >= 90 then "brightgreen" elif .coverage >= 80 then "green"
+              elif .coverage >= 70 then "yellowgreen" elif .coverage >= 60 then "yellow"
+              elif .coverage >= 50 then "orange" else "red" end)}
+          else {name, label, message, color} end)' <<<"$BADGES")" ||
+          warn "The badges input is not a JSON array of badges."
+        [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]] ||
+          warn "This job has no GitHub OIDC token (permissions: id-token: write)."
+        TOKEN="$(curl -sS --fail --retry 2 \
+          -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+          "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r '.value // empty')"
+        [[ -n "$TOKEN" ]] || warn "GitHub did not issue an OIDC token."
+        echo "::add-mask::$TOKEN"
+        answer="$(TOKEN="$TOKEN" jq -n --argjson badges "$body_badges" '{token: env.TOKEN, badges: $badges}' |
+          curl -sS --fail-with-body -X POST -H 'Content-Type: application/json' --data-binary @- "$API")" ||
+          warn "The release server did not store them: ${answer:-no answer}."
+        echo "Wrote $(jq -r '.written | join(", ")' <<<"$answer") for $(jq -r .repository <<<"$answer")."

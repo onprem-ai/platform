@@ -1,5 +1,5 @@
 """The inference nodes' live use and their model files, for agents
-(docs/proposals/mcp-and-api-reads.md, R3 and R4).
+(docs/architecture/agent-reads.md, R3 and R4).
 
 ``live_use`` answers "how busy, how hot, how full, right now"; ``model-artifacts/overview``
 "which files lie where, and what uses them". Both read what the pages' live channels carry.

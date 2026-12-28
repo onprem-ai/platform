@@ -407,7 +407,7 @@ before the changes were finished.
 ### Learned from the first replaced reads
 
 From https://github.com/onprem-ai/platform/issues/195; the numbers are in
-[MCP and API](mcp-and-api-reads.md).
+[MCP and API](../architecture/agent-reads.md).
 
 Designing a read:
 

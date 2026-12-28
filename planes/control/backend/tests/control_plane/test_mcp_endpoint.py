@@ -1551,7 +1551,7 @@ async def test_the_tool_list_stays_small(harness) -> None:
     assert size / len(tools) <= MAXIMUM_TOOL_LIST_CHARACTERS_PER_TOOL, size
 
 
-#: What a read answers an agent that passes no arguments (docs/proposals/mcp-and-api-reads.md,
+#: What a read answers an agent that passes no arguments (docs/architecture/agent-reads.md,
 #: R6). More comes on request.
 MAXIMUM_DEFAULT_ANSWER_CHARACTERS = 10_000
 

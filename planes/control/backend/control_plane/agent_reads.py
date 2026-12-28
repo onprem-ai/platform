@@ -1,7 +1,7 @@
 """The declaration of who a read route answers: every reader, or agents apart.
 
 MCP and the API share one core and the same writes, but a page's answer does not always
-suit an agent (docs/proposals/mcp-and-api-reads.md). So no read enters the MCP catalog by
+suit an agent (docs/architecture/agent-reads.md). So no read enters the MCP catalog by
 itself: each read route an agent could call declares one of four, combined with
 ``admin_ui`` when a page calls it::
 

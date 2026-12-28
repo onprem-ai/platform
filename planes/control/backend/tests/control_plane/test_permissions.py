@@ -1,4 +1,4 @@
-"""Permissions and roles (docs/proposals/permissions-roles-and-scoped-keys.md).
+"""Permissions and roles (docs/architecture/authentication.md).
 
 Every route asks for one permission, and the built-in roles keep exactly the rights the
 administrator flag stood for: the Operator role is what an account without the flag could

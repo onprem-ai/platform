@@ -613,7 +613,7 @@ async def _forward_long_request(
             detail = await _drain_bounded(response_body)
             accounting.engine_refused_in_stream(response_head.status_code)
             logger.warning(
-                "The engine answered a committed stream on %s with HTTP %d",
+                "The engine answered a committed stream on %r with HTTP %d",
                 path,
                 response_head.status_code,
             )
@@ -650,7 +650,7 @@ def _record(accounting: RequestAccounting, selected: SelectedReplica) -> None:
 def _count_in_band(accounting: RequestAccounting, path: str, reason: RejectionReason) -> None:
     """Count a request no replica answered, after its response was committed."""
     accounting.refused_in_stream(reason)
-    logger.warning("A committed stream on %s failed in-band (%s)", path, reason.metrics_label)
+    logger.warning("A committed stream on %r failed in-band (%s)", path, reason.metrics_label)
 
 
 def _stall_frame(
@@ -661,7 +661,7 @@ def _stall_frame(
     answer that broke off."""
     if answer_started:
         accounting.answer_broke_off()
-        logger.warning("A stream on %s broke off: %s", path, reason)
+        logger.warning("A stream on %r broke off: %s", path, reason)
         code = RejectionReason.UPSTREAM_FAILURE.error_code
     else:
         _count_in_band(accounting, path, RejectionReason.TTFT_DEADLINE)
@@ -721,13 +721,13 @@ def _forward_failure(
     """The refusal for a forward that failed before any response was committed."""
     if isinstance(error, NoSuchGatewayRoute):
         accounting.rejected(RejectionReason.NO_SUCH_ROUTE)
-        logger.info("No route for %s on %s: %s", subject, path, error)
+        logger.info("No route for %s on %r: %s", subject, path, error)
         return _refusal(path, 404, str(error), RejectionReason.NO_SUCH_ROUTE)
     if isinstance(error, LookupError):
         # A deployed model with nothing routable right now (a name nobody deployed was
         # refused with a 404 before forwarding): 503, a retry can succeed.
         accounting.rejected(RejectionReason.MODEL_NOT_AVAILABLE)
-        logger.info("No routable replica for %s requested on %s: %s", subject, path, error)
+        logger.info("No routable replica for %s requested on %r: %s", subject, path, error)
         return _refusal(path, 503, str(error), RejectionReason.MODEL_NOT_AVAILABLE, retry_after=MODEL_NOT_AVAILABLE_RETRY_AFTER_SECONDS)
     if isinstance(error, RequestSlotsExhausted):
         accounting.rejected(RejectionReason.CONCURRENCY_BUDGET)
@@ -932,7 +932,7 @@ async def _anthropic_messages_response(
     if unroutable is not None:
         accounting.rejected(RejectionReason.MODEL_NOT_AVAILABLE)
         logger.info(
-            "No routable replica for model %r requested on %s: %s",
+            "No routable replica for model %r requested on %r: %s",
             routing_model_id,
             path,
             unroutable,
@@ -975,7 +975,7 @@ async def _anthropic_messages_response(
     except LookupError as error:
         accounting.rejected(RejectionReason.MODEL_NOT_AVAILABLE)
         logger.info(
-            "No routable replica for model %r requested on %s: %s",
+            "No routable replica for model %r requested on %r: %s",
             routing_model_id,
             path,
             error,
@@ -1501,7 +1501,7 @@ async def unexpected_failure(request: Request, error: Exception) -> JSONResponse
     error_report_id = report_failure(
         domain="api-gateway-request",
         operation=f"{request.method} {request.url.path}",
-        message=f"The API gateway failed handling {request.method} {request.url.path} "
+        message=f"The API gateway failed handling {request.method} {request.url.path!r} "
         f"({type(error).__name__}): {error}",
         exception=error,
     )
@@ -1679,7 +1679,7 @@ async def route_debug_request_to_service(
     return await _debug_request(
         request,
         path=f"/_debug/services/{inference_service_id}/{container}/{port}/{inference_path}",
-        subject=f"inference service {inference_service_id}",
+        subject=f"inference service {inference_service_id!r}",
         container=container,
         port=port,
         inference_path=inference_path,
@@ -1714,7 +1714,7 @@ async def route_debug_request_to_replica(
             f"/_debug/replicas/{inference_service_replica_id}/{container}/{port}/"
             f"{inference_path}"
         ),
-        subject=f"inference service replica {inference_service_replica_id}",
+        subject=f"inference service replica {inference_service_replica_id!r}",
         container=container,
         port=port,
         inference_path=inference_path,
@@ -1880,7 +1880,7 @@ async def route_by_model_path_prefix(
             api_gateway_key_name=api_gateway_key_name,
         )
         logger.info(
-            "No routable replica for path prefix %r requested on %s: %s",
+            "No routable replica for path prefix %r requested on %r: %s",
             routing_model_id,
             path,
             unroutable,

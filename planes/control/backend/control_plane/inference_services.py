@@ -3174,7 +3174,7 @@ async def deploy_inference_service(
         )
     logger.info(
         "Inference service deployed: inference_service_id=%s model_catalog_id=%s "
-        "deploy_profile_path=%s deploy_request_id=%s replicas=%s warnings=%s "
+        "deploy_profile_path=%r deploy_request_id=%s replicas=%s warnings=%s "
         "model_artifacts_by_inference_node=%s",
         inference_service_id,
         model_catalog_id,
@@ -3250,7 +3250,7 @@ async def _dry_run_deploy(
     finally:
         await database_session.rollback()
     logger.info(
-        "Inference service deploy dry run: model_catalog_id=%s deploy_profile_path=%s "
+        "Inference service deploy dry run: model_catalog_id=%s deploy_profile_path=%r "
         "replicas=%s warnings=%s",
         model_catalog_id,
         deploy_request.deploy_profile_path,

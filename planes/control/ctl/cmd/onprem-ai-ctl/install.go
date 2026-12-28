@@ -392,6 +392,7 @@ func newInstaller(environment controlPlaneEnvironmentValues, softwareReleaseURL 
 		Engine:       environment.machine.engine,
 		Keeper:       environment.machine.keeper(),
 		Firewall:     controlplane.FirewallCommand{},
+		Labels:       environment.machine.containerLabels(),
 		Dial:         environment.machine.dial,
 		Distribution: controlplane.Distribution{BaseURL: softwareReleaseURL, Client: environment.httpClient(outboundProxy)},
 		Target:       environment.machine.target,

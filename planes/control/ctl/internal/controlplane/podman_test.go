@@ -30,11 +30,13 @@ func TestTheInstallNamesTheTwoClientsForPodman(t *testing.T) {
 func TestTheUpdateJobDrivesTheRecordedEngineThroughItsMountedSocket(t *testing.T) {
 	podman := ContainerEngine{Name: EnginePodman, SocketPath: PodmanSocketPath}
 	inJob := podman.Stack(Layout{Directory: testDirectory}, true)
-	if inJob.SocketPath() != DockerSocketPath || inJob.Name != engine.Podman || inJob.Words() != "Podman" {
+	if inJob.SocketPath() != DockerSocketPath || inJob.Name != engine.Podman || inJob.Words() != "Podman" || !inJob.InUpdateJob {
 		t.Fatalf("the update job's adapter = %+v", inJob)
 	}
 	onHost := podman.Stack(Layout{Directory: testDirectory}, false)
-	if onHost.SocketPath() != PodmanSocketPath || onHost.Directory != (Layout{Directory: testDirectory}).DataDirectory() {
+	// On the host the engine check starts podman.socket: a machine records
+	// Podman's socket path, so the path alone cannot tell the host from the job.
+	if onHost.SocketPath() != PodmanSocketPath || onHost.Directory != (Layout{Directory: testDirectory}).DataDirectory() || onHost.InUpdateJob {
 		t.Fatalf("the host's adapter = %+v", onHost)
 	}
 	docker := ContainerEngine{}.Stack(Layout{Directory: testDirectory}, false)

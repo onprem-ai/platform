@@ -54,7 +54,7 @@ func (e ContainerEngine) Socket() string {
 // in the update job's container, where the engine's socket is mounted at
 // Docker's path and the host's systemd is out of reach.
 func (e ContainerEngine) Stack(layout Layout, inJob bool) engine.Command {
-	command := engine.Command{Name: e.Recorded(), Directory: layout.DataDirectory(), InstallDirectory: layout.Directory, DataFolder: layout.Home()}
+	command := engine.Command{Name: e.Recorded(), Directory: layout.DataDirectory(), InstallDirectory: layout.Directory, DataFolder: layout.Home(), InUpdateJob: inJob}
 	switch {
 	case inJob:
 		command.Socket = DockerSocketPath

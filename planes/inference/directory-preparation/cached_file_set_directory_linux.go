@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/onprem-ai/platform/planes/inference/container-admission-control/readergroup"
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/selinuxrules"
 	"github.com/onprem-ai/platform/planes/inference/container-admission-control/systemtrees"
 )
 
@@ -221,9 +222,9 @@ func prepareCachedFileSetDirectory(ctx context.Context, request CachedFileSetDir
 			return "", err
 		}
 		if ruleChanged {
-			label = " and recorded the SELinux label " + ContainerLabelType + " for it"
+			label = " and recorded the SELinux label " + selinuxrules.ContainerLabelType + " for it"
 		} else {
-			label = "; its SELinux label rule " + ContainerLabelType + " was recorded already"
+			label = "; its SELinux label rule " + selinuxrules.ContainerLabelType + " was recorded already"
 		}
 	} else {
 		label = "; this machine runs no SELinux, so it needs no label"
@@ -448,29 +449,14 @@ func (MachineFileContextRules) Enabled() bool {
 	return MachineSELinux{AreaRoot: "/"}.Enabled()
 }
 
-// Record asks the machine's policy for the rule first, and adds or changes it
-// only when it is missing or names another label: semanage answers an existing
-// rule differently from one release to the next, and its list reads the same
-// in all of them.
+// Record records the rule; the shared rules ask the machine's policy first.
 func (MachineFileContextRules) Record(ctx context.Context, directory string) (bool, error) {
-	spec := ContainerFileContextSpec(directory)
-	action := "-a"
-	for _, candidate := range ContainerFileContextSpecs(directory) {
-		labelType, recorded, err := localFileContextRule(ctx, candidate)
-		if err != nil {
-			return false, err
-		}
-		if recorded && labelType == ContainerLabelType {
-			return false, nil
-		}
-		if recorded && candidate == spec {
-			action = "-m"
-		}
+	recorded, err := selinuxrules.Rules{}.Record(ctx, directory)
+	if errors.Is(err, selinuxrules.ErrNoSemanage) {
+		return false, refuse("Install the package policycoreutils-python-utils on the inference node (sudo dnf install policycoreutils-python-utils), then change the directory again.",
+			"this machine runs SELinux, so the model weights need a label rule, and it has no semanage to record one")
 	}
-	if output, err := run(ctx, "semanage", "fcontext", action, "-t", ContainerLabelType, spec); err != nil {
-		return false, fmt.Errorf("could not record the SELinux label rule for %s: %s", directory, commandReason(output, err))
-	}
-	return true, nil
+	return recorded, err
 }
 
 // Apply labels the directory itself, never what is inside it.
@@ -479,32 +465,6 @@ func (MachineFileContextRules) Apply(ctx context.Context, directory string) erro
 		return fmt.Errorf("the SELinux label rule for %s was recorded, but the label could not be applied: %s", directory, commandReason(output, err))
 	}
 	return nil
-}
-
-// localFileContextRule finds the persistent rule recorded for spec in
-// `semanage fcontext -l -C -n`: one rule per line, the spec, the file type,
-// and the label ("<spec>  all files  system_u:object_r:<type>:s0").
-func localFileContextRule(ctx context.Context, spec string) (string, bool, error) {
-	output, err := run(ctx, "semanage", "fcontext", "-l", "-C", "-n")
-	if errors.Is(err, exec.ErrNotFound) {
-		return "", false, refuse("Install the package policycoreutils-python-utils on the inference node (sudo dnf install policycoreutils-python-utils), then change the directory again.",
-			"this machine runs SELinux, so the model weights need a label rule, and it has no semanage to record one")
-	}
-	if err != nil {
-		return "", false, fmt.Errorf("could not list the SELinux label rules: %s", commandReason(output, err))
-	}
-	for _, line := range strings.Split(output, "\n") {
-		if !strings.HasPrefix(line, spec+" ") {
-			continue
-		}
-		fields := strings.Fields(line)
-		label := strings.Split(fields[len(fields)-1], ":")
-		if len(label) >= 3 {
-			return label[2], true, nil
-		}
-		return "", true, nil
-	}
-	return "", false, nil
 }
 
 func run(ctx context.Context, name string, arguments ...string) (string, error) {

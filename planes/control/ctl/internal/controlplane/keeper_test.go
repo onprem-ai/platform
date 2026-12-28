@@ -493,6 +493,36 @@ func TestTheKeepersStartKeepsAControlPlaneThatRuns(t *testing.T) {
 	}
 }
 
+// TestTheKeepersStartKeepsPodmansNetworksAcrossFirewallReloads: the keeper
+// starts after every install and update, also one from the web UI, whose job
+// has no systemd of the host; so it enables netavark's reload unit, also for a
+// control plane that runs. A failure is reported and starts nothing less.
+func TestTheKeepersStartKeepsPodmansNetworksAcrossFirewallReloads(t *testing.T) {
+	fixture := newKeeperFixture(t)
+	fixture.fake.Name = engine.Podman
+	fixture.fake.Fail = func(operation string) error {
+		if operation == "keep-networks-across-firewall-reloads" {
+			return errors.New("systemctl enable exited with 1: Unit file netavark-firewalld-reload.service does not exist")
+		}
+		return nil
+	}
+
+	if err := fixture.keeper.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.Contains(fixture.fake.Calls, "keep-networks-across-firewall-reloads") {
+		t.Fatalf("the keeper's start did not enable netavark's reload unit: %v", fixture.fake.Calls)
+	}
+	if len(fixture.reports) != 1 || fixture.reports[0].Code != "firewall-reload-unit-not-enabled" ||
+		!strings.Contains(fixture.reports[0].Message, "does not exist") || !strings.Contains(fixture.reports[0].Message, "podman network reload --all") {
+		t.Fatalf("want one report with systemd's reason and the command to run meanwhile, got %+v", fixture.reports)
+	}
+	if lines := strings.Join(fixture.lines, "\n"); !strings.Contains(lines, "runs already; nothing was started") {
+		t.Errorf("the failure stopped the keeper's start:\n%s", lines)
+	}
+}
+
 func TestTheKeepersStartBringsUpAControlPlaneThatDoesNotRunWhole(t *testing.T) {
 	postgres := engine.ServiceState{Service: "postgres", State: "running", Health: "healthy"}
 	initDone := engine.ServiceState{Service: "init", State: "exited", ExitCode: 0}

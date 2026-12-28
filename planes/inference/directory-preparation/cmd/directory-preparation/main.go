@@ -20,6 +20,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/selinuxrules"
 	"io"
 	"os"
 	"os/user"
@@ -48,7 +49,7 @@ const policiesNamed = policyControlPlane + " (the list a release ships, at every
 const containerDirectoryMode = directorypreparation.ReaderGroupDirectoryMode
 
 // containerDirectoryLabel is the SELinux type a container may read.
-const containerDirectoryLabel = directorypreparation.ContainerLabelType
+const containerDirectoryLabel = selinuxrules.ContainerLabelType
 
 // The exit codes. -check tells a difference (1) from a run that could not
 // check at all (2), so a caller never reads "could not look" as "differs".

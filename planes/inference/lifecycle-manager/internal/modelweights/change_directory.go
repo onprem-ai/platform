@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/selinuxrules"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -514,7 +515,7 @@ func manualPreparationMessage(target, account string, cause error, selinux bool)
 	}
 	if selinux {
 		steps = append(steps,
-			"sudo semanage fcontext -a -t "+directorypreparation.ContainerLabelType+" "+shellQuote(directorypreparation.ContainerFileContextSpec(target)),
+			"sudo semanage fcontext -a -t "+selinuxrules.ContainerLabelType+" "+shellQuote(selinuxrules.Spec(target)),
 			"sudo restorecon "+quoted)
 	}
 	var fix strings.Builder

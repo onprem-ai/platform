@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/selinuxrules"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -203,8 +204,8 @@ func TestLabelCachedFileSetDirectoryRecordedRuleStillAppliesTheLabel(t *testing.
 	install, layout, root, _ := newSELinuxInstaller(t, runner, true)
 	counters := filepath.Join(layout.DataDirectory, "dcgm-exporter")
 	runner.fileContextRules = map[string]string{
-		containerFileContextSpec(testWeightsDirectory(layout)): "container_file_t",
-		containerFileContextSpec(counters):                     "container_file_t",
+		selinuxrules.Spec(testWeightsDirectory(layout)): "container_file_t",
+		selinuxrules.Spec(counters):                     "container_file_t",
 	}
 	if err := install.LabelCachedFileSetDirectory(context.Background(), counters, true, "the install"); err != nil {
 		t.Fatal(err)
@@ -226,7 +227,7 @@ func TestLabelCachedFileSetDirectoryRuleWithAnotherLabelIsChangedAndRelabelled(t
 	runner := newFakeRunner()
 	runner.dockerSecurityOptions = `["name=selinux"]`
 	install, layout, _, _ := newSELinuxInstaller(t, runner, true)
-	spec := containerFileContextSpec(testWeightsDirectory(layout))
+	spec := selinuxrules.Spec(testWeightsDirectory(layout))
 	runner.fileContextRules = map[string]string{spec: "var_lib_t"}
 	if err := install.LabelCachedFileSetDirectory(context.Background(), testWeightsDirectory(layout), false, "the install"); err != nil {
 		t.Fatal(err)
@@ -290,7 +291,7 @@ func TestLabelCachedFileSetDirectoryRestoreconFailureIsADefectWithItsReason(t *t
 func TestRemoveCachedFileSetFileContextRemovesTheRule(t *testing.T) {
 	runner := newFakeRunner()
 	install, layout, _, said := newSELinuxInstaller(t, runner, true)
-	runner.fileContextRules = map[string]string{containerFileContextSpec(testWeightsDirectory(layout)): "container_file_t"}
+	runner.fileContextRules = map[string]string{selinuxrules.Spec(testWeightsDirectory(layout)): "container_file_t"}
 	if err := install.RemoveCachedFileSetFileContext(context.Background(), []string{testWeightsDirectory(layout)}); err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +349,7 @@ func TestRemoveCachedFileSetFileContextRefusalNamesTheManualCommand(t *testing.T
 	runner := newFakeRunner()
 	runner.semanageWriteRefuses = true
 	install, layout, _, _ := newSELinuxInstaller(t, runner, true)
-	runner.fileContextRules = map[string]string{containerFileContextSpec(testWeightsDirectory(layout)): "container_file_t"}
+	runner.fileContextRules = map[string]string{selinuxrules.Spec(testWeightsDirectory(layout)): "container_file_t"}
 	err := install.RemoveCachedFileSetFileContext(context.Background(), []string{testWeightsDirectory(layout)})
 	var failure *Failure
 	if !errors.As(err, &failure) || !failure.Expected {
@@ -408,7 +409,7 @@ func TestEnsureCachedFileSetDirectoryRuleRecordsTheRuleAndTouchesNothing(t *test
 	if err := install.EnsureCachedFileSetDirectoryRule(context.Background(), directory); err != nil {
 		t.Fatal(err)
 	}
-	if len(runner.callsMatching("semanage fcontext -a -t container_file_t "+containerFileContextSpec(directory))) != 1 {
+	if len(runner.callsMatching("semanage fcontext -a -t container_file_t "+selinuxrules.Spec(directory))) != 1 {
 		t.Fatalf("the rule was not recorded: %v", runner.calls)
 	}
 	if len(runner.callsMatching("restorecon")) != 0 {
@@ -425,7 +426,7 @@ func TestEnsureCachedFileSetDirectoryRuleChangesNothingWhenTheRuleIsRecorded(t *
 	runner.dockerSecurityOptions = `["name=selinux"]`
 	install, layout, _, _ := newSELinuxInstaller(t, runner, true)
 	directory := filepath.Join(layout.DataDirectory, "probe---set")
-	runner.fileContextRules = map[string]string{containerFileContextSpec(directory): "container_file_t"}
+	runner.fileContextRules = map[string]string{selinuxrules.Spec(directory): "container_file_t"}
 	if err := install.EnsureCachedFileSetDirectoryRule(context.Background(), directory); err != nil {
 		t.Fatal(err)
 	}

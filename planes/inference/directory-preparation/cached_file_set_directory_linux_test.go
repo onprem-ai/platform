@@ -268,15 +268,6 @@ func TestALabelRuleThatCannotBeRecordedIsAFailure(t *testing.T) {
 	}
 }
 
-func TestTheSpecEscapesThePath(t *testing.T) {
-	if got := ContainerFileContextSpec("/data/onprem.ai/model-weights/"); got != `/data/onprem\.ai/model-weights(/.*)?` {
-		t.Fatalf("got %q", got)
-	}
-	if got := ContainerFileContextSpec("/data/.*"); got != `/data/\.\*(/.*)?` {
-		t.Fatalf("a path with .* must name one directory: got %q", got)
-	}
-}
-
 // The request with a field this program does not know is read, and the field
 // is ignored: the inference node of another release can write the request. An
 // owner field gives nothing, because the request type has no owner: the unit
@@ -365,14 +356,5 @@ func TestTheAnswerIsHandedToTheGroupItIsReadWith(t *testing.T) {
 	}
 	if int(status.Gid) != os.Getgid() || status.Mode&0o777 != 0o640 {
 		t.Fatalf("the answer is group %d mode %o, want group %d mode 640", status.Gid, status.Mode&0o777, os.Getgid())
-	}
-}
-
-func TestBothSpecFormsAreLookedUp(t *testing.T) {
-	if got := ContainerFileContextSpecs("/data/onprem.ai/models"); len(got) != 2 || got[1] != "/data/onprem.ai/models(/.*)?" {
-		t.Fatalf("got %q, want the escaped spec and the one earlier releases recorded", got)
-	}
-	if got := ContainerFileContextSpecs("/var/lib/onprem-ai/inference-node/cached-file-sets"); len(got) != 1 {
-		t.Fatalf("a path without metacharacters has one spec: %q", got)
 	}
 }

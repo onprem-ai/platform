@@ -68,6 +68,7 @@ func runUninstallCommand(ctx context.Context, args []string, environment control
 		Stack: environment.machine.stackOn(false), Engine: environment.machine.engine,
 		Keeper:   environment.machine.keeper(),
 		Firewall: controlplane.FirewallCommand{},
+		Labels:   environment.machine.containerLabels(),
 		Say:      func(format string, arguments ...any) { _, _ = fmt.Fprintf(stdout, "==> "+format+"\n", arguments...) },
 	}
 	plan, err := uninstaller.Plan(*removeData)

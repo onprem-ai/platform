@@ -226,6 +226,7 @@ func machineCommandEnvironment(t *testing.T, server *httptest.Server) (controlPl
 		machine:      controlplane.Machine{Root: root, Chown: func(string, int, int) error { return nil }},
 		stack:        docker,
 		unit:         &controlplane.FakeKeeperUnit{},
+		labels:       noLabels{},
 		isRoot:       func() bool { return true },
 		target:       "linux-amd64",
 		addresses:    func() []string { return []string{"10.0.4.10"} },
@@ -1915,3 +1916,9 @@ func TestANewInstallRefusesAVariableThatCannotBeASetting(t *testing.T) {
 		t.Error("the refused install left a config file")
 	}
 }
+
+// noLabels records no SELinux rule: the tests' machine is a scratch folder.
+type noLabels struct{}
+
+func (noLabels) Label(context.Context, ...string) error  { return nil }
+func (noLabels) Remove(context.Context, ...string) error { return nil }

@@ -391,6 +391,16 @@ func (k *Keeper) startLocked(ctx context.Context, bootID string) error {
 	if err := k.Machine.PrepareSettingsRequestDirectories(k.Layout); err != nil {
 		return err
 	}
+	// At every start on the machine, so an install, a restart and an update
+	// from the web UI (whose job has no systemd of the host) all get it. A
+	// failure keeps the control plane running: only a later firewalld reload
+	// would cut its networks.
+	if err := k.Stack.KeepNetworksAcrossFirewallReloads(ctx); err != nil {
+		k.fail(KeeperFailure{Service: StackService, Code: "firewall-reload-unit-not-enabled", Message: fmt.Sprintf(
+			"Podman's networks will not be set up again after a firewalld reload, because %s could not be enabled (%v). "+
+				"Enable it with sudo systemctl enable --now %s; until then, run sudo podman network reload --all after every sudo firewall-cmd --reload.",
+			engine.NetavarkFirewalldReloadUnit, err, engine.NetavarkFirewalldReloadUnit)})
+	}
 	// The update job cannot write the config file: the keeper of the release it
 	// installed does, here.
 	k.Machine.writeWaitingAddresses(k.Layout, k.log)

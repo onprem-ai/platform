@@ -91,6 +91,16 @@ type Stack interface {
 	// adapter needs is present; otherwise an error naming what is missing and
 	// how to get it. Nothing is changed.
 	Check(ctx context.Context) error
+	// ConfinesContainers says whether the engine confines its containers with
+	// SELinux: Podman does on every SELinux machine, Docker only when its
+	// daemon runs with --selinux-enabled. Only then does a file a container
+	// reads need the label containers read.
+	ConfinesContainers(ctx context.Context) (bool, error)
+	// EnableEngine enables and starts the engine's API socket where this
+	// program may (Podman on the host, through systemd), so it also starts at
+	// every boot; nothing elsewhere. The install takes it, every other command
+	// only checks.
+	EnableEngine(ctx context.Context) error
 	// Validate reads the release's stack definition with this machine's
 	// settings and refuses it with the reason when it does not fit.
 	Validate(ctx context.Context, release Release) error
@@ -162,6 +172,10 @@ type Stack interface {
 	// AfterFirewallReload puts the engine's own firewall entries back after a
 	// firewalld reload; nothing on an engine that keeps none.
 	AfterFirewallReload(ctx context.Context) error
+	// KeepNetworksAcrossFirewallReloads makes the engine put its firewall
+	// entries back after every firewalld reload, also one the operator runs;
+	// nothing on an engine that keeps none.
+	KeepNetworksAcrossFirewallReloads(ctx context.Context) error
 	// Words is the engine's name as an operator reads it: Docker or Podman.
 	Words() string
 }

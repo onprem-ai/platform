@@ -24,4 +24,3 @@ COPY --from=build /inference-node-transport-endpoint /inference-node-transport-e
 # uid. It listens on an unprivileged port and writes nothing.
 USER 1000:1000
 ENTRYPOINT ["/inference-node-transport-endpoint"]
-HEALTHCHECK --interval=10s --timeout=5s --retries=6 CMD ["/inference-node-transport-endpoint", "-health"]

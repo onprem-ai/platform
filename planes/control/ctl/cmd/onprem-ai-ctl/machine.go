@@ -12,6 +12,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/selinuxrules"
 	"io"
 	"os"
 	"time"
@@ -32,7 +33,9 @@ type machineEnvironment struct {
 	// engine's adapter. The tests set a fake.
 	stack engine.Stack
 	// unit is the keeper's systemd unit; nil is the real one under /etc.
-	unit         controlplane.KeeperUnit
+	unit controlplane.KeeperUnit
+	// labels records the SELinux label rules; nil is the machine's policy.
+	labels       controlplane.ContainerLabels
 	isRoot       func() bool
 	target       string
 	addresses    func() []string
@@ -179,6 +182,15 @@ func (m machineEnvironment) keeper() controlplane.KeeperUnit {
 		return m.unit
 	}
 	return controlplane.SystemdKeeperUnit{}
+}
+
+// containerLabels records the SELinux label rules of the folders containers
+// read.
+func (m machineEnvironment) containerLabels() controlplane.ContainerLabels {
+	if m.labels != nil {
+		return m.labels
+	}
+	return selinuxrules.Rules{}
 }
 
 // machineContainerEngine is the container engine this machine's control plane

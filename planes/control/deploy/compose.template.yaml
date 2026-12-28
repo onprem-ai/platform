@@ -268,8 +268,13 @@ services:
     # directory-preparation, and the secrets are uid 1000's, so it runs as 1000.
     user: "1000:1000"
     read_only: true
+    # /run/secrets on a tmpfs: on Rocky Linux and RHEL, Podman mounts the
+    # machine's subscription folder at /run/secrets in every container
+    # (containers-common's mounts.conf), and in a read-only container crun then
+    # cannot create the secrets' mount points in it.
     tmpfs:
       - /tmp
+      - /run/secrets
     environment:
       RUSTFS_ACCESS_KEY_FILE: /run/secrets/object_storage_access_key
       RUSTFS_SECRET_KEY_FILE: /run/secrets/object_storage_secret_key
@@ -555,10 +560,11 @@ services:
     network_mode: none
     read_only: true
     cap_drop: [ALL]
-    # It keeps SELinux labelling: the machine's trust store is labelled
-    # cert_t by the operating system, which containers may read, so its folder
-    # is never relabelled.
-    security_opt: ["no-new-privileges:true"]
+    # label=disable: the machine's trust store is labelled cert_t by the
+    # operating system, which a container may not read (Rocky Linux 10), and
+    # it is the system's folder, never relabelled. This step has no network,
+    # no capability, no secret and a read-only file system, and it exits.
+    security_opt: ["no-new-privileges:true", "label=disable"]
     environment:
       TRUSTED_CERTIFICATE_AUTHORITIES_DIRECTORY: /var/lib/onprem-ai/trusted-certificate-authorities
       MACHINE_TRUST_STORE_FILE: "${MACHINE_TRUST_STORE_FILE:-}"
@@ -788,6 +794,13 @@ services:
         condition: service_completed_successfully
       container-admission-control:
         condition: service_started
+    # Here and not only in the image: Podman ignores the HEALTHCHECK of an OCI
+    # image, and onprem-ai-ctl restarts this service when it is unhealthy.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8460/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
     restart: on-failure
     labels:
       ai.onprem.keep-running: restart-when-unhealthy
@@ -941,6 +954,13 @@ services:
     user: "1000:1000"
     volumes:
       - edge-certificates:/var/lib/onprem-ai/edge-certificates:ro
+    # Here and not only in the image: Podman ignores the HEALTHCHECK of an OCI
+    # image, and the edge waits for this service to be healthy.
+    healthcheck:
+      test: ["CMD", "/inference-node-transport-endpoint", "-health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
     depends_on:
       edge-certificate-writer:
         condition: service_healthy

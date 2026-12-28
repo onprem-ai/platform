@@ -82,6 +82,9 @@ type Installer struct {
 	// Keeper is the systemd unit that keeps the control plane running; the
 	// install writes and enables it. nil leaves units alone (the tests).
 	Keeper KeeperUnit
+	// Labels records the SELinux label rules of the folders containers read;
+	// nil records none (the tests).
+	Labels ContainerLabels
 	// Firewall opens the published ports where the engine does not (Podman
 	// with firewalld); nil leaves the firewall as it is.
 	Firewall Firewall
@@ -171,8 +174,23 @@ func (i Installer) containerEngine() ContainerEngine {
 	return ContainerEngine{Name: EngineDocker}
 }
 
+// EnableEngine enables the engine's socket where this program may (Podman's,
+// through systemd, which starts it at every boot from then on), then checks
+// the engine (CheckEngine). Only the install takes it; every other command
+// only checks.
+func EnableEngine(ctx context.Context, stack engine.Stack) error {
+	if err := stack.EnableEngine(ctx); err != nil {
+		var refusal *engine.CheckError
+		if errors.As(err, &refusal) {
+			return Expected(refusal.Code, refusal.Message)
+		}
+		return Expected("container-engine-not-started", fmt.Sprintf("The container engine could not be started (%v). Start it and run the command again.", err))
+	}
+	return CheckEngine(ctx, stack)
+}
+
 // CheckEngine refuses a machine whose container engine cannot run the control
-// plane, with what is missing and how to get it.
+// plane, with what is missing and how to get it. It changes nothing.
 func CheckEngine(ctx context.Context, stack engine.Stack) error {
 	if err := stack.Check(ctx); err != nil {
 		var refusal *engine.CheckError
@@ -262,7 +280,7 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 	if err := i.checkCertificateFiles(options); err != nil {
 		return "", err
 	}
-	if err := CheckEngine(ctx, i.Stack); err != nil {
+	if err := EnableEngine(ctx, i.Stack); err != nil {
 		return "", err
 	}
 	i.say("Running the control plane on %s", i.Stack.Words())
@@ -422,6 +440,9 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 		return "", err
 	}
 	if err := i.Machine.PrepareSettingsRequestDirectories(i.Layout); err != nil {
+		return "", err
+	}
+	if err := i.labelForContainers(ctx); err != nil {
 		return "", err
 	}
 

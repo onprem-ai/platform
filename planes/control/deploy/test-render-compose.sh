@@ -291,7 +291,7 @@ if grep -qF '    command: ["python", "-m", "control_plane.trusted_certificate_au
    grep -q '^    network_mode: none$' <<<"$writer_block" &&
    grep -q '^    read_only: true$' <<<"$writer_block" &&
    grep -q '^    cap_drop: \[ALL\]$' <<<"$writer_block" &&
-   grep -q '^    security_opt: \["no-new-privileges:true"\]$' <<<"$writer_block" &&
+   grep -q '^    security_opt: \["no-new-privileges:true", "label=disable"\]$' <<<"$writer_block" &&
    grep -q '^    restart: "no"$' <<<"$writer_block" &&
    grep -q '^      - trusted-certificate-authorities-bundle:/var/lib/onprem-ai/trusted-certificate-authorities-bundle$' <<<"$writer_block" &&
    [[ "$(awk '/^    depends_on:$/ { inside = 1; next } inside && /^      [a-z-]+:$/ { print $1 } inside && /^    [a-z]/ { exit }' <<<"$writer_block")" == "directory-preparation:" ]] &&
@@ -832,6 +832,56 @@ if [[ -z "$stateful_restartable" ]]; then
   pass "no stateful service is restarted for its health"
 else
   flunk "no stateful service is restarted for its health" "$stateful_restartable"
+fi
+
+# Podman ignores the HEALTHCHECK of an OCI image, so a service's health check
+# has one home, the compose file: no image of the control plane declares one,
+# and a service another waits for as healthy declares its own here (without
+# one, compose on Podman stops the start: "has no healthcheck configured").
+# The keeper reads the same health, so none may be switched off.
+image_checks="$(grep -l '^HEALTHCHECK' "$DEPLOY_DIRECTORY"/../*/Dockerfile* 2>/dev/null || true)"
+if [[ -z "$image_checks" ]]; then
+  pass "no image of the control plane declares its own health check"
+else
+  flunk "no image of the control plane declares its own health check" "$image_checks"
+fi
+if ! grep -qE '^      disable: true' "$rendered"; then
+  pass "no health check is switched off"
+else
+  flunk "no health check is switched off" "$(grep -nE '^      disable: true' "$rendered")"
+fi
+unchecked="$(awk '
+  /^services:/ { in_services = 1; next }
+  in_services && /^[a-z]/ { in_services = 0 }
+  in_services && /^  [a-z][a-z0-9-]*:$/ { service = $1; sub(":", "", service); next }
+  in_services && /^    healthcheck:/ { checked[service] = 1 }
+  in_services && /^      [a-z][a-z0-9-]*:$/ { dependency = $1; sub(":", "", dependency) }
+  in_services && /condition: service_healthy/ { awaited[dependency] = 1 }
+  END { for (s in awaited) if (!checked[s]) print s }
+' "$rendered")"
+if [[ -z "$unchecked" ]]; then
+  pass "every service waited for as healthy declares its health check"
+else
+  flunk "every service waited for as healthy declares its health check" "without one: $unchecked"
+fi
+
+# On Rocky Linux and RHEL, Podman mounts the subscription folder at
+# /run/secrets in every container, and in a read-only container crun cannot
+# create a secret's mount point in it: such a service needs a tmpfs there.
+unmountable="$(awk '
+  /^services:/ { in_services = 1; next }
+  in_services && /^[a-z]/ { in_services = 0 }
+  in_services && /^  [a-z][a-z0-9-]*:$/ { service = $1; sub(":", "", service); section = ""; next }
+  in_services && /^    [a-z_]+:/ { section = $1 }
+  in_services && /^    read_only: true/ { read_only[service] = 1 }
+  in_services && section == "secrets:" && /^      - / { secrets[service] = 1 }
+  in_services && section == "tmpfs:" && /^      - \/run\/secrets$/ { tmpfs[service] = 1 }
+  END { for (s in secrets) if (read_only[s] && !tmpfs[s]) print s }
+' "$rendered")"
+if [[ -z "$unmountable" ]] && grep -q '^      - /run/secrets$' "$rendered"; then
+  pass "every read-only service with secrets has a tmpfs at /run/secrets"
+else
+  flunk "every read-only service with secrets has a tmpfs at /run/secrets" "without one: $unmountable"
 fi
 
 # An image without a digest in the template is refused.

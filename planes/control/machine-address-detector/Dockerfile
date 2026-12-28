@@ -15,11 +15,12 @@ ARG TARGETOS
 ARG TARGETARCH
 # The one module of the repository the ctl module imports is the container
 # admission control (a replace directive, no download): its reader of the
-# machine's trusted-certificate-authorities folder, and its checks of the
-# container engine's proxy and trust store.
+# machine's trusted-certificate-authorities folder, its checks of the
+# container engine's proxy and trust store, and its SELinux label rules.
 COPY planes/inference/container-admission-control/go.mod /src/planes/inference/container-admission-control/go.mod
 COPY planes/inference/container-admission-control/enginesetup/ /src/planes/inference/container-admission-control/enginesetup/
 COPY planes/inference/container-admission-control/trustedauthorities/ /src/planes/inference/container-admission-control/trustedauthorities/
+COPY planes/inference/container-admission-control/selinuxrules/ /src/planes/inference/container-admission-control/selinuxrules/
 WORKDIR /src/planes/control/ctl
 COPY planes/control/ctl/go.mod planes/control/ctl/go.sum ./
 RUN go mod download && go mod verify
@@ -37,4 +38,3 @@ COPY --from=build --chown=1000:1000 /machine-addresses /var/lib/onprem-ai/machin
 # file into its volume. It listens on no port and sends nothing.
 USER 1000:1000
 ENTRYPOINT ["/machine-address-detector"]
-HEALTHCHECK --interval=10s --timeout=5s --retries=6 CMD ["/machine-address-detector", "-health"]

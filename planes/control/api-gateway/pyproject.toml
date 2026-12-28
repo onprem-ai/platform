@@ -62,12 +62,12 @@ extend-select = ["TID251"]
 # client built any other way takes the proxy when the operator sets one, and
 # fails where the rest of the gateway succeeds.
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
-"httpx.AsyncClient" = { msg = "Build it with api_gateway.outbound_http: internal_service_http_client() for one of the control plane's own services. Issue #350." }
-"httpx.Client" = { msg = "Build it with api_gateway.outbound_http: internal_service_http_client() for one of the control plane's own services. Issue #350." }
-"ssl.create_default_context" = { msg = "Build the client with api_gateway.outbound_http: internal_service_http_client(); the API gateway has no destination outside the machine that a context of its own would serve. Issue #350." }
-"urllib.request.urlopen" = { msg = "Build the client with api_gateway.outbound_http: internal_service_http_client(). Issue #350." }
-"requests" = { msg = "Build the client with api_gateway.outbound_http: internal_service_http_client(). Issue #350." }
-"aiohttp" = { msg = "Build the client with api_gateway.outbound_http: internal_service_http_client(). Issue #350." }
+"httpx.AsyncClient" = { msg = "Build it with api_gateway.outbound_http: internal_service_http_client() for one of the control plane's own services." }
+"httpx.Client" = { msg = "Build it with api_gateway.outbound_http: internal_service_http_client() for one of the control plane's own services." }
+"ssl.create_default_context" = { msg = "Build the client with api_gateway.outbound_http: internal_service_http_client(); the API gateway has no destination outside the machine that a context of its own would serve." }
+"urllib.request.urlopen" = { msg = "Build the client with api_gateway.outbound_http: internal_service_http_client()." }
+"requests" = { msg = "Build the client with api_gateway.outbound_http: internal_service_http_client()." }
+"aiohttp" = { msg = "Build the client with api_gateway.outbound_http: internal_service_http_client()." }
 
 # Where a banned API above is legitimate. An entry lifts TID251
 # for the whole file. The one api_gateway file below constructs the client

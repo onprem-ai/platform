@@ -119,12 +119,12 @@ extend-select = ["TID251", "PLW1509"]
 # certificate authorities (the system store plus trusted-certificate-authorities/)
 # and follows the same proxy rule. A client built any other way trusts a
 # different set of authorities than the rest of the control plane.
-"httpx.AsyncClient" = { msg = "Build it with control_plane.outbound_http: external_http_client() for a destination outside the machine, internal_service_http_client() for one of the control plane's own services. Issue #350." }
-"httpx.Client" = { msg = "Build it with control_plane.outbound_http: external_http_client() for a destination outside the machine, internal_service_http_client() for one of the control plane's own services. Issue #350." }
-"ssl.create_default_context" = { msg = "Take the context from control_plane.outbound_http (external_http_client() loads it) or control_plane.trusted_certificate_authorities.ssl_context(), so the operator's trusted-certificate-authorities/ folder is trusted too. Issue #350." }
-"urllib.request.urlopen" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client(). Issue #350." }
-"requests" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client(). Issue #350." }
-"aiohttp" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client(). Issue #350." }
+"httpx.AsyncClient" = { msg = "Build it with control_plane.outbound_http: external_http_client() for a destination outside the machine, internal_service_http_client() for one of the control plane's own services." }
+"httpx.Client" = { msg = "Build it with control_plane.outbound_http: external_http_client() for a destination outside the machine, internal_service_http_client() for one of the control plane's own services." }
+"ssl.create_default_context" = { msg = "Take the context from control_plane.outbound_http (external_http_client() loads it) or control_plane.trusted_certificate_authorities.ssl_context(), so the operator's trusted-certificate-authorities/ folder is trusted too." }
+"urllib.request.urlopen" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client()." }
+"requests" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client()." }
+"aiohttp" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client()." }
 
 # Where a banned API above is legitimate. An entry lifts TID251
 # for the whole file, so it also lifts the dataclasses ban in it; the two

@@ -137,6 +137,10 @@ _HISTORICAL_RELEASE_LINES = frozenset(
         # past, which stays when the version moves on.
         'FIRST_RELEASE_WITH_MAINTENANCE = ReleaseVersion(exact="5.4.0-rc.2")',
         'FIRST_STABLE_RELEASE_WITH_MAINTENANCE = "5.4.0"',
+        # The first release whose inference nodes take --control-plane-addresses: what
+        # a person or an agent reads about older nodes.
+        '"inference node software before release 5.10.9, set "',
+        '"the outbound proxy saved there. Node software before release 5.10.9 knows "',
     }
 )
 

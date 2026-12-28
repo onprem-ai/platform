@@ -10,7 +10,7 @@
 #
 # Fields of an entry:
 #   code              The stable code, contract vocabulary. A minor release only adds codes;
-#                     a code is never renamed or removed (CLAUDE.md, version compatibility).
+#                     a code is never renamed or removed (AGENTS.md, version compatibility).
 #   headline          Two to four words the UI and the support text show.
 #   class             expected (an operator action or a wait resolves it) or unexpected (a
 #                     defect: nothing the operator does fixes it). It changes the wording

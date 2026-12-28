@@ -125,4 +125,4 @@ hard delete drops the ciphertext and names while keeping the version's number an
 so a replica pinned to it shows it as removed. The desired state carries the pinned
 versions' bytes inline, and the inference node verifies them against their SHA-256
 before writing them. Secrets never appear in error text, logs, or
-error report packages; the error transparency rules in `CLAUDE.md` require redaction.
+error report packages; the error transparency rules in `AGENTS.md` require redaction.

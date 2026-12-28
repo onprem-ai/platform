@@ -175,7 +175,7 @@ dev/gates.sh --list           # the gates, to run one: dev/gates.sh <name>
 
 It ends by proving the result from a fresh login shell, and rerunning it is safe. Open a new terminal (or log in again, for the docker group) before you start. The Dev setup badge above is the same setup, run on a fresh Ubuntu 24.04 in CI.
 
-In a sandbox where `~/.cache` is not writable, the caches are pointed into the workspace; see [`CLAUDE.md`](CLAUDE.md) (Development machine setup). A GPU dev node needs the machine's NVIDIA driver and userspace libraries; the GPU-host test tier needs real hardware (see [`planes/inference/lifecycle-manager/tests/README.md`](planes/inference/lifecycle-manager/tests/README.md)).
+In a sandbox where `~/.cache` is not writable, the caches are pointed into the workspace; see [`AGENTS.md`](AGENTS.md) (Development machine setup). A GPU dev node needs the machine's NVIDIA driver and userspace libraries; the GPU-host test tier needs real hardware (see [`planes/inference/lifecycle-manager/tests/README.md`](planes/inference/lifecycle-manager/tests/README.md)).
 
 </details>
 
@@ -201,7 +201,7 @@ The full set is in [`docs/architecture/design-principles.md`](docs/architecture/
 
 ## Contributing
 
-Contributions are welcome. Start with [`CONTRIBUTING.md`](CONTRIBUTING.md); [`CLAUDE.md`](CLAUDE.md) holds the rules every change follows, and [`SECURITY.md`](SECURITY.md) explains how to report a vulnerability.
+Contributions are welcome. Start with [`CONTRIBUTING.md`](CONTRIBUTING.md); [`AGENTS.md`](AGENTS.md) holds the rules every change follows, and [`SECURITY.md`](SECURITY.md) explains how to report a vulnerability.
 
 ## License
 

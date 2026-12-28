@@ -120,7 +120,7 @@ next command never refuses on a row a failed command left.
 ### 5. Refusals follow the operator message layout
 
 Every refusal the flow can print follows the repository's operator message
-layout (CLAUDE.md, error classification): one line saying what failed, then
+layout (AGENTS.md, error classification): one line saying what failed, then
 `Cause:` in keywords, then `Fix:` with numbered steps, one exact command, path
 or UI location each —
 

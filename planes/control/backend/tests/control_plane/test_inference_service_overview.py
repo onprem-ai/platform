@@ -1,4 +1,4 @@
-"""The inference service overview (CLAUDE.md, overview methods).
+"""The inference service overview (AGENTS.md, overview methods).
 
 GET /api/v1/inference-services/overview answers every service in one short row, with
 one short row per replica, under the full record's own field names; POST

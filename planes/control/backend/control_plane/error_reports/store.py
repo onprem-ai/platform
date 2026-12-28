@@ -179,7 +179,7 @@ async def record_package_files(
     """What object storage holds for this package, whatever state the row ends in.
 
     Its own function because a package whose upload failed halfway is PARTIAL and still
-    has files an operator can download: the index must say which ones (CLAUDE.md error
+    has files an operator can download: the index must say which ones (AGENTS.md error
     transparency).
     """
     row = await _require_row(database_session, error_report_id)
@@ -1018,7 +1018,7 @@ async def record_error_report_from_inference_node(
     existing = await database_session.get(ErrorReportRow, error_report.error_report_id)
     if existing is not None:
         # The node's own text can carry a secret on a later arrival exactly as it can on
-        # the first (CLAUDE.md error transparency): run the incoming record through the
+        # the first (AGENTS.md error transparency): run the incoming record through the
         # same redactor before any of its node-supplied strings reach the row.
         redacted = record.redacted()
         existing.occurrence_count = redacted.occurrence_count

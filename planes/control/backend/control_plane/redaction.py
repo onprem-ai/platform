@@ -4,7 +4,7 @@ Everything that leaves this process as text -- an error message, a stored contex
 local in a stack trace, a log line, a captured request body, a package file -- passes
 through here first. The rule is not "remove anything that looks risky": it is remove the
 secret and keep every other character, because an error an operator cannot act on is the
-failure this whole design exists to end (CLAUDE.md error transparency).
+failure this whole design exists to end (AGENTS.md error transparency).
 
 Bounded, in-memory string work, so these are synchronous helpers.
 """

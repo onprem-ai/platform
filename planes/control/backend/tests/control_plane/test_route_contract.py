@@ -106,7 +106,7 @@ def test_canonical_and_removed_paths(tmp_path: Path, monkeypatch: pytest.MonkeyP
         # catalogs/fetch-updates, so the old bulk reload has no successor path.
         ("GET", "/api/v1/model-catalog/list"),
         ("POST", "/api/v1/model-catalog/reload"),
-        # The list answers short rows (CLAUDE.md), so the overview beside it went; the
+        # The list answers short rows (AGENTS.md), so the overview beside it went; the
         # full document of one profile is deploy-profiles/document/get, beside
         # deploy-profiles/get, the profile's record.
         ("GET", "/api/v1/model-catalog/deploy-profiles/overview"),
@@ -124,7 +124,7 @@ def test_canonical_and_removed_paths(tmp_path: Path, monkeypatch: pytest.MonkeyP
 #: Path words browser privacy and ad filters block (EasyPrivacy, EasyList: applied by
 #: uBlock Origin, AdGuard, Brave Shields and others). A request whose path holds one is
 #: refused inside the browser: the control plane never sees it and writes no report
-#: (CLAUDE.md, API design; docs/learnings/261104-privacy-filter-blocked-usage-page.md).
+#: (AGENTS.md, API design; docs/learnings/261104-privacy-filter-blocked-usage-page.md).
 BLOCKED_PATH_WORDS = frozenset(
     {"metrics", "metric", "analytics", "telemetry", "tracking", "track", "tracker",
      "stats", "beacon", "collect", "pixel", "ads", "ad", "advert", "adverts"}
@@ -161,7 +161,7 @@ def test_no_route_path_holds_a_word_privacy_filters_block(
     assert offending == [], (
         f"These paths hold a word browser privacy filters block, so a browser with such a "
         f"filter never sends the request: {offending}. Name the route after its page or "
-        f"domain instead (CLAUDE.md, API design)."
+        f"domain instead (AGENTS.md, API design)."
     )
 
 

@@ -1,7 +1,7 @@
 # Control plane machine resource alerts: memory, CPU, disk
 
 Status: proposed, for discussion; not built. It adds new structures: a new compose
-service, new scraped metric families, and a new alert group (CLAUDE.md, extend before
+service, new scraped metric families, and a new alert group (AGENTS.md, extend before
 adding).
 
 ## Problem

@@ -44,7 +44,7 @@ from control_plane.permissions import Role
 RESTART_PATH = "/api/v1/inference-nodes/restart"
 NODE_NAME = "___probe___-gpu-1"
 
-#: Engineering vocabulary that must never reach an operator (CLAUDE.md).
+#: Engineering vocabulary that must never reach an operator (AGENTS.md).
 INTERNAL_VOCABULARY = (
     "management stream",
     "lifecycle manager",

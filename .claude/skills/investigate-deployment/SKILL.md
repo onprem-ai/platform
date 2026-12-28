@@ -76,5 +76,5 @@ truth, so read it when a name is not there.
 Reach for direct access (the database, `docker`, `nvidia-smi`, the source)
 only for what the endpoint cannot answer, and say which step needed it. Every
 such step is a finding: what you tried, what the app answered, and the
-improvement that would have answered it (CLAUDE.md, "investigate through the
+improvement that would have answered it (AGENTS.md, "investigate through the
 app's own API first").

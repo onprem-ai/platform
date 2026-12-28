@@ -143,7 +143,7 @@ def unpack_error_report_package(
         # (`OSError`). Each one keeps its own message, which is the only thing that tells
         # an operator which of them happened -- except `OSError`, whose message repeats
         # this host's own staging path (`staging`, below), not the operator's to quote in
-        # a ticket; that path is logged beside the reason instead (CLAUDE.md error
+        # a ticket; that path is logged beside the reason instead (AGENTS.md error
         # transparency).
         if isinstance(exc, OSError):
             log_expected_exception(

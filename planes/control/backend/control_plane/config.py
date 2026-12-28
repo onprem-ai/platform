@@ -640,7 +640,7 @@ class Settings(BaseSettings):
         """No credential may live in this URL, because this URL is logged.
 
         Every failure of the package store names the endpoint so an operator knows which
-        store refused them (CLAUDE.md error transparency). That is only safe while the
+        store refused them (AGENTS.md error transparency). That is only safe while the
         endpoint cannot carry userinfo or a signed query parameter, so both are refused
         here rather than redacted at every use.
         """

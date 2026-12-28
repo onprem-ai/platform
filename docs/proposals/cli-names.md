@@ -176,7 +176,7 @@ Why these names:
 
 ## The cold reads
 
-Run per [`CLAUDE.md`](../../CLAUDE.md) ("the cold-read test for every interface"), each
+Run per [`AGENTS.md`](../../AGENTS.md) ("the cold-read test for every interface"), each
 by a fresh agent shown only the excerpt.
 
 | Excerpt | Reading | Verdict and change |

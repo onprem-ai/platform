@@ -7,7 +7,7 @@ sits in this process's memory.
 
 Every failure becomes a `PackageStoreError` carrying the object storage error code and
 its message, the endpoint and the bucket -- the complete reason an operator can act on
-(CLAUDE.md error transparency). The access key and the secret key are never interpolated
+(AGENTS.md error transparency). The access key and the secret key are never interpolated
 into any string here, and `OBJECT_STORAGE_ENDPOINT_URL` is validated to carry no userinfo
 and no query, so naming the endpoint cannot leak one.
 """
@@ -249,7 +249,7 @@ class S3PackageStore:
         except (ClientError, BotoCoreError, OSError) as exc:
             # Cleanup, not a swallowed failure: the parts already stored are charged for
             # until they are abandoned, and the original reason is raised below either
-            # way (CLAUDE.md).
+            # way (AGENTS.md).
             try:
                 await client.abort_multipart_upload(
                     Bucket=self._bucket, Key=key, UploadId=upload_id
@@ -307,7 +307,7 @@ class S3PackageStore:
                     break
         finally:
             # Explicit, so the connection behind a read that stopped early is released
-            # now rather than when the generator is collected (CLAUDE.md: deterministic
+            # now rather than when the generator is collected (AGENTS.md: deterministic
             # cleanup).
             aclose = getattr(stream, "aclose", None)
             if aclose is not None:
@@ -403,7 +403,7 @@ class S3PackageStore:
     async def check_reachable(self) -> None:
         """Is this store usable at all? Called once, in the lifespan.
 
-        One listing of one key rather than a `HeadBucket`, for a reason CLAUDE.md decides:
+        One listing of one key rather than a `HeadBucket`, for a reason AGENTS.md decides:
         a `HeadBucket` is an HTTP HEAD, so the store's answer carries no body, and a
         refusal arrives as the bare status -- "HTTP 507, 507: Insufficient Storage" --
         with the store's own code and message lost. A `ListObjectsV2` answers with the

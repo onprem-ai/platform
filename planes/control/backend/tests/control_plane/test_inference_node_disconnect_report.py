@@ -41,7 +41,7 @@ from sqlalchemy import select
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 from tests.control_plane.test_inference_node_gpu_attributes import _control_plane_backend_instance
 
-#: Engineering vocabulary that must never reach an operator (CLAUDE.md).
+#: Engineering vocabulary that must never reach an operator (AGENTS.md).
 INTERNAL_VOCABULARY = (
     "management stream",
     "lifecycle manager",

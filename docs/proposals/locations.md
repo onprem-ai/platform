@@ -240,7 +240,7 @@ The phase 3 routes are read cold before the change that ships them.
 - **R1:** The 7-day validity of an answer, confirmed with the license server work.
 - **R2, approved 2026-11-02:** The new columns on `inference_nodes` and
   `control_plane_nodes`, and `observed_public_address` on `control_plane_nodes`
-  (CLAUDE.md, "extend existing data structures"). Candidates considered and
+  (AGENTS.md, "extend existing data structures"). Candidates considered and
   rejected: a new `ip_geolocations` table (a second home for a fact the machine's
   row owns); Redis (not authoritative); the audit log and error reports (history,
   not current facts).

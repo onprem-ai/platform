@@ -1,4 +1,4 @@
-"""The inference node overview and the one-node read (CLAUDE.md, overview methods).
+"""The inference node overview and the one-node read (AGENTS.md, overview methods).
 
 GET /api/v1/inference-nodes/overview answers every node in one short row, under the
 full record's own field names; POST /api/v1/inference-nodes/get answers one node in

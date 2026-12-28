@@ -67,7 +67,7 @@ from tests.control_plane.test_inference_node_gpu_attributes import (
     _control_plane_backend_instance,
 )
 
-#: Engineering vocabulary that must never reach an operator (CLAUDE.md, error
+#: Engineering vocabulary that must never reach an operator (AGENTS.md, error
 #: classification and naming).
 INTERNAL_VOCABULARY = (
     "contract",

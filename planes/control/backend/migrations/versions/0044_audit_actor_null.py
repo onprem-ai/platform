@@ -1,6 +1,6 @@
 """The audit log's actor_username goes nullable: the control plane itself
 acting with no specific user carries NULL, never an invented sentinel
-string. The no-invented-values rule (CLAUDE.md) forbids the sentinel.
+string. The no-invented-values rule (AGENTS.md) forbids the sentinel.
 
 Revision ID: 0044_audit_actor_null
 Revises: 0043_audit_log

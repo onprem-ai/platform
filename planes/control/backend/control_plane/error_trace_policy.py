@@ -80,7 +80,7 @@ class ErrorTraceDecision(BaseModel):
 
 
 #: The shipped defaults, exactly as the design document's Defaults table, applied after
-#: every stored rule. A change to one needs the human's approval (CLAUDE.md, "Think from
+#: every stored rule. A change to one needs the human's approval (AGENTS.md, "Think from
 #: the support email").
 SHIPPED_DEFAULT_RULES: tuple[ErrorTraceRule, ...] = (
     ErrorTraceRule(

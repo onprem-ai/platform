@@ -7,7 +7,7 @@ green, and its reasoning written down.
 
 ## The rules
 
-[`CLAUDE.md`](CLAUDE.md) is the binding contributor rulebook. Read it before
+[`AGENTS.md`](AGENTS.md) is the binding contributor rulebook. Read it before
 your first change; the rules that most often matter:
 
 - **Error transparency and classification** — an operator reading a failure
@@ -16,7 +16,7 @@ your first change; the rules that most often matter:
   was generated.
 - **Naming consistency** — one concept, one name, everywhere: code, contracts,
   database columns, docs, UI, commit messages. The vocabulary table is in
-  `CLAUDE.md`.
+  `AGENTS.md`.
 - **Current-state documentation** — no document describes a retired component
   or a former design as reference. When a thing is removed, every document
   describing it is rewritten or removed in the same change.

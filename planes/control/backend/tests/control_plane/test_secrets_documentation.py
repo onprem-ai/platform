@@ -1,4 +1,4 @@
-"""The operator documentation for secrets exists and says what it must (CLAUDE.md
+"""The operator documentation for secrets exists and says what it must (AGENTS.md
 operator surface -- providing a secret has no control-plane path, so documentation is the
 only operator path for this capability, and this is its regression guard).
 

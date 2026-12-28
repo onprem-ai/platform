@@ -51,7 +51,7 @@ NODE_NAME = "___probe___-gpu-1"
 OLD_DIRECTORY = "/var/lib/___probe___/cached-file-sets"
 NEW_DIRECTORY = "/mnt/___probe___/cached-file-sets"
 
-#: Engineering vocabulary that must never reach an operator (CLAUDE.md).
+#: Engineering vocabulary that must never reach an operator (AGENTS.md).
 INTERNAL_VOCABULARY = (
     "management stream",
     "download queue",

@@ -7,7 +7,7 @@ directory alive, which is the whole point of moving these bytes out.
 
 Every failure raised here carries the complete reason an operator can act on: what the
 store was asked to do, which package file, which endpoint and bucket, and the object
-storage error code and message (CLAUDE.md error transparency). The access key and the
+storage error code and message (AGENTS.md error transparency). The access key and the
 secret key are never part of a message.
 """
 
@@ -141,4 +141,4 @@ class PackageStore(Protocol):
         ...
 
     async def aclose(self) -> None:
-        """Release the connections this store holds. Deterministic, per CLAUDE.md."""
+        """Release the connections this store holds. Deterministic, per AGENTS.md."""

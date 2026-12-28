@@ -383,7 +383,7 @@ are valid today.
 
 ## The cold reads
 
-Run per [`CLAUDE.md`](../../CLAUDE.md) ("the cold-read test for every interface"), each
+Run per [`AGENTS.md`](../../AGENTS.md) ("the cold-read test for every interface"), each
 by a fresh agent shown only the excerpt. The excerpts are quoted as they were read.
 
 | Excerpt | Reading | Verdict and change |

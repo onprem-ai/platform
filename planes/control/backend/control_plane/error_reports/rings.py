@@ -227,7 +227,7 @@ def _resident_memory_bytes() -> int | None:
     """Resident set size from ``/proc/self/status``; ``None`` where it cannot be read.
 
     ``/proc`` is kernel memory: reading it cannot block, so it is not offloaded
-    (CLAUDE.md). An unreadable ``/proc`` is not an error worth an operator's attention --
+    (AGENTS.md). An unreadable ``/proc`` is not an error worth an operator's attention --
     the control plane runs on Linux -- but the reason is logged rather than discarded, and
     the metric is left out of the file instead of being invented from ``ru_maxrss``, which
     is a high-water mark and not the current size.

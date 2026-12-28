@@ -57,7 +57,7 @@ Every setting with its explanation is in `config-help.env`, which the program wr
 
 ## The cold reads
 
-Run per [`CLAUDE.md`](../../CLAUDE.md) ("the cold-read test for every interface"), each
+Run per [`AGENTS.md`](../../AGENTS.md) ("the cold-read test for every interface"), each
 by a fresh agent shown only the excerpt. Each round's excerpts are quoted by the names
 of that round, which are not the names in use, and a verdict can name a decision that a
 later round replaced.

@@ -161,7 +161,7 @@ async def test_a_later_arrival_for_the_same_report_is_redacted_before_it_is_stor
 
     ``insert_error_report`` already runs the first arrival through the redactor; a later
     arrival for the same report -- another occurrence, a package state change -- updates
-    the row directly and must go through the same redactor (CLAUDE.md error
+    the row directly and must go through the same redactor (AGENTS.md error
     transparency), not skip it because the row already exists.
     """
     engine, sessions = await create_sqlite_sessions(tmp_path / "ingest-update-redaction.sqlite")

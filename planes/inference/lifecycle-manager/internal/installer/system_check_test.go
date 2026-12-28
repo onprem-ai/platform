@@ -147,7 +147,7 @@ func TestRefuseUnsupportedSystemDoesNotReadADockerComposeSnapAsDocker(t *testing
 
 func TestRefuseUnsupportedSystemStopsWhenSnapdIsPresentButDoesNotAnswer(t *testing.T) {
 	// snapd installed and not running is snap present and failing: not a
-	// negative. The install stops with snap's own words (CLAUDE.md error
+	// negative. The install stops with snap's own words (AGENTS.md error
 	// transparency; the same rule as the unanswered docker info in L6).
 	runner := newFakeRunner()
 	runner.snapMissing = false

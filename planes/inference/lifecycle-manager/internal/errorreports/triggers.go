@@ -94,7 +94,7 @@ type Site struct {
 // at redaction.ErrorMessageLimitBytes — one place, so the error report row, the node's
 // 500 body and the CLI's stderr line all say the same thing about the same
 // failure. Never a class name alone: an operator
-// reading the row must see the actionable reason (CLAUDE.md error
+// reading the row must see the actionable reason (AGENTS.md error
 // transparency).
 func UnexpectedExceptionMessage(err error) string {
 	return redaction.RedactSensitiveText(

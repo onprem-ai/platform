@@ -70,7 +70,7 @@ of its replacement.
 The transport: MCP's streamable HTTP may answer with an SSE-shaped response
 stream. This endpoint runs with JSON responses, and in any case MCP is a
 protocol for agent clients -- not a frontend real-time transport; the frontend's
-one real-time transport stays Socket.IO (CLAUDE.md, transport boundaries).
+one real-time transport stays Socket.IO (AGENTS.md, transport boundaries).
 """
 
 import json
@@ -173,7 +173,7 @@ _READ_ONLY_VERBS = frozenset(
     {
         "get",
         "list",
-        # The short rows an agent reads first, next to a list (CLAUDE.md, overview methods).
+        # The short rows an agent reads first, next to a list (AGENTS.md, overview methods).
         "overview",
         # Reads the records its filters match, with the filters in the body.
         "search",
@@ -722,7 +722,7 @@ DESCRIBE_OPERATION_TOOL = "describe_operation"
 #: language it takes so an agent never writes jq syntax into it.
 JMESPATH_ARGUMENT = "jmespath"
 
-#: The operation name of a collection's short rows (CLAUDE.md, overview methods): the
+#: The operation name of a collection's short rows (AGENTS.md, overview methods): the
 #: one an agent reads first, marked so in every listing.
 OVERVIEW_OPERATION = "overview"
 

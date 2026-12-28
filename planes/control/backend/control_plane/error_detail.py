@@ -2,7 +2,7 @@
 
 ``ErrorDetail`` is one message on the wire (contract) and one row shape in storage
 (``control_plane.protobuf_storage.error_detail_to_storage``); it is one view here too.
-Two names for one shape is exactly what CLAUDE.md's naming rule forbids, and the model
+Two names for one shape is exactly what AGENTS.md's naming rule forbids, and the model
 weights surface used to carry a second one called ``ErrorDetailStatus``.
 """
 

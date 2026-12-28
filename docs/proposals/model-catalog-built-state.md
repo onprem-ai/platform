@@ -59,7 +59,7 @@ instance:
    rows come from, and whether an update is being built, with its progress or its
    failure. A list never waits for a build.
 6. **A list is short rows; one record and its details are separate reads.** This
-   corrects the API rule in [`CLAUDE.md`](../../CLAUDE.md): `list` answers short rows,
+   corrects the API rule in [`AGENTS.md`](../../AGENTS.md): `list` answers short rows,
    `get` answers one record, and the parts too long for a record are read by their own
    routes. The `overview` method goes away where `list` takes its place.
 7. **One route per benchmark kind** answers a profile's benchmark file in full.
@@ -257,7 +257,7 @@ APIs page's and playground's double read on first visit go.
 2. **Built state.** Decisions 1, 2 and 5: the build, its key, the file in object
    storage, the status in the list; `model_catalog_deploy_profiles` and the per-request
    recomputation removed.
-3. **Reads.** Decisions 6 and 7, and the API rule in `CLAUDE.md`.
+3. **Reads.** Decisions 6 and 7, and the API rule in `AGENTS.md`.
 4. **Pages.** Decision 8, the Models page and the deploy profile page.
 
 ## Decided at review
@@ -268,7 +268,7 @@ APIs page's and playground's double read on first visit go.
 
 ## The cold reads
 
-Run per [`CLAUDE.md`](../../CLAUDE.md), each by a fresh agent shown only the excerpt.
+Run per [`AGENTS.md`](../../AGENTS.md), each by a fresh agent shown only the excerpt.
 
 | Excerpt | Reading | Verdict and change |
 |---|---|---|

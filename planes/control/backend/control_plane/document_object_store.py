@@ -29,7 +29,7 @@ one request each. A console log archive can be tens of MiB, so it is written fro
 staged file in parts (``write_object_from_file``) and read back in bounded chunks
 (``open_object``): it never sits whole in this process's memory. Every failure carries
 the complete reason an operator can act on (endpoint, bucket, the store's own error
-code and message) and never a credential (CLAUDE.md error transparency).
+code and message) and never a credential (AGENTS.md error transparency).
 """
 
 import asyncio

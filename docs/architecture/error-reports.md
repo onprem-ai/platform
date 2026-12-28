@@ -9,7 +9,7 @@ surfaces an operator uses to find, read and hand on a report.
 
 Which failed requests to the control plane write a report is the error trace policy's
 decision (`docs/architecture/error-trace-policy.md`). How a failure is classified and
-worded for the operator is in CLAUDE.md ("Non-negotiable error classification").
+worded for the operator is in AGENTS.md ("Non-negotiable error classification").
 
 ## Why error reports exist
 
@@ -34,7 +34,7 @@ the report support asks for.
 | Moving files between an inference node and the control plane | inference node file transfer | upload, sync, tunnel |
 
 Operator-facing text says "inference node", "the node's connection to the control plane"
-and "GPU", never the internal names (CLAUDE.md, canonical vocabulary).
+and "GPU", never the internal names (AGENTS.md, canonical vocabulary).
 
 ## Design rules
 
@@ -284,7 +284,7 @@ space than that, usually because a package file grew far past what one should be
 
 ## Storage on the control plane
 
-The control plane is stateless (CLAUDE.md, "Non-negotiable state placement"): the row is
+The control plane is stateless (AGENTS.md, "Non-negotiable state placement"): the row is
 a record in PostgreSQL and the package is a document in object storage.
 
 The table `error_reports` holds one row per report from every plane. Its columns are the

@@ -89,6 +89,11 @@ def classify_severity_as_expected(labels: dict[str, str]) -> bool:
     return labels.get("severity") in EXPECTED_SEVERITIES
 
 
+def _measured(value: str | None) -> float | None:
+    """vmalert writes an alert's value as text: "96", "9.6e+01"."""
+    return float(value) if value else None
+
+
 class ActiveAlert(BaseModel):
     """One active instance of a rule. A rule fires once per unique label set,
     so labels are what distinguish otherwise identical-looking instances."""
@@ -96,7 +101,7 @@ class ActiveAlert(BaseModel):
     model_config = _STRICT
 
     labels: dict[str, str]
-    value: str
+    value: float | None
     active_at: str
     # firing or pending -- the rule-level state only says "worst instance"
     state: str
@@ -167,7 +172,7 @@ class ActiveAlertInstance(BaseModel):
     summary: str
     labels: dict[str, str]
     active_at: str
-    value: str
+    value: float | None
     # See ActiveAlert.silence.
     silence: AlertSilence | None = None
 
@@ -397,7 +402,7 @@ class AlertsRelay:
                 active_alerts = [
                     ActiveAlert(
                         labels=alert.get("labels", {}),
-                        value=str(alert.get("value", "")),
+                        value=_measured(alert.get("value")),
                         active_at=str(alert.get("activeAt", "")),
                         state=str(alert.get("state", "")),
                         annotations=alert.get("annotations", {}),
@@ -438,7 +443,7 @@ class AlertsRelay:
                 summary=str(raw_alert.get("annotations", {}).get("summary", "")),
                 labels=raw_alert.get("labels", {}),
                 active_at=str(raw_alert.get("activeAt", "")),
-                value=str(raw_alert.get("value", "")),
+                value=_measured(raw_alert.get("value")),
             )
             for raw_alert in raw_alerts
         ]

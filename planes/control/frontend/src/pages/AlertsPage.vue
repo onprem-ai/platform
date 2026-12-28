@@ -266,7 +266,7 @@
                         >{{ alert.labels['inference_node'] }} ·</span>
                         {{ alert.state === 'pending' ? 'Pending' : 'Firing' }} since
                         {{ formatTimestamp(alert.active_at) }}
-                        <span v-if="alert.value">; value: {{ alert.value }}</span>
+                        <span v-if="alert.value !== null">; value: {{ alert.value }}</span>
                       </div>
                       <div v-if="instanceLabels(alert).length > 0" class="flex flex-wrap gap-1">
                         <span

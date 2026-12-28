@@ -77,6 +77,32 @@ def test_no_text_an_agent_reads_holds_unfilled_python(catalog) -> None:
     assert unfilled == [], "These texts miss their f prefix:\n" + "\n".join(unfilled)
 
 
+def _text_fields(schema: object, name: str = "") -> set[str]:
+    """The names of the fields a schema answers as text."""
+    if isinstance(schema, list):
+        return {found for each in schema for found in _text_fields(each, name)}
+    if not isinstance(schema, dict):
+        return set()
+    found = {name} if schema.get("type") == "string" else set()
+    for key, value in schema.items():
+        if key in ("properties", "$defs"):
+            found |= {each for field in value for each in _text_fields(value[field], field)}
+        elif key in ("anyOf", "items"):
+            found |= _text_fields(value, name)
+    return found
+
+
+def test_agents_get_a_measurement_as_a_number(catalog) -> None:
+    """An agent cannot calculate with "1h30m" or "85 °C"; the web app formats numbers for people."""
+    as_text = {
+        f"{operation.flat_name}: {name}"
+        for operation in catalog.operations
+        for name in _text_fields(operation.output_schema)
+        if re.search(r"(duration|seconds|minutes|percent|bytes|celsius|watts)$", name)
+    }
+    assert as_text == set()
+
+
 def test_only_reads_an_agent_could_call_declare_who_they_answer(catalog) -> None:
     """The catalog refuses a read that declares nothing; this finds a declaration without
     effect, on a route no agent can call (sign-in, health, a file)."""

@@ -18,7 +18,7 @@ export interface AlertSilence {
 
 export interface ActiveAlert {
   labels: Record<string, string>
-  value: string
+  value: number | null
   active_at: string
   // firing or pending -- the rule-level state only reflects the worst instance
   state: string

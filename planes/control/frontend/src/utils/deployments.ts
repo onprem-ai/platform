@@ -155,7 +155,7 @@ export function deploymentsOf(snapshot: InferenceServiceInventorySnapshot): Depl
   }
   const deployments = [...byService.values()]
   for (const deployment of deployments) {
-    deployment.modelCatalogRevisionIds.sort()
+    deployment.modelCatalogRevisionIds.sort((left, right) => left.localeCompare(right))
     deployment.replicas.sort((left, right) =>
       left.inferenceNodeDisplayName.localeCompare(right.inferenceNodeDisplayName)
       || left.inferenceServiceReplicaId.localeCompare(right.inferenceServiceReplicaId),

@@ -19,7 +19,7 @@
           Choose a new password for <strong class="text-foreground">{{ username }}</strong>.
         </p>
         <!-- The account name, for the browser's password manager. -->
-        <input type="text" autocomplete="username" :value="username" class="sr-only" tabindex="-1" aria-hidden="true" readonly />
+        <input type="text" aria-label="Account name" autocomplete="username" :value="username" class="sr-only" tabindex="-1" aria-hidden="true" readonly />
         <label class="flex flex-col gap-1 text-sm">
           New password
           <Input

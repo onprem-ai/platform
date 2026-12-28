@@ -430,7 +430,7 @@ export function useDocumentation() {
     { immediate: true },
   )
 
-  loadDocumentationIndex()
+  void loadDocumentationIndex()
 
   onBeforeUnmount(() => {
     cleanupIntersectionObserver()

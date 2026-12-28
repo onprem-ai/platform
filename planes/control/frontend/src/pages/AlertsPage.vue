@@ -43,7 +43,7 @@
       </div>
       <div class="flex items-center gap-2">
         <Select v-model="alertListFilter">
-          <SelectTrigger class="h-8 w-auto min-w-[6.5rem] text-xs" data-testid="alerts-state-filter">
+          <SelectTrigger class="h-8 w-auto min-w-[6.5rem] text-xs" data-testid="alerts-state-filter" aria-label="State">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -61,7 +61,7 @@
              amber warning, green when clean. With no node to choose, it is
              disabled and its info icon says why. -->
         <Select v-model="nodeFilter" :disabled="nodeOptions.length === 0">
-          <SelectTrigger class="h-8 w-auto min-w-[8rem] text-xs" data-testid="alerts-node-filter">
+          <SelectTrigger class="h-8 w-auto min-w-[8rem] text-xs" data-testid="alerts-node-filter" aria-label="Inference node">
             <SelectValue placeholder="All nodes" />
           </SelectTrigger>
           <SelectContent>
@@ -392,9 +392,9 @@
         </DialogHeader>
         <div class="space-y-3">
           <div v-if="holdDialog.kind === 'silenced'" class="space-y-1">
-            <label class="text-sm font-medium">For</label>
+            <label class="text-sm font-medium" for="alert-silence-duration">For</label>
             <Select v-model="holdDialog.durationMinutes">
-              <SelectTrigger class="h-8 text-xs" data-testid="alert-silence-duration">
+              <SelectTrigger id="alert-silence-duration" class="h-8 text-xs" data-testid="alert-silence-duration">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -409,8 +409,9 @@
             </Select>
           </div>
           <div class="space-y-1">
-            <label class="text-sm font-medium">Note (optional)</label>
+            <label class="text-sm font-medium" for="alert-hold-comment">Note (optional)</label>
             <Textarea
+              id="alert-hold-comment"
               v-model="holdDialog.comment"
               rows="3"
               placeholder="What is known, who works on it"
@@ -787,7 +788,7 @@ watch(
 )
 
 onMounted(() => {
-  fetchAlertRules()
+  void fetchAlertRules()
 })
 
 onBeforeUnmount(() => {

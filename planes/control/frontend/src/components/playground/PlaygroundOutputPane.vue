@@ -34,6 +34,7 @@
         </div>
         <textarea
           ref="textOutputArea"
+          aria-label="Output"
           :value="textContent"
           readonly
           :placeholder="emptyPlaceholder ?? 'Output appears here...'"

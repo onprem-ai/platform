@@ -414,9 +414,9 @@ async function clearLicenseKey() {
 // --- Lifecycle ---
 
 onMounted(() => {
-  loadSystemConfig()
-  loadLicenseKeyConfig()
-  scrollToHashSection()
+  void loadSystemConfig()
+  void loadLicenseKeyConfig()
+  void scrollToHashSection()
 })
 
 // The router has no scrollBehavior, so a "#section" deep link (e.g. the gear

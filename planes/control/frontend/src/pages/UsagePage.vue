@@ -494,20 +494,20 @@ const sortedPassthroughApiKeyRows = computed(() =>
 )
 
 watch(viewDays, (v) => {
-  fetchTokenUsage(v)
-  fetchPassthroughRequestUsage(v)
-  fetchGpuPowerUsage(v)
-  fetchUnsuccessfulRequestsTimeline(v)
-  fetchKvCacheUtilization(v)
-  fetchPrefixCacheHitRate(v)
+  void fetchTokenUsage(v)
+  void fetchPassthroughRequestUsage(v)
+  void fetchGpuPowerUsage(v)
+  void fetchUnsuccessfulRequestsTimeline(v)
+  void fetchKvCacheUtilization(v)
+  void fetchPrefixCacheHitRate(v)
 }, { immediate: true })
 
 function refresh() {
-  fetchTokenUsage(viewDays.value)
-  fetchPassthroughRequestUsage(viewDays.value)
-  fetchGpuPowerUsage(viewDays.value)
-  fetchUnsuccessfulRequestsTimeline(viewDays.value)
-  fetchKvCacheUtilization(viewDays.value)
-  fetchPrefixCacheHitRate(viewDays.value)
+  void fetchTokenUsage(viewDays.value)
+  void fetchPassthroughRequestUsage(viewDays.value)
+  void fetchGpuPowerUsage(viewDays.value)
+  void fetchUnsuccessfulRequestsTimeline(viewDays.value)
+  void fetchKvCacheUtilization(viewDays.value)
+  void fetchPrefixCacheHitRate(viewDays.value)
 }
 </script>

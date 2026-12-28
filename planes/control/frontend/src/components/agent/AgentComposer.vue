@@ -3,6 +3,7 @@
     <textarea
       ref="inputRef"
       v-model="message"
+      aria-label="Message to the agent"
       :disabled="streaming"
       placeholder="Ask the agent, or type /compact to summarize the earlier messages"
       rows="1"

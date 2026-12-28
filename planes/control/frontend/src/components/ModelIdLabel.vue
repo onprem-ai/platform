@@ -37,6 +37,6 @@ const name = computed(() => props.modelId.split('/').slice(1).join('/'))
 const huggingFaceUrl = computed(() => `https://huggingface.co/${props.modelId}`)
 
 const handleCopy = (): void => {
-  copyToClipboard(props.modelId)
+  void copyToClipboard(props.modelId)
 }
 </script>

@@ -211,6 +211,7 @@
             <Textarea
               v-model="editorEnvFileText"
               data-testid="env-file-text-input"
+              :aria-label="editorUsage === 'mounted' ? 'Content' : 'Variables'"
               class="min-h-[12rem] font-mono text-xs"
               spellcheck="false"
               autocomplete="off"

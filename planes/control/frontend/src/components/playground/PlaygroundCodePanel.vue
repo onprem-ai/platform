@@ -74,7 +74,7 @@ const API_DOC_SLUG = 'guides/inference-api/chat-completions'
 
 const gatewayBaseUrlMissing = computed(() => props.gatewayBaseUrl === null)
 const gatewayBaseUrl = computed(() =>
-  props.gatewayBaseUrl?.replace(/\/$/, '') ?? 'http://<GATEWAY_URL>',
+  props.gatewayBaseUrl?.replace(/\/$/, '') ?? 'https://<GATEWAY_URL>',
 )
 
 interface SnippetMessage {
@@ -185,6 +185,6 @@ function snippetFor(language: SnippetLanguage): string {
 }
 
 function copySnippet(language: SnippetLanguage, apiKey?: string): void {
-  copyToClipboard(snippetBuilders[language](apiKey))
+  void copyToClipboard(snippetBuilders[language](apiKey))
 }
 </script>

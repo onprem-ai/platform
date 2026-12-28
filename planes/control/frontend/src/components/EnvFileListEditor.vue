@@ -37,6 +37,7 @@
     </ol>
     <select
       class="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+      aria-label="Attach an env file"
       :data-testid="`${testId}-attach`"
       :disabled="disabled || attachable.length === 0"
       :value="''"

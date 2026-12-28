@@ -1,9 +1,9 @@
 @import "tailwindcss";
-@plugin "@tailwindcss/typography";
 @import "tw-animate-css";
 @import "@fontsource-variable/dm-sans";
 @import "@fontsource/dm-mono";
 @import "@fontsource/dm-mono/500.css";
+@plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:is(.dark *));
 

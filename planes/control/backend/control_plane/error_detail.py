@@ -2,8 +2,6 @@
 
 ``ErrorDetail`` is one message on the wire (contract) and one row shape in storage
 (``control_plane.protobuf_storage.error_detail_to_storage``); it is one view here too.
-One shape has one name; the model
-weights surface used to carry a second one called ``ErrorDetailStatus``.
 """
 
 from pydantic import BaseModel, ConfigDict

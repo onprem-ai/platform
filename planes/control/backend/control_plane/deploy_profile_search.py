@@ -1,5 +1,5 @@
 """What ``GET .../deploy-profiles/search`` answers agents: the deploy profiles that match,
-one short row each, best first when asked (docs/proposals/mcp-and-api-reads.md, R3).
+one short row each, best first when asked.
 
 The pages read ``.../deploy-profiles/list``. Both start from the same built entries and a
 row here is projected from the list's row, so the two never state different facts.

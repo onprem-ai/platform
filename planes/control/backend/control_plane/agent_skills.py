@@ -21,7 +21,7 @@ in the Agent Skills format (https://agentskills.io/specification): YAML frontmat
 ``name``, ``description`` and ``metadata``, then the markdown body.
 
 The ``metadata`` map (the format's own field, string keys and string values) places the
-skill where an agent already is (issue #60), because an agent reads a skill only when
+skill where an agent already is, because an agent reads a skill only when
 the place it stands tells it to:
 
 - ``task`` (required): the task in a few words, for the task map at the start of the

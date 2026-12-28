@@ -236,7 +236,7 @@ async def list_inference_service_replica_events(
     )
 
 
-#: What agents read (docs/proposals/mcp-and-api-reads.md, R3).
+#: What agents read.
 SEARCH_DEFAULT_LIMIT = 10
 SEARCH_MAXIMUM_LIMIT = 100
 SEARCH_MESSAGE_CHARACTERS = 230

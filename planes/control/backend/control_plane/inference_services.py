@@ -1354,7 +1354,7 @@ class ProposeReplicaPlacementResponse(BaseModel):
     # Warnings about the profile itself, whatever GPUs it lands on: an engine not held
     # to its booking.
     # The deploy profile checker's errors and warnings as sentences, errors first. They
-    # never block a deploy (#186).
+    # never block a deploy.
     profile_warnings: list[ReplicaWarning]
     # The whole check report (errors, warnings, hints, rules passed, rules not
     # checked), for the deploy page's check results dialog.
@@ -2212,7 +2212,7 @@ async def _profile_check(
 ) -> CheckReport:
     """What the deploy profile checker finds about the profile, wherever its replicas
     land: its profile rules, once. Information for the deploy page and the deploy's
-    answer; nothing in it blocks a deploy (#186)."""
+    answer; nothing in it blocks a deploy."""
     return await check_profile(
         files_of_loaded_profile(loaded),
         whole_profile=False,
@@ -2703,7 +2703,7 @@ async def _prepare_replicas(
     host_ram_booking = profile_host_ram_allocated_bytes(loaded) or 0
 
     # What the checker finds about the profile is said once, first, and never stops
-    # the deploy (#186): the operator decided, and a finding that was right shows on
+    # the deploy: the operator decided, and a finding that was right shows on
     # the replica the inference node could not start.
     warnings: list[ReplicaWarning] = _profile_warnings(
         await _profile_check(loaded, hardware_catalog)
@@ -3091,7 +3091,7 @@ async def deploy_inference_service(
     # The replica rows' inference_service_id is a foreign key onto the row just added.
     # These mappers have no relationship, so the unit of work inserts them in the order
     # they were added: without these flushes a child reaches the database before its
-    # parent and PostgreSQL rejects the deploy (issue #3).
+    # parent and PostgreSQL rejects the deploy.
     try:
         await database_session.flush()
     except IntegrityError as error:

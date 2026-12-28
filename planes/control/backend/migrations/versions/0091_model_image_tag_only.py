@@ -1,7 +1,7 @@
 """A desired model image may be named by its tag only: its expected digest is NULL.
 
 A deploy profile may name a container image without a digest; each inference node then
-resolves the tag at its first pull and pins the image it got (issue #187). The desired
+resolves the tag at its first pull and pins the image it got. The desired
 image's ``expected_digest`` is NULL for such an image -- what the catalog asked for is
 "no digest", which is not a value to invent -- and the digest the node resolved arrives
 in its report, as for a pinned image.

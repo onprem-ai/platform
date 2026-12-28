@@ -883,8 +883,8 @@ async def _read_whole_job(request: Request, target: BenchmarkTarget) -> ReplicaJ
 
 
 #: What a cancel that cannot reach the node tells the operator: a job lives only on its
-#: node, so nothing cancels it from here, but nothing it waits for can hold the node either
-#: (issue 95). The benchmark's files leave the node's desired state by the cached file set
+#: node, so nothing cancels it from here, but nothing it waits for can hold the node either.
+#: The benchmark's files leave the node's desired state by the cached file set
 #: removal, which needs no connection; the node applies it when it connects.
 _CANCEL_WHILE_UNREACHABLE = (
     "\nIn the meantime: a benchmark job lives only on its inference node, so the control plane "

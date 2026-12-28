@@ -505,7 +505,7 @@ async def find_coalescing_candidate(
 
     ``within`` is how far back from ``since`` a report's last occurrence may lie: the
     sixty-second window that keeps one report per streak of failures, or ``None`` for
-    a problem a start reports at every start (issue #350, decision E7), whose repeat
+    a problem a start reports at every start, whose repeat
     at the next start joins the report the earlier start wrote however long ago that
     report last occurred -- one report across starts, never one per start.
 

@@ -1,4 +1,4 @@
-"""The deploy profile checker (#186): every rule about a deploy profile, in one place.
+"""The deploy profile checker: every rule about a deploy profile, in one place.
 
 ``check_profile`` runs every rule of one ordered registry against one profile's files and
 answers a ``CheckReport``: errors, warnings and hints, the rules that passed, and the

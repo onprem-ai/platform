@@ -29,7 +29,7 @@ under ``deployment-plans/<deployment_plan_digest>/`` before any record names it,
 inference node runs it as written: engine knowledge -- log-phase markers, phase time
 limits, the health check cadence -- is the node's, never the plan's.
 
-Rendering judges nothing (#186): what is wrong with a profile is the deploy profile
+Rendering judges nothing: what is wrong with a profile is the deploy profile
 checker's to say (``control_plane.deploy_profile_checks``), as findings shown before and
 after the deploy, never as a refusal -- the operator is in the driver's seat. A plan is
 rendered and stored whatever the checker found; when a finding was right, the inference
@@ -293,7 +293,7 @@ def render_deployment_plan(
     images: dict[str, CatalogModelImage] = {}
     for service in compose_profile.services.values():
         # Every image is requested on the node: a pinned one by its digest, a tag-only
-        # one by its tag, which the node resolves at its first pull and pins (#187). A
+        # one by its tag, which the node resolves at its first pull and pins. A
         # reference that is not an image refuses the deploy with the reason: skipping it
         # left the image out of the node's desired images, and the node then refused the
         # replica blaming the control plane instead of the image name.
@@ -468,7 +468,7 @@ def _check_service(
     try:
         catalog_model_image_from_reference(str(service.image), f"{context} image")
     except DeployProfileError as error:
-        # A tag-only image is a reference too: the node resolves it (#187). Only what
+        # A tag-only image is a reference too: the node resolves it. Only what
         # is not an image reference at all is refused here.
         raise DeploymentPlanError(f"{context} cannot be deployed: {error}") from error
     problems = service_problems(service_name, service, compose_profile, context)
@@ -491,7 +491,7 @@ def validate_deployment_plan_compose(
     The control plane's half of the shared Compose subset conformance
     (``contracts/deployment-plans/compose-subset-conformance.yaml``): it keeps this
     validator and the node's in agreement. A deploy does not call it -- nothing the
-    control plane finds blocks a deploy (#186); the node's own copy decides what runs.
+    control plane finds blocks a deploy; the node's own copy decides what runs.
 
     The same subset the node's validator enforces, for the replica the plan is
     rendered for: every GPU request names exactly ``gpu_uuids`` by ``device_ids``,

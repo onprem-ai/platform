@@ -1,6 +1,6 @@
 """A deployed inference service records the container and port that answer its APIs.
 
-A model may serve its APIs on several containers and ports (#214). The deploy records,
+A model may serve its APIs on several containers and ports. The deploy records,
 beside each passthrough path prefix, the container and port its requests go to
 (``gateway_path_upstream_containers`` and ``gateway_path_upstream_ports``, paired with
 the path lists); the container and port of each API family the API gateway routes by
@@ -12,7 +12,7 @@ gateway reaches.
 
 A service deployed before this revision has none of them recorded: its rows keep NULL,
 and its replicas are refused by the inference node with that reason until it is
-deployed again (#205 decides how a deployment survives a plan format change). Only a
+deployed again. Only a
 service with passthrough path prefixes recorded (revision 0092, which no release carried) cannot be
 kept, because its paths would have no container and port: the upgrade refuses while
 one exists, naming it.

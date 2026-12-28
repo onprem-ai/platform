@@ -62,8 +62,7 @@ class SoftwareUpdateBus:
         """Yield every notice the bus carries, forever, for this instance."""
         pubsub = self._redis_client.pubsub()
         # The subscribe sits inside the guard: a subscription that itself
-        # fails used to leave the pubsub object alive and unclosed, and every
-        # reconnect of the forwarding task paid another one.
+        # fails must still close the pubsub object, or every reconnect leaks one.
         try:
             await pubsub.subscribe(settings.software_update_notifications_channel)
             async for message in pubsub.listen():

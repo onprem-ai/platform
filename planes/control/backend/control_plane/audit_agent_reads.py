@@ -1,4 +1,4 @@
-"""The audit log reads made for agents (docs/proposals/mcp-and-api-reads.md, R3).
+"""The audit log reads made for agents.
 
 ``search`` answers who changed what, in short rows: the records ``list`` answers the pages
 and scripts, each with the deploy profile it deployed. ``detail`` answers one record in full.

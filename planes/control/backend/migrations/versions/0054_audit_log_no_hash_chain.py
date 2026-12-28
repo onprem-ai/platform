@@ -4,7 +4,7 @@
 ``record_hash``. Nothing ever verified the chain, anyone able to write the table
 could recompute it, and every write had to read the latest hash first, which
 forks the chain under concurrent writers. Tamper protection is the database
-permission and an off-host copy instead (GitHub issue #98).
+permission and an off-host copy instead.
 
 The downgrade restores the two columns empty: the dropped hashes are gone, and
 inventing values for them would put a chain on record that was never written.

@@ -9,9 +9,7 @@ already been told the outcome.
 Each control-plane backend instance holds only the requests it issued. That is the
 instance-affinity the rest of the control plane already accepts for management streams:
 an inference node's stream lives on exactly one instance, and a request that must reach
-that stream has to be handed to it. That handoff is GitHub issue #90 ("Hand
-request/answer commands to the control-plane backend instance that holds the inference
-node's management stream"); until it lands, an operator whose request lands on another
+that stream has to be handed to it. An operator whose request lands on another
 instance is told so plainly rather than waiting out a timeout.
 """
 

@@ -3,7 +3,7 @@
 vmalert evaluates the rules and has no acknowledge of its own. Alertmanager, which
 runs beside it, has silences: label matchers with a start, an end, a creator and a
 comment. A silenced alert sends no notifications. This module is the control plane's
-use of them (issue #139); it stores nothing of its own, Alertmanager's silences are
+use of them; it stores nothing of its own, Alertmanager's silences are
 the record.
 
 Two kinds, told apart by the comment's first word, so an agent or ``amtool`` reading

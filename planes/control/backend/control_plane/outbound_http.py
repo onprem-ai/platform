@@ -36,7 +36,7 @@ builder owns and why.
 
 ``certificate_failure_layout`` holds the layout of the one connection failure an
 operator fixes on the control plane's machine: a destination whose certificate
-this control plane does not trust (issue #350, decision C7, the message half).
+this control plane does not trust.
 Every client ``external_http_client`` builds verifies TLS with the system trust
 store plus the operator's certificate authorities loaded at start, so such a
 destination is refused before the request is sent. The first line, the Cause
@@ -60,7 +60,7 @@ from pydantic import BaseModel, ConfigDict
 from control_plane.trusted_certificate_authorities import OPERATOR_FOLDER, ssl_context
 
 #: The client both builders return, as a name the rest of the control plane
-#: imports: ruff's TID251 (the banned-api list in pyproject.toml, issue #350)
+#: imports: ruff's TID251 (the banned-api list in pyproject.toml)
 #: bans every reference to ``httpx.AsyncClient`` outside this module, a type
 #: annotation included, so every other module annotates one of these clients
 #: with this alias.
@@ -129,7 +129,7 @@ OPERATOR_FOLDER_ON_THE_MACHINE = OPERATOR_FOLDER
 
 class CertificateFailureText(BaseModel):
     """The layout parts of a certificate failure, as ``operator_message`` renders
-    them (issue #350, decision C7): the first line, the Cause lines and the Fix
+    them: the first line, the Cause lines and the Fix
     steps. A call site whose own message already says what failed uses the Cause
     lines and the Fix steps under its own first line; the single sign-on
     connection test shows the whole layout as its next step."""
@@ -155,7 +155,7 @@ def certificate_failure_layout(
     store plus the operator's certificate authorities loaded at start, so a
     destination whose certificate chains to none of them is refused before the
     request is sent: an expected error whose message names the destination and the
-    next step (issue #350, decision C7). The HTTP libraries wrap that refusal --
+    next step. The HTTP libraries wrap that refusal --
     ``httpx.ConnectError``, ``httpx2.ConnectError``, a bare ``ssl.SSLError`` -- with
     the ``ssl.SSLCertVerificationError`` left in the exception's cause chain, so the
     whole chain is walked: the failure is a certificate failure exactly when the

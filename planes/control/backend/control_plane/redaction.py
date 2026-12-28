@@ -20,7 +20,7 @@ REDACTED = "[REDACTED]"
 # then signed URL parameters.
 _PEM_BLOCK = re.compile(r"-----BEGIN [A-Z ]+-----.*?-----END [A-Z ]+-----", re.DOTALL)
 # User information in a URL, "http://user:password@host:port": a forward proxy's
-# address carries its sign-in there (issue #348, decision E3), and the whole
+# address carries its sign-in there, and the whole
 # user:password is replaced, so a reader sees that the proxy signs in without seeing
 # how. A password that nobody encoded can hold an @ itself: every part up to the last
 # one goes. onprem-ai-ctl's own redactor redacts the same shape the same way.

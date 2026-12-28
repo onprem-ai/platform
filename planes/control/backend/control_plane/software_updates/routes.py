@@ -155,8 +155,7 @@ def _bounded_response_detail(response: httpx.Response) -> str:
 
 def _unreachable_detail(what: str, tail: str, request_error: Exception) -> str:
     """The detail of a connection failure to the distribution service, with the
-    layout of a certificate this control plane does not trust (issue #350,
-    decision C7).
+    layout of a certificate this control plane does not trust.
 
     ``what`` is the failure's first line without its period; ``tail`` is what
     follows the original error text in the reason, starting with its period. A

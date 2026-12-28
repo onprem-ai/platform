@@ -15,7 +15,7 @@ Severity is about what the profile will do, not about what anyone may do with it
 - ``hint``: a suggestion.
 
 The report is computed whenever it is needed, from the profile's files and the rules of
-this release; it is never stored (#186).
+this release; it is never stored.
 """
 
 from enum import StrEnum

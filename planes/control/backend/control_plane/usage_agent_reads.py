@@ -1,4 +1,4 @@
-"""The Usage page's facts for agents (docs/proposals/mcp-and-api-reads.md, R3).
+"""The Usage page's facts for agents.
 
 ``overview`` answers "how much, by whom, when": the sums of the segments the page's charts
 draw (tokens, requests, KV cache), per day, model and API gateway key;

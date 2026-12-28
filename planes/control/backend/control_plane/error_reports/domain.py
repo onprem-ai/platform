@@ -47,7 +47,7 @@ COALESCING_WINDOW_SECONDS = 60
 # polls a removed replica every minute, an agent that retries) repeats one situation, and
 # its repeats join one report as long as each comes within an hour of the last. Sixty
 # seconds is too short for that: a client polling once a minute lands just outside it on
-# every request and wrote a new report each minute (issue #474). A failure of ours keeps
+# every request and wrote a new report each minute. A failure of ours keeps
 # the sixty-second window, so two separate crashes stay two reports.
 REFUSAL_COALESCING_WINDOW_SECONDS = 3600
 

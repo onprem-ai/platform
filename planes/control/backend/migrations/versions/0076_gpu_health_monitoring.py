@@ -6,7 +6,7 @@ operator-facing reason, including the exporter's own error) and
 ``gpu_health_monitoring_error_report_id`` (the report the failure wrote, opened
 from the Servers page). NULL until a reporting release connects: a node that has
 not reported one is not read as either, so a broken monitor never looks like a
-node without one (#105).
+node without one.
 
 Revision ID: 0076_gpu_health_monitoring
 Revises: 0075_oidc_account_url

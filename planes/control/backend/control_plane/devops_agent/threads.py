@@ -79,7 +79,7 @@ class DevopsAgentThreadSummary(BaseModel):
     message_count: int
     #: Whether a run of the conversation is in progress on the control-plane backend
     #: instance that answered. A run that instance does not hold (another instance's,
-    #: or one cut off by a restart) reads as not running until runs are records (#319).
+    #: or one cut off by a restart) reads as not running until runs are records.
     running: bool = False
 
 

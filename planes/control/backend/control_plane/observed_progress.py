@@ -1,7 +1,7 @@
 """High-frequency observed progress for inference nodes, in Redis only.
 
 Progress that changes every two seconds while something is in flight and is worthless a
-minute later does not belong in PostgreSQL (spec decision 11): a transfer's bytes and
+minute later does not belong in PostgreSQL: a transfer's bytes and
 speed, a replica's progress percent and status line, and the VRAM a replica is measured
 to use. PostgreSQL keeps everything an operator still needs after a restart -- phases,
 errors, GPU and port allocations, container states -- and the Socket.IO broadcasters

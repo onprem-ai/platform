@@ -573,7 +573,7 @@ def _groups_scope_checks(
 def _trusted_certificate_authority_checks() -> list[str]:
     """The certificate authorities this control plane loaded at start, and whether the
     folder differs from that loaded set now: the restart that applies the change is
-    the next step, because a change never applies without one (decision C6).
+    the next step, because a change never applies without one.
     Blocking file I/O."""
     loaded = loaded_trusted_certificate_authorities()
     now = read_trusted_certificate_authorities_now()
@@ -644,8 +644,7 @@ async def _connection_test(
         )
     except (httpx2.HTTPError, OSError, ValueError) as exc:
         # A certificate this control plane does not trust is the one connection
-        # failure whose next step the operator can act on (issue #350, decision
-        # C7): the next step is the layout of that failure, where the fallback
+        # failure whose next step the operator can act on: the next step is the layout of that failure, where the fallback
         # below names only where to look. The check above keeps the reason, with
         # the original exception detail.
         certificate_failure = certificate_failure_layout(exc, "The identity provider")
@@ -711,8 +710,7 @@ async def _connection_test(
     try:
         key_set = await client.fetch_jwk_set(force=True)
     except (httpx2.HTTPError, OSError, ValueError, RuntimeError) as exc:
-        # The same certificate layout as the discovery fetch above (issue #350,
-        # decision C7): the signing keys come from the identity provider too, and
+        # The same certificate layout as the discovery fetch above: the signing keys come from the identity provider too, and
         # the check above keeps the reason, with the original exception detail.
         certificate_failure = certificate_failure_layout(exc, "The identity provider")
         return ConnectionTestResult(

@@ -484,7 +484,7 @@ async def lifespan(application: FastAPI):
     software_update_forwarding_task: asyncio.Task[None] | None = None
     # The operator's own certificate authorities, loaded once before any outbound
     # client is built, so every connection this process makes trusts the one set
-    # the folder held at start (issue #350, decision C6): a file the operator
+    # the folder held at start: a file the operator
     # copies in later is trusted after `sudo onprem-ai-ctl restart`, never at the
     # next connection. Reading the folder is real disk I/O on a mount the
     # deployment owns, so it is offloaded, as the secrets reads below
@@ -961,7 +961,7 @@ async def lifespan(application: FastAPI):
         long_transaction_watch = LongTransactionWatch(engine)
         await long_transaction_watch.start()
         # The reports for every file in trusted-certificate-authorities/ that cannot
-        # be used (issue #350, decision E7): the folder was loaded at the top of this
+        # be used: the folder was loaded at the top of this
         # lifespan, before any outbound client is built and before the error report
         # store existed, so its problems are reported here, once the store is ready,
         # from the loaded set: one report per file and reason, each id kept on its

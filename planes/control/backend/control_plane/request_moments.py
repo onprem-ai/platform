@@ -1,7 +1,7 @@
 """A moment in a request: an ISO 8601 date-time, or a time relative to now.
 
 An agent that is asked about "the last 15 minutes" has no clock, so every filter that
-takes a moment also takes ``-15m`` and ``now`` (issue #109, D42).
+takes a moment also takes ``-15m`` and ``now``.
 """
 
 import re

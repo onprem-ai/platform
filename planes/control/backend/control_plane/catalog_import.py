@@ -285,7 +285,7 @@ def _parse_ai_deploy_profile_marker(
     Whether the profile can be read is the deploy profile checker's judgement
     (``readable_profile``): a profile it cannot read is listed with the checker's
     reason and is never deployable. Every other rule is the checker's report, which
-    never makes a profile unreadable (#186). The listing summary is built from the
+    never makes a profile unreadable. The listing summary is built from the
     files the checker read.
     """
     from control_plane.deploy_profile_checks import UnreadableProfileError, readable_profile

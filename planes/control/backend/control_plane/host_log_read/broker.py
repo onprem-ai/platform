@@ -8,7 +8,7 @@ Per-instance limitation, the same as every request/answer command's: each
 control-plane backend instance holds only the requests it issued, and can only send to an
 inference node whose management stream it holds. A request that lands on another
 instance fails at once with ``InferenceNodeDidNotAccept`` rather than waiting out the
-deadline. Handing it to the instance that holds the stream is GitHub issue #90.
+deadline.
 """
 
 import uuid

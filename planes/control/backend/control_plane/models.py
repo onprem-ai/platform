@@ -1294,8 +1294,8 @@ class DesiredInferenceNodeModelImageRow(Base):
     image_reference: Mapped[str] = mapped_column(String(512))
     # "sha256:<64 hex>"; the node pulls by this digest and verifies against it.
     # The digest the catalog pins the image to; NULL for an image the profile names by
-    # its tag only, which each inference node resolves at its first pull and reports
-    # (#187). Never a placeholder.
+    # its tag only, which each inference node resolves at its first pull and reports.
+    # Never a placeholder.
     expected_digest: Mapped[str | None] = mapped_column(String(80), nullable=True)
     # Protobuf enum name, for example RETENTION_POLICY_RETAIN.
     retention_policy: Mapped[str] = mapped_column(String(64))
@@ -2481,7 +2481,7 @@ class ControlPlaneAuditLogRow(Base):
     The record is origin-neutral (an API call is one entry point of many).
     The application only ever INSERTs; the CHECK constraints and the closed
     action vocabulary are validated on write. Tamper protection is the
-    database permission and an off-host copy (GitHub issue #98), not a hash
+    database permission and an off-host copy, not a hash
     chain (control_plane/audit.py says why).
     """
 

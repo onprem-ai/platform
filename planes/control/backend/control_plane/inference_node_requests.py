@@ -63,9 +63,7 @@ class PendingInferenceNodeAnswers:
     already been told the outcome.
 
     Only requests this instance issued are held here. A request whose node holds its
-    management stream on another instance cannot be sent from this one; the handoff is
-    GitHub issue #90 ("Hand request/answer commands to the control-plane backend instance
-    that holds the inference node's management stream").
+    management stream on another instance cannot be sent from this one.
     """
 
     def __init__(self, what: str) -> None:

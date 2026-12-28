@@ -37,18 +37,18 @@ nothing breaks.
 views that compare it with the loaded set and say when a restart would change the
 trust. Each read also states every trusted certificate's own facts (subject,
 SHA-256 fingerprint, expiry, whether it really is a certificate authority, and the
-file and position that hold it): the certificates list (issue #350, decision E11)
+file and position that hold it): the certificates list
 shows them per certificate, never per file name, so a file that only moved, was
 renamed or was replaced keeps its certificate's state. A file that is not a PEM
 certificate is named, never skipped in silence, and the rest are still trusted.
 
 Every file the folder holds that cannot be used is an expected error and writes one
-error report at start (issue #350, decision E7,
-``report_unusable_trusted_certificate_authorities``):
+error report at start
+(``report_unusable_trusted_certificate_authorities``):
 the message is the operator layout (``operator_message``,
 control_plane.smoke_test_failures): the reason this module's reader states split
 into the first line and the Cause lines, then the next step as numbered Fix steps
--- one exact command and ``sudo onprem-ai-ctl restart``, decision C6 -- and, for a
+-- one exact command and ``sudo onprem-ai-ctl restart`` -- and, for a
 file, that the other files are still trusted. One report per file and reason,
 across starts: the
 file's name and the problem's code are the parts of the report's coalescing key that
@@ -101,8 +101,8 @@ _WRITABLE_BY_OTHERS = 0o022
 #: connection test say where the file belongs instead.
 RETIRED_SETTINGS = ("OIDC_CA_BUNDLE_FILE", "CATALOG_GIT_CA_BUNDLE_FILE")
 
-#: The error code of the report a file with a name this module does not read writes
-#: (issue #350, decision E7). The codes are contract vocabulary, one per way a file
+#: The error code of the report a file with a name this module does not read writes.
+#: The codes are contract vocabulary, one per way a file
 #: cannot be used, and the code is part of the report's coalescing key: a file whose
 #: problem changed at the next start gets a new report, never a repeat counted on the
 #: earlier one whose message no longer says what is wrong.
@@ -242,11 +242,11 @@ def _directory() -> Path | None:
 def load_trusted_certificate_authorities_at_start() -> TrustedCertificateAuthorities:
     """Read the folder once and keep the result as this process's loaded set, with
     the time of that load beside it -- the start the certificates list names
-    (issue #350, decision E11) -- and with one INFO line naming every trusted file
-    and the count (issue #350, decision E8).
+    -- and with one INFO line naming every trusted file
+    and the count.
     Blocking file I/O: the lifespan calls it through ``asyncio.to_thread``, before
     any outbound client is built, so every connection this process makes trusts the
-    one set the folder held at start (decision C6): a file copied in later is
+    one set the folder held at start: a file copied in later is
     trusted after ``sudo onprem-ai-ctl restart``, never at the next connection.
 
     A test that changed the folder calls this again to load the change, which is the
@@ -302,7 +302,7 @@ def read_trusted_certificate_authorities_now() -> TrustedCertificateAuthorities:
         return _folder_read(folder_present=False)
     try:
         # stat, not lstat: a symbolic link or a bind mount in the folder's place is
-        # how an operator keeps the files elsewhere (decision A3).
+        # how an operator keeps the files elsewhere.
         folder_status = os.stat(directory)
     except FileNotFoundError:
         return _folder_read(folder_present=False)
@@ -354,7 +354,7 @@ def read_trusted_certificate_authorities_now() -> TrustedCertificateAuthorities:
         loaded_text = text.strip()
         # The gate in _read_file is what the process trusts (its context loads this
         # text); this parse reads the same certificates' facts for the certificates
-        # list (issue #350, decision E11). Both read PEM the same way, but should the
+        # list. Both read PEM the same way, but should the
         # parser refuse a file the gate accepted, the file is a named problem like
         # any other the reader states -- never a trusted file the list cannot show.
         try:
@@ -506,8 +506,7 @@ def _unreadable_reason(name: str, exc: Exception) -> str:
 
 
 def _is_certificate_authority(certificate: x509.Certificate) -> bool:
-    """Whether the certificate says basicConstraints CA=true (issue #350, decision
-    E11): a leaf certificate the operator puts in the folder is trusted like an
+    """Whether the certificate says basicConstraints CA=true: a leaf certificate the operator puts in the folder is trusted like an
     authority, and the certificates list shows it as the leaf it is. A certificate
     without the extension is a leaf; one that states it twice is malformed, and no
     single basicConstraints answers for it, so it is shown as a leaf too."""
@@ -560,11 +559,10 @@ def _folder_problem_report_message(
 def _problem_report_message(
     problem: TrustedCertificateAuthorityProblem, *, report_id: str | None = None
 ) -> str:
-    """The operator message of the report one problem writes (issue #350, decision
-    E7), in the operator layout: the reader's reason split into the first line --
+    """The operator message of the report one problem writes, in the operator layout: the reader's reason split into the first line --
     the reason's own first clause, so it stays the reader's words -- and the Cause
     lines, the original error text kept in them, then the next step as numbered
-    Fix steps: one exact command and the restart that applies it (decision C6),
+    Fix steps: one exact command and the restart that applies it,
     and, for a file, that the folder's other files are still trusted.
 
     ``report_id`` adds the Report line with the id the report returned. The
@@ -631,11 +629,11 @@ def _problem_report_message(
 async def report_unusable_trusted_certificate_authorities() -> list[str]:
     """Write one error report per file in the folder that cannot be used, through
     the control plane's one way of reporting a failure, and keep each report's id on
-    its problem in the loaded set (issue #350, decision E7). Returns the ids.
+    its problem in the loaded set. Returns the ids.
 
     An expected error: each message keeps the reason the folder's reader states and
-    names the next step, one exact command and ``sudo onprem-ai-ctl restart``
-    (decision C6). One report per file and reason, across starts: the file's name in
+    names the next step, one exact command and ``sudo onprem-ai-ctl restart``.
+    One report per file and reason, across starts: the file's name in
     the report's involved object ids and the problem's code in its error code are
     the parts of its coalescing key that differ, and each report is recorded with
     ``coalesce_across_starts``, which joins the report an earlier start wrote
@@ -672,7 +670,7 @@ async def report_unusable_trusted_certificate_authorities() -> list[str]:
             request_capture=None,
             authenticated_user_id=None,
             client_ip=None,
-            # One report across starts (issue #350, decision E7): a real restart comes
+            # One report across starts: a real restart comes
             # minutes or days after the start before it, outside the sixty-second
             # window that coalesces a streak of failures, so this repeat joins the
             # report the earlier start wrote instead of writing one per start.

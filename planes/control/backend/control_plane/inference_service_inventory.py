@@ -74,6 +74,7 @@ from control_plane.metrics_unsuccessful_requests import (
 )
 from control_plane.replica_deploy_stages import (
     SERVING_STAGES,
+    STOPPING,
     ModelReplicaStage,
     ModelTraffic,
     NodeFacts,
@@ -1018,6 +1019,7 @@ class _ReplicaStageInputs(BaseModel):
     node_facts_by_id: dict[uuid.UUID, NodeFacts]
     test_requests_by_service_id: dict[str, ServiceTestRequestResult]
     ready_since_by_replica_id: dict[str, datetime]
+    stop_failed_replica_ids: set[str]
     transfers_by_node_id: dict[uuid.UUID, list[TransferProgressSnapshot]]
     # The API gateway's recent client traffic; None when it could not be read.
     client_traffic: RecentClientTraffic | None
@@ -1051,6 +1053,31 @@ async def _ready_since_by_replica_id(
         if moment is not None:
             ready_since[replica_id] = moment
     return ready_since
+
+
+async def _stop_failed_replica_ids(
+    database_session: AsyncSession, views: list[InferenceServiceReplicaView]
+) -> set[str]:
+    """The removed replicas whose node failed to stop them, from their phase-changed
+    events: the node enters STOPPING before every stop, so a failed stop is the change
+    from STOPPING to FAILED."""
+    failed = [
+        view.inference_service_replica_id
+        for view in views
+        if view.removal_requested_at is not None and view.phase == FAILED_REPLICA_PHASE
+    ]
+    if not failed:
+        return set()
+    return set(
+        await database_session.scalars(
+            select(ObservedInferenceServiceReplicaEventRow.inference_service_replica_id).where(
+                ObservedInferenceServiceReplicaEventRow.inference_service_replica_id.in_(failed),
+                ObservedInferenceServiceReplicaEventRow.kind == _PHASE_CHANGED_EVENT_KIND,
+                ObservedInferenceServiceReplicaEventRow.phase_from == STOPPING,
+                ObservedInferenceServiceReplicaEventRow.phase_to == FAILED_REPLICA_PHASE,
+            )
+        )
+    )
 
 
 async def _transfers_by_node_id(
@@ -1125,6 +1152,7 @@ def _replica_facts(
         transfer_completed_bytes=completed,
         transfer_total_bytes=total,
         removal_requested_at=as_utc(view.removal_requested_at),
+        stop_failed=view.inference_service_replica_id in inputs.stop_failed_replica_ids,
     )
 
 
@@ -1219,6 +1247,7 @@ async def _apply_replica_stages(
         ready_since_by_replica_id=await _ready_since_by_replica_id(
             database_session, [view.inference_service_replica_id for view in all_views]
         ),
+        stop_failed_replica_ids=await _stop_failed_replica_ids(database_session, all_views),
         transfers_by_node_id=await _transfers_by_node_id(
             observed_progress_cache, list(views_by_inference_node_id)
         ),

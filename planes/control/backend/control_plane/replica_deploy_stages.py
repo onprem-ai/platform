@@ -233,6 +233,10 @@ class ReplicaFacts(BaseModel):
     # When an operator removed the replica (undeploy, or set-replicas without it);
     # None while it is wanted.
     removal_requested_at: datetime | None = None
+    # Whether the replica failed while it was being stopped, from its phase-changed
+    # events. A removed replica that failed before keeps that phase until its node
+    # begins to stop it: an old failure, not a failed stop.
+    stop_failed: bool = False
 
 
 #: How long a removed replica may wait for its connected inference node to confirm the
@@ -478,7 +482,7 @@ def _removed_replica_stage(
     removed_at = replica.removal_requested_at
     assert removed_at is not None
     undeployed = f"Undeployed at {removed_at.strftime('%H:%M')}"
-    if replica.phase == FAILED:
+    if replica.phase == FAILED and replica.stop_failed:
         return ReplicaStageVerdict(
             stage=ReplicaDeployStage.FAILED,
             reason=(

@@ -472,6 +472,7 @@ def test_a_removed_replica_whose_stop_failed_is_failed_with_the_reason() -> None
         _replica(
             phase="INFERENCE_SERVICE_REPLICA_PHASE_FAILED",
             removal_requested_at=REMOVED_AT,
+            stop_failed=True,
             error_message="The container runtime refused to stop the container: permission denied",
         )
     )
@@ -480,6 +481,19 @@ def test_a_removed_replica_whose_stop_failed_is_failed_with_the_reason() -> None
         "Undeployed at 11:58, but the inference node could not stop it: The container "
         "runtime refused to stop the container: permission denied"
     )
+
+
+def test_a_replica_that_failed_before_it_was_removed_is_stopping() -> None:
+    failed = _replica(
+        phase="INFERENCE_SERVICE_REPLICA_PHASE_FAILED",
+        removal_requested_at=REMOVED_AT,
+        error_message='The engine\'s container "inference" exited with code 137 while starting.',
+    )
+    verdict = _stage(failed)
+    assert verdict.stage == "STOPPING"
+    assert verdict.reason == "Undeployed at 11:58; the inference node is stopping it"
+    offline = NodeFacts(connection_status="lost", last_contact_at=NOW, gateway_connection_phase=None)
+    assert _stage(failed, offline).stage == "STOPPING"
 
 
 def test_a_stop_unconfirmed_for_ten_minutes_on_a_connected_node_is_unavailable() -> None:

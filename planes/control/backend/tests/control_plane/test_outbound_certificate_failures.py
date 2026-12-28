@@ -1,5 +1,5 @@
 """The message each external call site produces when a destination's certificate is
-not trusted (issue #350, decision C7, the message half).
+not trusted.
 
 Every client ``external_http_client`` builds verifies TLS with the system trust
 store plus the operator's certificate authorities loaded at start, so a

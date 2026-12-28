@@ -4,7 +4,7 @@ Before this boundary existed, an exception while serving a node's stream left Co
 through a try/finally with no handler: grpc.aio sent the node a bare "Unknown" status,
 the control plane logged nothing but "connected" and "disconnected", and no error report
 was written. Both nodes of a development stack showed as disconnected with no reason
-anywhere an operator looks (GitHub issue #96).
+anywhere an operator looks.
 
 Pinned here, for admission and for the stream alike:
 - one error report per failure, naming the node, with the complete technical reason;

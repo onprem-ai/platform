@@ -2750,7 +2750,7 @@ async def test_a_passthrough_deploy_records_its_path_prefixes_with_the_routing_m
     assert row is not None
     assert row.gateway_path_prefixes == ["/ocr-a/ocr"]
     assert row.gateway_upstream_path_prefixes == ["/"]
-    # The container and port that answer the path (#214), and none for the families
+    # The container and port that answer the path, and none for the families
     # this profile does not serve.
     assert row.gateway_path_upstream_containers == ["inference"]
     assert row.gateway_path_upstream_ports == [8080]
@@ -2760,7 +2760,7 @@ async def test_a_passthrough_deploy_records_its_path_prefixes_with_the_routing_m
 
 @pytest.mark.asyncio
 async def test_a_deploy_records_the_port_of_each_api_family(api: ServicesHarness) -> None:
-    """The default test profile serves OpenAI on inference:8080 (#214)."""
+    """The default test profile serves OpenAI on inference:8080."""
     view, _warnings = await api.deployed()
 
     async with api.sessions() as session:
@@ -2807,7 +2807,7 @@ async def test_a_second_deployment_of_the_same_model_name_shares_its_path(
 async def test_the_replica_spec_names_every_port_the_gateway_reaches(
     api: ServicesHarness,
 ) -> None:
-    """The desired-state builder sends what the deploy recorded (#214): the container and
+    """The desired-state builder sends what the deploy recorded: the container and
     port of each passthrough path_prefix and of each API family; the node reaches no
     other port."""
     from control_plane.desired_state import inference_service_replica_specs
@@ -2837,7 +2837,7 @@ async def test_the_replica_spec_names_every_port_the_gateway_reaches(
     assert pb.API_PROTOCOL_OPENAI not in [family.api_protocol for family in spec.api_family_upstreams]
 
 
-# --- Undeploy shows Stopping until the inference node has stopped the replica (#240) ---
+# --- Undeploy shows Stopping until the inference node has stopped the replica ---
 
 
 @pytest.mark.asyncio
@@ -3293,7 +3293,7 @@ async def test_the_engine_share_is_taken_of_the_memory_the_engine_sees(
 ) -> None:
     """The driver reserves part of a GPU's memory; CUDA reports the rest to the engine,
     and the engine takes its share of that. So the deploy writes the share against the
-    capacity minus the reserved part, and records what the engine then takes (#325)."""
+    capacity minus the reserved part, and records what the engine then takes."""
     reserved = 666_107_904
     async with api.sessions() as session:
         node = await session.get(InferenceNodeRow, api.inference_node_id)

@@ -284,7 +284,7 @@ def test_gib_words_read_as_an_operator_reads_them() -> None:
     assert gib_words(int(81.3 * GIB)) == "81.3 GiB"
 
 
-# -- the share the deploy writes (#101) ----------------------------------------------------
+# -- the share the deploy writes ----------------------------------------------------
 
 
 def _mapping(command: str = "", environment: str = "") -> dict:

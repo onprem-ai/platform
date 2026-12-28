@@ -95,7 +95,7 @@ def test_the_join_token_never_reaches_a_redacted_log_line(
 
 
 def test_the_install_command_names_the_control_planes_own_release(monkeypatch) -> None:
-    """An inference node is installed at its control plane's release (D10)."""
+    """An inference node is installed at its control plane's release."""
     import control_plane.build_version as build_version
 
     monkeypatch.setattr(build_version, "installed_build_version", lambda: "5.7.1")

@@ -712,7 +712,7 @@ async def test_the_forwarder_emits_stream_states_and_chunks(tmp_path, monkeypatc
 
 
 # ======================================================================
-# A deployment stream whose node process died (#349)
+# A deployment stream whose node process died
 # ======================================================================
 
 

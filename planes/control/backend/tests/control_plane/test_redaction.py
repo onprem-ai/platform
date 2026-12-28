@@ -57,8 +57,8 @@ def test_a_secret_after_a_key_like_word_is_replaced() -> None:
 
 
 def test_user_information_in_a_url_is_replaced_and_the_address_survives() -> None:
-    """A forward proxy's address carries its sign-in as user information
-    (issue #348, decision E3): the whole user:password is replaced -- in the reason a
+    """A forward proxy's address carries its sign-in as user information:
+    the whole user:password is replaced -- in the reason a
     failure names, in the stack trace locals of an error report, wherever a URL
     leaves this process -- and the address it signs in to survives."""
     redacted = redact_text(

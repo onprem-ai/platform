@@ -1,5 +1,5 @@
 """The outbound proxy on the Configuration page (GET and POST
-/api/config/outbound-proxy, issue #348, decision E9): the saved proxy and the
+/api/config/outbound-proxy): the saved proxy and the
 operator's own exceptions, read from the environment the control plane's own clients
 read, the sign-in never shown; and the check of every outside destination the control
 plane itself reaches, each destination answered for itself, any TLS-verified answer

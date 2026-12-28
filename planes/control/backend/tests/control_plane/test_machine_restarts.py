@@ -1,4 +1,4 @@
-"""A machine that restarts while it starts a model (#355): the streak report that grows
+"""A machine that restarts while it starts a model: the streak report that grows
 with each restart, the two series the alert rules read, and the Status page's event.
 
 The control plane raises no alert itself: the liveness push writes the machine

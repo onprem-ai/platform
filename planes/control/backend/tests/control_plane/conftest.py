@@ -133,7 +133,7 @@ def trusted_certificate_authorities_not_loaded(monkeypatch: pytest.MonkeyPatch) 
     settings point at it, never the set an earlier test in this process loaded.
 
     The control plane loads the folder once at start and keeps that one set for its
-    whole life (issue #350, decision C6). A test process runs many starts, one per
+    whole life. A test process runs many starts, one per
     test: this unloads the set and its load time before each, so a test's first use
     loads the folder as the test configured it. A test that changes the folder
     midway reloads it with ``load_trusted_certificate_authorities_at_start``, which

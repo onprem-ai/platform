@@ -716,7 +716,7 @@ async def test_a_profile_finding_is_the_checkers_and_the_profile_stays_readable(
 ) -> None:
     """The import makes a profile unreadable only when its files cannot be read as a
     profile; every other rule is the deploy profile checker's, which reports the
-    finding with its file and its words and blocks nothing (#186)."""
+    finding with its file and its words and blocks nothing."""
     from control_plane.deploy_profile_checks import check_catalog
 
     _, row, _ = await _imported_profile_row(imported, files)
@@ -764,7 +764,7 @@ async def test_a_tag_only_compose_image_is_listed_beside_the_profile(imported) -
             database_session, None, None, object_store
         )
     (converted,) = deploy_profiles
-    # A tag-only image is listed like any other; the checker reports it (#187).
+    # A tag-only image is listed like any other; the checker reports it.
     assert converted["image_errors"] == []
     assert {"model_image_id": "onpremai/engine:unpinned"} in converted["images"]
 

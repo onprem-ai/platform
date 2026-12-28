@@ -270,7 +270,7 @@ def test_no_reason_names_an_internal_component(replica: ReplicaFacts) -> None:
                 assert word not in (verdict.reason or ""), (verdict, word)
 
 
-# --- saturation and "degraded until sure" (issue #238) ------------------------------
+# --- saturation and "degraded until sure" ------------------------------
 
 
 def _traffic(successful_responses: float | None) -> ReplicaTraffic:
@@ -446,7 +446,7 @@ def test_saturation_and_streak_reasons_name_no_internal_component() -> None:
             assert word not in reason, (reason, word)
 
 
-# --- a removed replica, until its inference node confirms the stop (#240) ------------
+# --- a removed replica, until its inference node confirms the stop ------------
 
 
 REMOVED_AT = datetime(2026, 10, 24, 11, 58, tzinfo=UTC)

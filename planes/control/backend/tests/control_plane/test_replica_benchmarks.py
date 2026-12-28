@@ -1016,7 +1016,7 @@ def test_a_latency_series_shorter_than_its_levels_reads_as_no_latency() -> None:
 def test_a_cancel_that_cannot_reach_the_node_names_the_way_out(unreachable: Exception) -> None:
     """A node that does not hear a cancel cannot be held by what its job waits for, and
     the operator learns how to take the benchmark's files out of its desired state, which
-    needs no connection (issue 95)."""
+    needs no connection."""
     refusal = benchmark_api._answer_refusal_of(
         unreachable, target(), "cancel the benchmark of", benchmark_api._CANCEL_WHILE_UNREACHABLE
     )

@@ -100,7 +100,7 @@ async def test_it_writes_two_certificates_naming_the_machines_ip_addresses(
         assert leaf.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value == (
             x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH])
         )
-        # R1: every IP address the machine is reached by is an IP SAN, not a DNS name.
+        # Every IP address the machine is reached by is an IP SAN, not a DNS name.
         alternative_names = leaf.extensions.get_extension_for_class(
             x509.SubjectAlternativeName
         ).value

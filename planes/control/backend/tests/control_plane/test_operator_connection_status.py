@@ -712,7 +712,7 @@ async def _node_held_by_a_stale_cp_backend_instance(
 async def test_a_node_held_by_a_stale_instance_names_the_control_plane_and_its_report(
     api,
 ) -> None:
-    """Issue #153: the node keeps its connection; the operator is not sent to check the
+    """The node keeps its connection; the operator is not sent to check the
     node's machine and network, and the card opens the control plane's report."""
     client, sessions = api
     inference_node_id = await _node_held_by_a_stale_cp_backend_instance(

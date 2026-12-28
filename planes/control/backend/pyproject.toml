@@ -44,14 +44,14 @@ dependencies = [
     # limit, so a pattern that backtracks without end is refused instead of holding the
     # event loop's worker. Already locked through tiktoken.
     "regex>=2026.9.29,<2027",
-    # The ssl-module backstop of issue #350, injected at the very start of
+    # The ssl-module backstop, injected at the very start of
     # control_plane/__init__.py: libraries that build their own SSL context (requests,
     # urllib3, aiohttp, botocore, authlib, openai) ignore SSL_CERT_FILE, so every
     # ssl.SSLContext this process makes must verify against OpenSSL's default paths.
     # Already locked through httpx2.
     "truststore>=0.10.4,<0.11",
-    # The optional `jmespath` argument of MCP read operations (issue #455,
-    # control_plane/jmespath_selection.py): the JMESPath reference implementation,
+    # The optional `jmespath` argument of MCP read operations
+    # (control_plane/jmespath_selection.py): the JMESPath reference implementation,
     # pure Python. Already locked through botocore.
     "jmespath>=1.1,<2",
 ]
@@ -99,7 +99,7 @@ extend-exclude = ["tests/fixtures"]
 
 [tool.ruff.lint]
 # PLW1509: ``preexec_fn`` runs Python in the forked copy of the control plane, where
-# its gRPC threads can abort the copy before the program starts (issue #86). Set a
+# its gRPC threads can abort the copy before the program starts. Set a
 # child's limits in the child: a shell launcher (catalog_git.py) or the child's
 # own first act (jmespath_selection.py, error_reports/address_space.py). The
 # backend-banned-api gate (dev/gates.sh) checks it.
@@ -107,7 +107,7 @@ extend-select = ["TID251", "PLW1509"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "dataclasses" = { msg = "Use a strict Pydantic BaseModel for structured application data." }
-# Issue #350: one module builds every outbound HTTP client of the control
+# One module builds every outbound HTTP client of the control
 # plane, control_plane/outbound_http.py, so every client trusts the same
 # certificate authorities (the system store plus trusted-certificate-authorities/)
 # and follows the same proxy rule. A client built any other way trusts a
@@ -119,7 +119,7 @@ extend-select = ["TID251", "PLW1509"]
 "requests" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client(). Issue #350." }
 "aiohttp" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client(). Issue #350." }
 
-# Where a banned API above is legitimate (issue #350). An entry lifts TID251
+# Where a banned API above is legitimate. An entry lifts TID251
 # for the whole file, so it also lifts the dataclasses ban in it; the two
 # control_plane files below construct the client or the context themselves and
 # use no dataclasses, so the dataclasses ban loses nothing it covered, and the

@@ -1,4 +1,4 @@
-"""A refused request repeated by a polling client joins one report (issue #474).
+"""A refused request repeated by a polling client joins one report.
 
 A script that polled a removed replica once a minute met the same 404 every 60.3 s and
 wrote a new report each time: the sixty-second coalescing window ended just before each

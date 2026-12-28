@@ -1,4 +1,4 @@
-"""The deploy profile checker (#186): one registry of rules, errors, warnings and hints
+"""The deploy profile checker: one registry of rules, errors, warnings and hints
 for a profile's files, the rules that passed and the ones that could not run. Nothing it
 finds blocks anything; these tests pin what it says and where."""
 
@@ -456,7 +456,7 @@ async def test_the_shipped_catalog_holds_no_error_the_list_does_not_name() -> No
 
 
 async def test_every_shipped_vllm_chat_profile_states_prefix_caching() -> None:
-    """#183's rule, as the checker's: no shipped profile is warned about it."""
+    """The checker must not warn about missing prefix caching settings."""
     checks = await check_catalog(_shipped_catalog_files(), SHIPPED_HARDWARE_CATALOG)
     warned = [
         check.deploy_profile_path

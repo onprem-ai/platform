@@ -329,7 +329,7 @@ def test_compose_images_are_the_pinned_references_of_every_service() -> None:
 
 
 def test_a_tag_only_compose_image_is_an_image_without_a_digest() -> None:
-    """A tag-only image is usable: each inference node resolves it (#187)."""
+    """A tag-only image is usable: each inference node resolves it."""
     images, image_errors = compose_file_images(
         compose_document(image="onpremai/engine:unpinned"), "the compose file"
     )

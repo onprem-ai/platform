@@ -464,7 +464,7 @@ def test_a_loopback_address_in_effect_is_answered_with_a_warning(
 
 @pytest.mark.asyncio
 async def test_two_machines_answer_two_different_addresses(settings_api) -> None:
-    """The defect #208 fixes: each machine announces its own address, so a topology of
+    """Each machine announces its own address, so a topology of
     two machines holds two addresses, never one address twice."""
     client, session_factory = settings_api
     await _register_this_machine(session_factory)

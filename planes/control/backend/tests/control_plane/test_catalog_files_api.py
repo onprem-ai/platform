@@ -317,7 +317,6 @@ async def test_every_change_is_audited_with_its_paths(files_api) -> None:
 async def test_a_binary_file_is_committed_and_read_back_byte_for_byte(
     files_api, path: str, content: bytes, media_type: str | None
 ) -> None:
-    """Issue #100."""
     client, _sessions, bares, _imported = files_api
     encoded = base64.b64encode(content).decode("ascii")
     committed = await client.post(
@@ -378,7 +377,7 @@ async def test_a_file_without_exactly_one_usable_content_is_refused(files_api, w
 async def test_the_profile_a_service_runs_is_saved_byte_for_byte_and_linked(
     files_api, monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
-    """Issue #83: a profile sent with its deploy gets a home, and the service names it."""
+    """A profile sent with its deploy gets a home, and the service names it."""
     client, sessions, bares, _imported = files_api
     from control_plane import catalog_files_api
     from control_plane.deployed_profile_snapshots import store_deployed_profile_snapshot

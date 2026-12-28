@@ -466,8 +466,7 @@ async def test_an_agent_makes_the_api_gateway_key_it_tests_a_model_with(harness)
 
 
 async def test_the_openapi_document_is_served_under_api_and_named_to_agents(harness) -> None:
-    """One documented path under /api/, the prefix the edge forwards (issue #154, item
-    14): the document a client reads, named in the guide the MCP server's instructions
+    """One documented path under /api/, the prefix the edge forwards: the document a client reads, named in the guide the MCP server's instructions
     point to. The pages outside /api/ the edge never reached are not served."""
     main, browser = harness
 
@@ -1045,7 +1044,7 @@ def test_a_refusal_carries_its_stable_code_to_the_agent() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Selecting part of an answer with jmespath (issue #455)
+# Selecting part of an answer with jmespath
 # ---------------------------------------------------------------------------
 
 
@@ -1145,7 +1144,7 @@ async def test_a_jmespath_that_fails_on_the_answer_answers_its_shape_not_the_ans
 async def test_describe_operation_says_which_permission_is_needed_and_whether_the_key_has_it(
     harness,
 ) -> None:
-    """Issue #81: a missing permission shows before the work, the conditional one too."""
+    """A missing permission shows before the work, the conditional one too."""
     main, _ = harness
     key = await _create_control_plane_api_key(main)
     async with _mcp_client(main, key) as client:
@@ -1183,7 +1182,7 @@ async def test_every_operation_but_the_own_key_ones_names_its_permission(harness
 async def test_a_call_the_control_plane_fails_to_answer_says_so_and_names_its_report(
     harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Issue #39: never a Python object's text with the code 0; a read says it may be
+    """Never a Python object's text with the code 0; a read says it may be
     repeated, a change says to look first."""
     main, _ = harness
     key = await _create_control_plane_api_key(main)
@@ -1488,7 +1487,7 @@ async def test_the_common_slips_are_named_with_the_fix(harness) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Short where an agent looks first, the skills where it acts (issue #60)
+# Short where an agent looks first, the skills where it acts
 # ---------------------------------------------------------------------------
 
 

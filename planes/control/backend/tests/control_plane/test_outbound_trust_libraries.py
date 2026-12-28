@@ -3,8 +3,8 @@ the backend's lock is classified for the outbound TLS connections it can open, a
 HTTP library in the venv really trusts the shared bundle every control-plane container
 reads.
 
-The one-shot ``trusted-certificate-authorities-bundle-writer`` service (issue #350,
-``control_plane.trusted_certificate_authorities_bundle``) merges the machine's
+The one-shot ``trusted-certificate-authorities-bundle-writer`` service
+(``control_plane.trusted_certificate_authorities_bundle``) merges the machine's
 ``/etc/onprem-ai/trusted-certificate-authorities/`` folder into the image's public roots, and each
 control-plane image sets six variables at the one result in its ``ENV``. A
 library that opens an outbound TLS connection then finds the roots to verify against
@@ -722,7 +722,7 @@ def test_every_http_library_trusts_the_merged_bundle_and_refuses_without_the_aut
     and with a bundle that lacks it. The first proves each library finds its roots
     through the entrypoint's variables; the second proves the refusal is a certificate
     error, which is what tells the operator to copy the authority's file into
-    trusted-certificate-authorities/ and restart (issue #350)."""
+    trusted-certificate-authorities/ and restart."""
     authority = OperatorCertificateAuthority()
     with_the_authority, without_the_authority = _merged_bundles(tmp_path, authority)
     with _local_https_server(tmp_path, authority) as address:

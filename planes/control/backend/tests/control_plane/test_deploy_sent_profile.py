@@ -1,4 +1,4 @@
-"""A deploy of a whole profile sent in the request, in no catalog (issue #83)."""
+"""A deploy of a whole profile sent in the request, in no catalog."""
 
 import base64
 import uuid

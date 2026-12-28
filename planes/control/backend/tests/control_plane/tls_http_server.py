@@ -1,7 +1,6 @@
 """A ``ThreadingHTTPServer`` that speaks TLS, for test servers in this process.
 
-Importing the control plane package injects truststore into the ssl module (issue
-#350's backstop, ``control_plane/__init__.py``), so every ``ssl.SSLContext`` this
+Importing the control plane package injects truststore into the ssl module (``control_plane/__init__.py``), so every ``ssl.SSLContext`` this
 process builds -- a test server's among them -- is truststore's class. Its
 ``wrap_socket`` verifies the peer of the socket it wraps, and a listening socket
 has no peer, so the usual recipe of wrapping the listening socket cannot run

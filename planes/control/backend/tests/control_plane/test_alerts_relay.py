@@ -645,7 +645,7 @@ def _gpu_1_labels() -> dict[str, str]:
 
 class TestAcknowledgeAndSilence:
     """Acknowledging and silencing an active instance through Alertmanager's silences
-    (control_plane.alert_silences, issue #139): what is written, what the reads then
+    (control_plane.alert_silences): what is written, what the reads then
     show, and the refusals an operator can act on."""
 
     async def test_acknowledging_writes_a_short_silence_on_the_exact_instance(

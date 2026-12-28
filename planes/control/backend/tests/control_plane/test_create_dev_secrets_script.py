@@ -153,7 +153,7 @@ def test_a_container_user_other_than_the_developer_can_read_every_secret(
     tmp_path: Path,
 ) -> None:
     """The API gateway reads its database password as uid 1000, which is not the
-    developer on every machine (#107): each file is readable by every user, and the
+    developer on every machine: each file is readable by every user, and the
     directory, open to the developer only, keeps the files private on the machine."""
     secrets_directory = tmp_path / ".secrets"
     run_script(secrets_directory)
@@ -164,7 +164,7 @@ def test_a_container_user_other_than_the_developer_can_read_every_secret(
 
 
 def test_a_second_run_makes_secrets_of_an_earlier_mode_readable(tmp_path: Path) -> None:
-    """A machine set up before #107 has its secrets at 0600; the next start repairs
+    """When the machine's secrets are at 0600, the next start repairs
     them and keeps their values."""
     secrets_directory = tmp_path / ".secrets"
     run_script(secrets_directory)

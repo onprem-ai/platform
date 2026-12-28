@@ -229,7 +229,7 @@ async def test_a_silent_node_that_already_ended_the_call_is_connection_lost_not_
 ) -> None:
     """A paused control plane is silent to both sides: the node ends the call first, and
     the status the control plane then sends cannot be delivered. The stream still ends as
-    connection lost, and no defect report is written for it (issue 95)."""
+    connection lost, and no defect report is written for it."""
     reports = AsyncMock(return_value="report-1")
     monkeypatch.setattr(management, "record_error_report", reports)
     ticks, clock = _HeartbeatTicks(), _Clock()

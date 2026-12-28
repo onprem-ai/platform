@@ -479,7 +479,7 @@ async def test_the_openapi_document_is_served_under_api_and_named_to_agents(harn
 
     for hierarchical in (True, False):
         assert "OpenAPI" in _instructions(hierarchical=hierarchical)
-        assert "topic automation, file apis-and-cli.md" in _instructions(hierarchical=hierarchical)
+        assert "(file apis-and-cli.md)" in _instructions(hierarchical=hierarchical)
     guide = read_document(DOCUMENTATION_DIRECTORY, "guides", "apis-and-cli.md", "automation")
     assert guide is not None and "GET /api/v1/openapi.json" in guide.content
 
@@ -1528,6 +1528,7 @@ async def test_the_initialize_answer_fits_into_1500_characters_with_the_skills_r
             assert text.index(read_skill) < 500, path
             assert "deploy, scale or redeploy a model: deploy-model" in text
             assert IMPROVEMENT_ISSUES_URL in text
+            assert "Source of each release: that repo, tag v<version>." in text
             assert "These tools, not SSH." in text and "no shell = give it to the user" in text
             assert "no names, addresses or data of this installation" in text
 

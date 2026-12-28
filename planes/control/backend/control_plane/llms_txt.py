@@ -19,7 +19,7 @@ import asyncio
 from fastapi import APIRouter, Request
 from fastapi.responses import PlainTextResponse
 
-from control_plane.agent_skills import SkillSummary, list_skills
+from control_plane.agent_skills import PLATFORM_REPOSITORY_URL, SkillSummary, list_skills
 from control_plane.build_version import installed_build_version
 from control_plane.control_plane_addresses import browser_origin_url
 from control_plane.software_updates.release_version import ReleaseVersion
@@ -83,6 +83,7 @@ Step-by-step procedures for the most common tasks. Load the skill that matches y
 
 - [On the website, as Markdown]({website_documentation_url(release)}): the documentation of this minor release, one link per page. It can be read without a key.
 - Built into this control plane, for release {release} exactly. Reading it needs the key: over MCP with `docs_read`, or with `GET /api/docs/index` and `GET /api/docs/content`.
+- [Source code]({PLATFORM_REPOSITORY_URL}): public, with one Git tag per release (`v<version>`). A fix is installed when the tag of the running release contains it. An inference node runs a release of its own, which can be older than the control plane's: `inference_nodes_read`, operation `overview`, field `lifecycle_manager_version`.
 """
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# When a machine e2e run of one commit also tests another (issue #465, #256).
+# When a machine e2e run of one commit also tests another.
 #
 # The machine e2e tests of the tree (run-machine-e2e.sh fresh-install and
 # behind-an-outbound-proxy) never install the

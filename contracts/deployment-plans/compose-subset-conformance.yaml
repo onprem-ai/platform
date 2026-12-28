@@ -130,7 +130,7 @@ accepted:
         new: "    env_file: [Engine.Settings.conf, .env]\n    environment:\n      HELPER_ENDPOINT"
 
   # A tag-only image: the node resolves the tag at its first pull and runs the digest it
-  # got (#187); the replica's revision desires the image by its tag.
+  # got; the replica's revision desires the image by its tag.
   - name: an image named by its tag only
     replace:
       - old: "image: \"registry.example/helper:v1@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210\""

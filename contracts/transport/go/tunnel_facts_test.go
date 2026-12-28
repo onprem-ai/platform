@@ -14,7 +14,7 @@ import (
 // goingAwayNode is a node whose HTTP/2 server answers one request, then is
 // shut down gracefully: it sends GOAWAY, and its connection stays up but
 // takes no new stream, the way an inference API tunnel became unusable on
-// the dev stack (#159). shutDown starts the shutdown; done is closed when the
+// the dev stack. shutDown starts the shutdown; done is closed when the
 // server let go of the connection.
 func goingAwayNode(t *testing.T) (tunnel *TunnelTransport, shutDown func(), conn net.Conn) {
 	t.Helper()

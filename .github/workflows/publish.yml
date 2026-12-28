@@ -209,11 +209,7 @@ jobs:
   # runs on every push -- a release must verify what it ships by itself, not
   # through another workflow's history). They run for a candidate tag only:
   # a promotion runs no test (see the promote job).
-  # The gate's tests and its scanners run as parallel jobs: the scanners
-  # used to run sequentially after the race suite inside one job, so the
-  # gate cost the sum (4m03s + 2m23s on the last measured run) where it now
-  # costs the longer of the two. Same steps, same rules: every downstream
-  # job that waited on gate-inference-node waits on both halves, so a
+  # The race suite and scanners run in parallel. Publication requires both.
   # failure of either still stops the pipeline exactly where it did.
   gate-inference-node:
     name: Inference node race tests
@@ -303,14 +299,8 @@ jobs:
           echo "::error::This job failed, so the candidate cannot be published; the other jobs of this run are cancelled. This job's log names the cause."
           gh run cancel "${{ github.run_id }}"
 
-  # The control plane's suites, as parallel jobs: they used to run one after
-  # another in one job (20.6 minutes on v5.10.0-rc.1, 13.5 of them the backend's
-  # tests). The backend's tests run in shards (dev/shard_tests.py puts every test
-  # file in exactly one shard, so the shards together are the whole suite); its
-  # static checks, the API gateway, the update-sidecar and the compose renderer
-  # run in one job beside them, and the frontend in another. Same commands, same
-  # rules: upload waits for every one of these jobs, so a failure of any still
-  # stops the pipeline where it did.
+  # Upload waits for every control plane job. dev/shard_tests.py assigns
+  # each backend test file to exactly one shard.
   gate-control-plane:
     name: Control plane backend tests (shard ${{ matrix.shard }} of 8)
     # Bounds a hang (the intermittent management-port refusal hang) without
@@ -930,7 +920,7 @@ jobs:
   # URLs are bearer credentials and are masked the moment they appear.
   upload:
     # machine-e2e runs beside the upload, not before it: it takes about 20
-    # minutes and would hold every candidate back that long (issue #256). A
+    # minutes and would hold every candidate back that long. A
     # candidate is promoted only after its machine-e2e passed, in the same run
     # or in the run of main that machine-e2e-reuse names and links in its
     # summary: check it before running the promote mode. The promote mode itself refuses
@@ -1254,19 +1244,15 @@ jobs:
   # -<arch> tag. The images job below joins each component's two into one
   # index, the digest the compose file pins; a machine pulls its own
   # architecture from it.
-  # One job per image and architecture, all at once: the images used to be built
-  # one after another in one job per architecture (33 minutes on v5.10.0-rc.1, 18
-  # of them one OCR checker layer), so every image waited for all before it. Each
-  # job builds its image with release/build-image.sh (the same script the pull
+  # Each image and architecture builds in parallel. Each job builds its image with release/build-image.sh (the same script the pull
   # request check runs), takes layers from the GitHub Actions cache that main's
   # container-images workflow keeps warm, checks that the image starts, scans it,
   # and pushes it only then.
   #
-  # The vulnerability scan runs here, right after the build (issue #465): a HIGH
+  # The vulnerability scan runs here, right after the build: a HIGH
   # or CRITICAL finding with a fixed version fails the run minutes after the tag
   # push instead of after every other build, and the image carrying it is never
-  # pushed. Each architecture is scanned, the arm64 image included, which the
-  # single scan of the joined images used to leave out. An accepted finding is
+  # pushed. Each architecture is scanned, the arm64 image included. An accepted finding is
   # listed in .trivyignore.yaml for one binary, with its reason and an expiry date,
   # after which it fails the run again.
   images-arch:
@@ -1463,8 +1449,7 @@ jobs:
   # compose file pins. The images were scanned where they were built
   # (images-arch); this job joins them, counts the accepted findings for the
   # badge, and makes their bills of materials. The joins and the bills of
-  # materials run side by side, one per image: each is a few registry round trips
-  # that used to wait for every one before it (6 minutes on v5.9.0-rc.1).
+  # materials run side by side, one per image.
   images:
     needs: [context, images-arch, images-built-once]
     if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true'

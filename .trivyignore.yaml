@@ -12,7 +12,7 @@ vulnerabilities:
   # (HIGH: arbitrary command execution through the sqlite shell's .recover command). The
   # fix, 3.54.1-r1, is in the amd64 images; Alpine's arm64 index did not serve it on
   # 2026-12-20, four days after its x86_64 build. The images run no sqlite shell. Approved
-  # by the human on 2026-12-17 (A1: pin per architecture, accept this for arm64 only).
+  # by the human on 2026-12-17 (pin per architecture, accept this for arm64 only).
   # Removed when Alpine serves the fix for arm64: each build upgrades to what Alpine serves.
   - id: CVE-2026-119586
     purls:

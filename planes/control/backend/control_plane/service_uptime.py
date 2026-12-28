@@ -67,13 +67,14 @@ import asyncio
 import bisect
 import logging
 import math
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import httpx
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.agent_reads import replaced_for_agents, shared_with_agents
@@ -128,6 +129,9 @@ SEGMENT_MINUTES_BY_DAYS: dict[int, int] = {1: 10, 3: 30, 30: 360}
 #: Thirty minutes covers an image pull plus a weight load; a model still failing after
 #: that is an outage, whatever an operator did before it.
 MAINTENANCE_WINDOW_CAP = timedelta(minutes=30)
+
+#: Checks further apart are not one period: they are sent every minute.
+LONGEST_GAP_IN_A_PERIOD = timedelta(minutes=10)
 
 #: How each smoke-test surface renders on the page: the bar's label and the path
 #: or surface it probes. The request target is the smoke test's own vocabulary
@@ -323,6 +327,22 @@ class ServiceUptimeDay(BaseModel):
     segments: list[ServiceUptimeSegment]
 
 
+class UptimePeriod(BaseModel):
+    """Test requests in a row that did not pass, with the moments they were sent. The
+    trouble began after the last one that passed before ``first_seen_at``, and ended
+    between ``last_seen_at`` and ``passed_again_at``."""
+
+    model_config = _STRICT
+
+    status: str
+    first_seen_at: datetime
+    last_seen_at: datetime
+    #: None: no test request has passed since.
+    passed_again_at: datetime | None
+    failed_checks: int
+    message: str | None
+
+
 class ServiceUptimeSurface(BaseModel):
     """One smoke-test surface of one model (one bar on the page), with its uptime over
     the window: the passing share of every check outside planned maintenance, NULL
@@ -335,6 +355,8 @@ class ServiceUptimeSurface(BaseModel):
     sublabel: str
     uptime_percent: float | None
     days: list[ServiceUptimeDay]
+    #: Oldest first. For the agents' overview; the page draws ``days``.
+    periods_not_operational: list[UptimePeriod] = Field(default_factory=list, exclude=True)
 
 
 class ServiceLatencySegment(BaseModel):
@@ -701,6 +723,54 @@ def _classify_segment(
         maintenance_checks=excused,
         message=message,
     )
+
+
+def _periods_not_operational(
+    checks: list[SmokeTestCheck],
+    windows: list[tuple[datetime, datetime]],
+    surface_starts: SurfaceStarts,
+    clients_answered: Callable[[datetime], bool],
+) -> list[UptimePeriod]:
+    """The runs of checks that did not pass. A run ends with a check that passed, with
+    another service, when checks begin or stop to be sent, and at a gap: what happened
+    while nobody checked is not known."""
+    ordered = sorted(checks, key=lambda check: check.checked_at)
+    runs: list[list[SmokeTestCheck]] = []
+    previous: SmokeTestCheck | None = None
+    for check in ordered:
+        if not check.ok:
+            if (
+                previous is None
+                or previous.ok
+                or previous.inference_service_id != check.inference_service_id
+                or _unsent_reason(previous) != _unsent_reason(check)
+                or check.checked_at - previous.checked_at > LONGEST_GAP_IN_A_PERIOD
+            ):
+                runs.append([])
+            runs[-1].append(check)
+        previous = check
+    passes = surface_starts.passes
+    periods: list[UptimePeriod] = []
+    for run in runs:
+        segment = _classify_segment(
+            run, windows, surface_starts, all(clients_answered(check.checked_at) for check in run)
+        )
+        next_pass = bisect.bisect_right(passes, run[-1].checked_at)
+        periods.append(
+            UptimePeriod(
+                status=segment.status,
+                first_seen_at=run[0].checked_at,
+                last_seen_at=run[-1].checked_at,
+                passed_again_at=passes[next_pass] if next_pass < len(passes) else None,
+                failed_checks=segment.checks,
+                message=segment.message,
+            )
+        )
+    return periods
+
+
+def _unsent_reason(check: SmokeTestCheck) -> str | None:
+    return check.reason if check.reason in UNSENT_ON_PURPOSE_REASONS else None
 
 
 def _current_status(
@@ -1095,6 +1165,7 @@ async def service_uptime_daily(
                 days_payload.append(
                     ServiceUptimeDay(date=date, start_segment=first_slot, segments=segments)
                 )
+            answered_slots = client_answers.slots_by_model.get(routing_model_id, set())
             model_passed += surface_passed
             model_counted += surface_counted
             label, sublabel = _surface_label(request_target)
@@ -1109,6 +1180,12 @@ async def service_uptime_daily(
                         else None
                     ),
                     days=days_payload,
+                    periods_not_operational=_periods_not_operational(
+                        surface_checks[request_target],
+                        windows,
+                        starts_by_surface[request_target],
+                        lambda moment, slots=answered_slots: grid.slot_of(moment) in slots,
+                    ),
                 )
             )
 

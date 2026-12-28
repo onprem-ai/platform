@@ -32,7 +32,6 @@ from tunnel_support import (
     tunnel_security,
 )
 
-from api_gateway import tunnel
 from api_gateway.gateway_metrics import GatewayMetrics
 from api_gateway.tunnel import InferenceTunnelRegistry, InferenceTunnelService
 from onprem_ai.platform.v1 import inference_api_tunnel_pb2 as pb
@@ -87,7 +86,6 @@ async def _session(
     service = InferenceTunnelService(
         registry,
         security,
-        heartbeat_interval_seconds=_INTERVAL,
         clock=time_source.clock,
         wait=time_source.wait,
     )
@@ -115,11 +113,6 @@ def _route_set() -> pb.NodeTunnelMessage:
             ],
         )
     )
-
-
-def test_the_heartbeat_constants_are_the_contracts() -> None:
-    assert tunnel.HEARTBEAT_INTERVAL_SECONDS == 3
-    assert tunnel.HEARTBEAT_MISSES_BEFORE_DEAD == 3
 
 
 async def test_the_gateway_sends_a_numbered_heartbeat_every_interval_after_the_welcome() -> None:

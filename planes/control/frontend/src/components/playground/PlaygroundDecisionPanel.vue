@@ -33,6 +33,7 @@
         <input
           ref="imageFileInput"
           type="file"
+          aria-label="Images"
           accept="image/*"
           multiple
           class="hidden"

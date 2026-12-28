@@ -21,6 +21,7 @@
           <div v-show="systemPromptOpen" class="border-t px-3 py-2">
             <Textarea
               v-model="systemPrompt"
+              aria-label="System prompt"
               placeholder="Optional system prompt, sent as the first message of the request..."
               class="min-h-[60px] text-sm"
             />
@@ -47,6 +48,7 @@
           <input
             ref="imageFileInput"
             type="file"
+            aria-label="Images"
             accept="image/*"
             multiple
             class="hidden"

@@ -25,6 +25,7 @@
           <input
             v-model="searchQuery"
             type="text"
+            aria-label="Search models"
             placeholder="Search models..."
             class="h-8 w-48 rounded-md border border-input bg-card shadow-card pl-7 pr-2 text-xs dark:bg-background/40 dark:backdrop-blur-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
           />

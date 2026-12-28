@@ -196,7 +196,7 @@ function isRunning(thread: AgentThreadInfo): boolean {
 }
 
 function refresh() {
-  fetchThreads()
+  void fetchThreads()
 }
 
 onMounted(fetchThreads)

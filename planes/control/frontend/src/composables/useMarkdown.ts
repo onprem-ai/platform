@@ -41,8 +41,9 @@ async function getMarked(): Promise<Marked> {
   return markedInstance
 }
 
-// Pre-warm: start loading highlighter immediately on import
-getMarked()
+// Pre-warm: start loading highlighter immediately on import. When it cannot be loaded,
+// renderMarkdown shows the text without it.
+getMarked().catch((error: unknown) => console.error('The syntax highlighter could not be loaded:', error))
 
 /**
  * Render markdown string to HTML with syntax-highlighted code blocks.

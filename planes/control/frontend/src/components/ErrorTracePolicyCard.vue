@@ -209,7 +209,7 @@
                 <TableCell>{{ index + 1 }}</TableCell>
                 <TableCell>
                   <Select v-model="row.rule.caller">
-                    <SelectTrigger class="h-8 min-w-[8rem] text-xs" :data-testid="`error-trace-draft-${index}-caller`">
+                    <SelectTrigger class="h-8 min-w-[8rem] text-xs" :data-testid="`error-trace-draft-${index}-caller`" aria-label="Caller">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -221,7 +221,7 @@
                 </TableCell>
                 <TableCell>
                   <Select v-model="row.rule.authentication">
-                    <SelectTrigger class="h-8 min-w-[9rem] text-xs" :data-testid="`error-trace-draft-${index}-authentication`">
+                    <SelectTrigger class="h-8 min-w-[9rem] text-xs" :data-testid="`error-trace-draft-${index}-authentication`" aria-label="Authentication">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -270,7 +270,7 @@
                 </TableCell>
                 <TableCell>
                   <Select v-model="row.rule.log_level">
-                    <SelectTrigger class="h-8 min-w-[6rem] text-xs" :data-testid="`error-trace-draft-${index}-log-level`">
+                    <SelectTrigger class="h-8 min-w-[6rem] text-xs" :data-testid="`error-trace-draft-${index}-log-level`" aria-label="Log level">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

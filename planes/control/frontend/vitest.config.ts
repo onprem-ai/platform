@@ -47,7 +47,8 @@ export default defineConfig({
     setupFiles: ['src/testing/noNetwork.ts'],
     coverage: {
       provider: 'v8',
-      reporter: ['text', 'json-summary'],
+      // lcov is for SonarCloud, with the paths from the repository's root.
+      reporter: ['text', 'json-summary', ['lcovonly', { projectRoot: '../../..' }]],
       reportsDirectory: 'coverage',
       include: ['src/**/*.{ts,vue}'],
       exclude: [

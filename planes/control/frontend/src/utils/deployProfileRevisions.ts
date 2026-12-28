@@ -169,6 +169,6 @@ export function deploymentsSignal(
       )
     }
   }
-  return replicas.sort().join(',')
+  return replicas.sort((left, right) => left.localeCompare(right)).join(',')
 }
 

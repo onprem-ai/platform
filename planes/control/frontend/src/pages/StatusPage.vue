@@ -258,7 +258,7 @@ const {
 } = useStatus()
 
 watch(viewDays, (days) => {
-  refresh(days)
+  void refresh(days)
 }, { immediate: true })
 
 // The smoke test records a new result every minute, and a page that loads once shows
@@ -267,7 +267,7 @@ watch(viewDays, (days) => {
 // so the page catches up with reality on its own.
 const REFRESH_INTERVAL_MS = 30_000
 const refreshTimer = setInterval(() => {
-  refresh(viewDays.value)
+  void refresh(viewDays.value)
 }, REFRESH_INTERVAL_MS)
 onUnmounted(() => clearInterval(refreshTimer))
 

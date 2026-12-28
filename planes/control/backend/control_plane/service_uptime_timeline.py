@@ -1267,7 +1267,7 @@ async def service_uptime_gpu_sensors(
         try:
             values[name] = float(value[1])
         except (TypeError, ValueError):
-            logger.warning("Ignoring an unparseable %s sample for GPU %s: %r", name, gpu_uuid, value[1])
+            logger.warning("Ignoring an unparseable %s sample for GPU %r: %r", name, gpu_uuid, value[1])
     readings: list[GpuSensorReading] = []
     for series, label, unit, thresholds in _GPU_SENSORS:
         value = values.get(series)

@@ -307,7 +307,7 @@ onMounted(() => {
   if (route.query.investigatePrompt) {
     const preservedQuery = { ...route.query }
     delete preservedQuery.investigatePrompt
-    router.replace({ path: route.path, query: preservedQuery })
+    void router.replace({ path: route.path, query: preservedQuery })
   }
   openLatestThreadByDefault()
   void loadAccessKeys()

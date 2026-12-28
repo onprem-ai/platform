@@ -5,6 +5,7 @@
       <input
         ref="audioFileInput"
         type="file"
+        aria-label="Audio file"
         accept="audio/*"
         class="hidden"
         @change="onAudioFileSelected"

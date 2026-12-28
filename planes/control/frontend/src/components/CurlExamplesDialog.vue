@@ -60,6 +60,7 @@
         <select
           v-if="auth.can('api-gateway-keys:reveal')"
           id="curl-example-stored-key"
+          aria-label="Stored API key"
           class="h-8 w-full rounded-md border border-input bg-background px-2 text-sm disabled:opacity-60"
           :value="selectedStoredKeyId"
           :disabled="storedKeyOptions.length === 0"

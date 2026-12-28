@@ -107,6 +107,7 @@
             <!-- Mobile page selector -->
             <div class="lg:hidden mb-4 w-full print:hidden">
               <select
+                aria-label="Page"
                 :value="activePageSlug"
                 class="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
                 @change="openPage(($event.target as HTMLSelectElement).value)"

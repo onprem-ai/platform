@@ -514,7 +514,7 @@ async function loadThread(threadId: string, { follow = true }: { follow?: boolea
       for (let si = 0; si < chatMessages[i].segments.length; si++) {
         const seg = chatMessages[i].segments[si]
         if (seg.type === 'text' && seg.content) {
-          updateRenderedSegment(i, si, seg.content)
+          void updateRenderedSegment(i, si, seg.content)
         }
       }
     }
@@ -756,7 +756,7 @@ function handleAgentEvent(event: string, data: Record<string, unknown>) {
         msg.segments.push({ type: 'text', content: chunk })
       }
       const textSegIdx = msg.segments.length - 1
-      updateRenderedSegment(idx, textSegIdx, (msg.segments[textSegIdx] as TextSegment).content)
+      void updateRenderedSegment(idx, textSegIdx, (msg.segments[textSegIdx] as TextSegment).content)
       break
     }
     case 'tool_start':

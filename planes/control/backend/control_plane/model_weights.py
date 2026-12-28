@@ -1759,7 +1759,7 @@ async def request_model_artifact_downloads(
     await database_session.commit()
     logger.info(
         "Model artifacts requested: inference_node_id=%s model_catalog_id=%s "
-        "deploy_profile_path=%s deploy_profile_digest=%s model_weights_added=%s model_weights_already_requested=%s model_images_added=%s "
+        "deploy_profile_path=%r deploy_profile_digest=%s model_weights_added=%s model_weights_already_requested=%s model_images_added=%s "
         "model_images_already_requested=%s",
         inference_node_id,
         model_catalog_id,
@@ -2083,7 +2083,7 @@ async def remove_deploy_profile_artifacts(
     await database_session.commit()
     logger.info(
         "Deploy profile downloads removed: inference_node_id=%s model_catalog_id=%s "
-        "deploy_profile_path=%s removed_model_weights=%s removed_model_images=%s "
+        "deploy_profile_path=%r removed_model_weights=%s removed_model_images=%s "
         "kept_model_weights=%s kept_model_images=%s",
         inference_node_id,
         profile[0],

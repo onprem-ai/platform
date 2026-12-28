@@ -21,6 +21,7 @@
       <input
         ref="documentFileInput"
         type="file"
+        aria-label="Document"
         accept="image/*,application/pdf"
         class="hidden"
         @change="onDocumentFileSelected"

@@ -1,8 +1,8 @@
 # Node-managed volumes: weights, kernel caches and shared memory
 
-Status: proposal. Brings together #409 (a persistent kernel cache per inference node), the sharing phase of
-`docs/proposals/host-ram-booking.md` (phase 7, decision 10) and its gate #378, and the weights volumes that
-exist today, as one mechanism.
+The proposal combines a persistent kernel cache on each inference node,
+[shared host memory](host-ram-booking.md#sharing) and the existing weights
+volumes.
 
 ## Problem
 
@@ -13,11 +13,11 @@ subset refuses host paths, host namespaces and external volumes, so a profile ca
 
 Two needs do not fit:
 
-- **Kernel caches (#409).** Engines compile GPU kernels at start, up to about 20 minutes for large profiles.
+- **Kernel caches.** Engines compile GPU kernels at start, up to about 20 minutes for large profiles.
   Every start compiles again, so profiles bake caches into their images, and a baked cache is tied to the
   machine it was warmed on: a cache warmed on an AVX-512 CPU killed the engine with SIGILL on an Intel Core node
   (`docs/learnings/261125-baked-kernel-cache-sigill-intel-core.md`).
-- **Tables several replicas could share (host RAM proposal, phase 7; #378).** The one-GPU Qwen3.8 Flash Next
+- **Tables several replicas could share.** The one-GPU Qwen3.8 Flash Next
   replica holds a 26.8 GiB PLE n-gram table in host RAM. Two replicas hold it twice and do not fit a 61.6 GiB
   machine; on 2026-12-01 two of them next to a running replica exhausted the RAM and the kernel and earlyoom
   killed engines (#473). The engine can keep the table in shared memory and let a second replica attach to it
@@ -54,13 +54,13 @@ the RAM ledger. Designed together, a newcomer learns one pattern.
 
 ## The three roles
 
-| | `weights: <role>` (exists) | `cache: <name>` (#409) | `shared-memory: <name>` (new) |
+| | `weights: <role>` (exists) | `cache: <name>` | `shared-memory: <name>` (new) |
 |---|---|---|---|
 | Holds | a cached file set: the checkpoint the deploy names | what an engine writes to start faster next time: compiled kernels, autotuning results | what replicas of one model would otherwise each hold in RAM: a lookup table, an embedding table |
 | Medium | disk, in the cached file set directory | disk, in the cached file set directory, `kernel-caches/` | RAM: a tmpfs the node creates with the declared `size` |
 | Who writes | the inference node (download), before the replica starts | the filling replica; then each replica of the key | the filling replica only |
 | Mount | read-only | read-write | read-write for the filler, read-only for the others (if the engine's attach allows it; #378 answers) |
-| Key inputs | the model weights cache key (exists) | schema version, engine image digests, normalised command and environment, `model`, CPU, GPUs, driver branch (#409) | schema version, engine image digests, normalised command and environment, `model`, the volume's name and `size` |
+| Key inputs | the model weights cache key (exists) | schema version, engine image digests, normalised command and environment, `model`, CPU, GPUs, driver branch | schema version, engine image digests, normalised command and environment, `model`, the volume's name and `size` |
 | Survives a container stop | yes | yes | yes, while another replica of the key uses it, then for a grace period (default 10 minutes) so a redeploy reuses it |
 | Survives a reboot of the machine | yes | yes | no: RAM. The next replica finds it `empty` and fills it again |
 | Removed | when no deployment references it (exists) | when no deployment of its key exists on the node, after a grace period, and above a size cap per node (#409 question 4) | after the last replica of its key stopped and the grace period ended |
@@ -125,7 +125,7 @@ at the replica's start, so the node and the plan agree on which replica fills. B
 
 - Compute the keys (one function, inputs per role) and keep, per volume: key, role, location, state (`empty`,
   `filling` with the filler's replica id, `filled`), size, users, last used.
-- Create a `cache` folder under `<cached file set directory>/kernel-caches/<key>/` (#409) and a `shared-memory`
+- Create a `cache` folder under `<cached file set directory>/kernel-caches/<key>/` and a `shared-memory`
   volume as a Docker volume of the `local` driver with `type=tmpfs` and `o=size=<size>`, named
   `onprem-ai-shared-<first 16 hex of the key>`.
 - Hold the start gate, set `AI_DEPLOY_VOLUME_<NAME>`, mount the volume per role and state, discard a volume whose
@@ -147,7 +147,7 @@ at the replica's start, so the node and the plan agree on which replica fills. B
 1. The key function and the volume registry on the node, with `weights` volumes moved onto it (no behaviour
    change).
 2. The format: `cache` and `shared-memory` roles in the compose subset, validators and conformance.
-3. `cache` volumes (#409): the kernel cache, with its seeding, cap, clearing and Storage view.
+3. `cache` volumes: the kernel cache, with its seeding, cap, clearing and Storage view.
 4. `shared-memory` volumes: the start gate, the fill handshake, read-only after fill, grace period, reboot.
 5. Accounting with the host RAM ledger (host RAM proposal, phase 7): booked once per machine, placement aware.
 

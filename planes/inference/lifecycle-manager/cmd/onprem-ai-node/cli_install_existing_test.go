@@ -120,7 +120,12 @@ func TestScenarioTheExistingNodeDescriptionComparesNoReleases(t *testing.T) {
 			if !strings.Contains(out, want) {
 				t.Fatalf("the output lacks %q:\n%s", want, out)
 			}
-			lowered := strings.ToLower(out)
+			// Earlier diagnostics can include unrelated words and paths such as /var/folders.
+			_, description, found := strings.Cut(out, "An inference node is already installed")
+			if !found {
+				t.Fatalf("missing the installed node description:\n%s", out)
+			}
+			lowered := strings.ToLower(description)
 			for _, comparison := range []string{"newer", "older", "up to date", "update to"} {
 				if strings.Contains(lowered, comparison) {
 					t.Fatalf("the description compares releases (%q):\n%s", comparison, out)

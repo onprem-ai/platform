@@ -86,6 +86,26 @@ While a model is Deploying, the test request is not sent and no alert fires. The
 
 A model that is Serving answers; whether its answers are what clients rely on (tool calls, streamed tool calls, pictures, text free of parser markup) is a separate check. After the first deploy of a profile on your GPUs, and after a redeploy on another revision of it, run the capability tests: [Capability tests](./capability-tests.md).
 
+## Move a model to a new version without an outage
+
+**Redeploy** stops all replicas of a model before the new ones load: until then the model answers nothing. For an update without downtime, deploy the new version beside the old one. Both serve the same model name, and the API gateway sends requests to both.
+
+**With room for both versions:**
+
+1. Deploy the profile again, with as many replicas as the model has now.
+2. Wait until every new replica is **Serving**. To try the new version alone, [send requests to its service](../inference-api/one-service-or-replica.md).
+3. Undeploy the old deployment, the one with the older revision. It first finishes the requests it is answering.
+
+**Without room for both,** replace one replica at a time (a rolling update). The model needs two or more, and answers fewer requests at once meanwhile:
+
+1. Undeploy one old replica.
+2. Deploy the new version with one replica on the GPUs that are free now, and wait until it is **Serving**.
+3. Undeploy the next old replica, add a replica to the new deployment on its GPUs, and wait until it is **Serving**. Repeat until no old replica is left.
+
+If the new version does not start, undeploy it: the old one still answers. The new deployment has an id of its own, so choose the env files again.
+
+A model with one replica and no free GPU memory cannot move without an outage. Neither can one whose new version renames the model.
+
 ## Act on one replica, or on several
 
 **Restart**, **Retry** and **Undeploy** on a replica act on that replica only. The other replicas of the model keep running. You find them in the menu of a replica on the **Deployments** page and on its card on the **Servers** page (there, **Retry** is a button on a failed replica).
@@ -194,5 +214,7 @@ A failed replica on a server card shows why in a bold headline beside its phase.
 | **Not enough VRAM** | The engine ran out of GPU memory. Undeploy a replica on that GPU, or deploy on another GPU. **View GPU processes** in the dialog shows what holds the memory. |
 | **VRAM not freed** | The GPU's memory was not freed in time. Open **View GPU processes** and stop what still holds it. |
 | **Image download failed** | Check the node's connection to the registry, then retry. |
-| **Engine crashed**, **Engine reported failure** | Read the log output in the dialog, fix what it names, and deploy again. |
+| **Not enough RAM** | The engine was killed for lack of RAM. The message names the memory limit in the deploy profile's `compose.yaml`, or the server's RAM: raise the limit, or undeploy a model on that server. |
+| **Stopped from outside** | A person or a program on the server stopped the engine, for example with `docker stop`. Find out who, then retry. |
+| **Engine ended**, **Engine reported failure** | Read the cause and the log output in the dialog, fix what they name, and deploy again. Without a cause, the error report lists what was looked at. |
 | **Health check failed**, **Start took too long** | Read the replica's console log; the engine did not answer in time. |

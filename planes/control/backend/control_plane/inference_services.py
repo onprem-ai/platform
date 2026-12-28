@@ -4058,7 +4058,8 @@ async def redeploy_inference_service(
 ) -> SetInferenceServiceReplicasResponse:
     """Run a running inference service on its deploy profile's current content, or on
     the profile as a named revision of its catalog holds it (model_catalog_revision_id:
-    an older revision moves the service back).
+    an older revision moves the service back). The model answers nothing until the new
+    replicas serve; without an outage: skill deploy-model, step 3.
 
     Every running replica is replaced by a new one on the same inference node, GPUs and
     env files, rendered from the profile as its catalog holds it now, or at the named

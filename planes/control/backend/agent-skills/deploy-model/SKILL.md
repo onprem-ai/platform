@@ -38,8 +38,8 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
   catalog and the path that name it), and `model_catalog_read`, operation
   `deploy_profiles_get` for what one replica needs (GPU product and count, GPU memory).
 - Whether the model already runs: `inference_services_read`, operation `overview`. To
-  change a running model, work on its service; never deploy a second service of the
-  same model by mistake.
+  change a running model, work on its service. A second service of the same model is right
+  only for a move without an outage (step 3).
 - The GPUs: `inference_services_read`, operation `propose_replica_placement`, answers
   suitable GPUs for the profile, with the reason for each GPU it leaves out.
 
@@ -72,14 +72,17 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
   tell the operator which replicas, and what each model keeps serving; act only after
   the operator confirms. Naming a service's last replica undeploys the service.
   Restarted replicas stop together: to keep the model answering, restart them in turns.
-- The profile's newest version for a running service: `inference_services_change`,
-  operation `redeploy`.
+- The profile's newest version for a running service, when the model must keep answering:
+  deploy it beside the old one, then undeploy the old one
+  (docs:guides/models-and-deployments/deploying-models.md, "Move a model to a new version
+  without an outage").
+- The same when an outage is fine: `inference_services_change`, operation `redeploy`. It
+  stops every replica before the new ones load: say so before you run it.
 - Another revision of the profile (an older one, to go back): `model_catalog_read`,
   operation `deploy_profiles_revisions_list`, answers the commits that changed the
   profile and which of them the running services use. Send a revision with the deploy
   (a new service) or the redeploy (a running one). Only a revision the answer marks as
-  applied can be deployed; the catalog stays at its own revision. A redeploy replaces
-  every replica at once: say so before you run it.
+  applied can be deployed; the catalog stays at its own revision.
 
 ## 4. Follow until it serves
 

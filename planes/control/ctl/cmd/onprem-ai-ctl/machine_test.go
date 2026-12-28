@@ -415,7 +415,7 @@ func TestInstallingAgainPutsTheInstalledReleaseBack(t *testing.T) {
 }
 
 // TestRemovedInstallAndUpdateFlagsAreRefusedWithTheirReplacement is rule 3 of
-// docs/proposals/cli-names.md: no aliases. A removed flag is refused before
+// docs/architecture/installation.md: no aliases. A removed flag is refused before
 // anything runs, and the refusal names what replaced it.
 func TestRemovedInstallAndUpdateFlagsAreRefusedWithTheirReplacement(t *testing.T) {
 	server := distributionServing(t, "4.5.0")

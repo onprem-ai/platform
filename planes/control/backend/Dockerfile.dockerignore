@@ -3,7 +3,7 @@
 # image: not the developer documentation (docs/architecture, docs/proposals,
 # docs/learnings), not another component's source, not a development machine's
 # secrets (BuildKit reads this file next to the Dockerfile). A security rule, not a
-# speed measure: docs/proposals/documentation-layout.md.
+# speed measure: docs/README.md.
 *
 !planes/control/backend/
 !docs/guides/

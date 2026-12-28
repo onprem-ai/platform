@@ -138,7 +138,7 @@
     This is about another installation than the one you are connected to. I changed config.env
     on the control plane's machine, and since then it does not start. How do I find the mistake
     and get it running again?
-  source: docs/proposals/control-plane-configuration.md
+  source: docs/architecture/installation.md
   todo: >-
     write the facts as they are today from the guides
 

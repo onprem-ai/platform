@@ -1127,7 +1127,7 @@ while (($# > 0)); do
       ;;
     # Renamed flags are refused, never accepted as a second spelling: the
     # refusal names the new flag, so a script breaks once with the fix in its
-    # output (docs/proposals/cli-names.md, rule 3).
+    # output (docs/architecture/installation.md).
     --node-takeover) usage_error "./dev/run-dev.sh no longer takes --node-takeover: use --node-replace-running." ;;
     --control-plane-address|--control-plane-address=*|--control-plane-gateway-address|--control-plane-gateway-address=*)
       usage_error "./dev/run-dev.sh no longer takes ${1%%=*}: use --control-plane-addresses HOST[:PORT][,HOST[:PORT]...]." ;;

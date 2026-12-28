@@ -177,7 +177,7 @@ func TestAPIKeyCreateWithoutBypassSignInIsRefusedWithoutRunningDocker(t *testing
 }
 
 // TestRemovedRecoveryNamesAreRefusedWithTheirReplacement is rule 3 of
-// docs/proposals/cli-names.md: no aliases, a script breaks once with the fix in
+// docs/architecture/installation.md: no aliases, a script breaks once with the fix in
 // its output, and nothing runs.
 func TestRemovedRecoveryNamesAreRefusedWithTheirReplacement(t *testing.T) {
 	for _, scenario := range []struct {

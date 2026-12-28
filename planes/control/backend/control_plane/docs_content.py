@@ -11,7 +11,7 @@ files are metadata, never listed as documents.
 ``docs/`` also holds the developer documentation (architecture, proposals,
 learnings). Only the groups named in ``PUBLISHED_GROUPS`` are documentation for
 operators: this module lists and reads those and nothing else, and the backend image
-holds no other folder of ``docs/`` (``docs/proposals/documentation-layout.md``).
+holds no other folder of ``docs/`` (``docs/README.md``).
 
 A topic is the heading its documents are listed under in the group's index, and a
 part of each document's address: ``guides/authentication/keycloak.md``. A group's own

@@ -256,7 +256,7 @@ services:
       # Browsers reach the dev stack over HTTPS too (the edge's control plane port).
       SECURE_COOKIES: ${SECURE_COOKIES:-true}
       # The replica benchmark's load generator image, by digest or local image id
-      # (docs/proposals/replica-benchmark-runs.md). Empty: benchmarks are refused
+      # (docs/architecture/replica-benchmarks.md). Empty: benchmarks are refused
       # with the reason.
       # The machine's two published ports, as clients dial them (the edge service
       # publishes them on the same numbers).

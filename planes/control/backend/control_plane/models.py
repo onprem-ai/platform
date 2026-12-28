@@ -558,7 +558,7 @@ class ControlPlaneSettingsRow(Base):
     # the deployment override them (control_plane.edge_tls_policy).
     inference_port_minimum_tls_version: Mapped[str | None] = mapped_column(String(3))
     control_plane_port_minimum_tls_version: Mapped[str | None] = mapped_column(String(3))
-    # Alert notifications (docs/proposals/alert-notifications.md), edited on the
+    # Alert notifications (docs/architecture/metrics-and-observability.md), edited on the
     # Notifications page. ``alertmanager_config``: the operator's Alertmanager
     # configuration as written, secrets as ${NAME} references whose values are the
     # encrypted ``alertmanager_dotenv`` row of ``control_plane_secrets``; NULL runs the

@@ -137,19 +137,11 @@ refusing them and ignoring them with a checker hint.
    every other field, a misspelled one included, stays refused
    ([`compose-subset.md`](https://github.com/onprem-ai/deployment-catalog/blob/main/spec/docs/compose-subset.md)).
 
-## The benchmarks, and the operation that measures them
-
-The replica benchmark's interfaces were read cold before they were built; the excerpts,
-the readings and the verdicts are in
-[`docs/proposals/replica-benchmark-runs.md`](../../proposals/replica-benchmark-runs.md)
-("The cold reads").
-
 ## The measured GPU memory
 
-Each by a fresh agent shown only a profile excerpt with the block; in the last rounds
-with the schema's descriptions as comments. The whole record, with the log operations'
-reads, is in [`gpu-memory-breakdown-and-logs.md`](../../proposals/gpu-memory-breakdown-and-logs.md)
-("The cold reads").
+Readers saw a profile excerpt with the memory block. In the last rounds the
+schema descriptions appeared as comments. The [benchmark architecture](../replica-benchmarks.md)
+describes how a replica is measured.
 
 | Excerpt | Reading | Verdict and change |
 |---|---|---|

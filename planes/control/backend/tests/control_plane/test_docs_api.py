@@ -531,7 +531,7 @@ BACKEND_DOCKERFILE = REPOSITORY_ROOT / "planes/control/backend/Dockerfile"
 
 class TestOnlyThePublishedGroupsAreDocumentation:
     """``docs/`` holds the developer documentation beside the user-facing groups
-    (docs/proposals/documentation-layout.md): only the folders ``PUBLISHED_GROUPS``
+    (docs/README.md): only the folders ``PUBLISHED_GROUPS``
     names are listed, served, copied into the image, or visible to its build."""
 
     def test_the_real_tree_lists_exactly_the_published_groups(self) -> None:

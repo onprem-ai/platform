@@ -1,7 +1,7 @@
 // The refusal of a flag, a command or a variable this program no longer
 // takes. A renamed name is never accepted as a second spelling: it is
 // refused, and the refusal names what replaced it, so a script breaks once
-// with the fix in its output (docs/proposals/cli-names.md, rule 3).
+// with the fix in its output (docs/architecture/installation.md).
 package main
 
 import (

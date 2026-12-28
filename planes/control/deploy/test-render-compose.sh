@@ -128,7 +128,7 @@ else
 fi
 
 # Alertmanager reads the configuration the backend writes (alert notifications,
-# docs/proposals/alert-notifications.md): from the shared volume, as uid 1000, after
+# docs/architecture/metrics-and-observability.md): from the shared volume, as uid 1000, after
 # directory-preparation gave the volume to uid 1000 and after the backend wrote it;
 # no inlined config.
 alertmanager_block="$(awk '/^  vmalertmanager:/ { inside = 1; print; next } inside && /^  [a-z]/ { exit } inside { print }' "$rendered")"

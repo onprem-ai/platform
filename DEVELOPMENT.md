@@ -198,9 +198,10 @@ no completion signal. Polling gaps and subprocess lifetime fixtures must not
 be used as success conditions; no assertion may rely on them having given a
 goroutine "enough time".
 
-The implemented boundaries, lifecycle contracts, the classified inventory of
-every remaining wait, and the audit findings are in
-[`docs/proposals/deterministic-go-code-and-tests.md`](docs/proposals/deterministic-go-code-and-tests.md).
+A component that starts a goroutine owns its shutdown and joins it before
+returning from teardown. Give tests a way to observe readiness, completion
+and cancellation at the boundary where the work happens. Drive a timer
+through its clock and wait for the work triggered by that tick to finish.
 
 ## Control plane images
 

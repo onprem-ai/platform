@@ -85,7 +85,7 @@ COPY planes/control/backend/migrations ./migrations
 # page, the docs API and the agents read (control_plane/docs_content.py,
 # PUBLISHED_GROUPS). No other folder of docs/ is copied: architecture, proposals and
 # learnings are for the platform's developers, and Dockerfile.dockerignore keeps them
-# out of the build altogether (docs/proposals/documentation-layout.md).
+# out of the build altogether (docs/README.md).
 COPY docs/guides ./docs/guides
 COPY docs/concepts ./docs/concepts
 COPY docs/reference ./docs/reference
@@ -119,7 +119,7 @@ ENV PATH="/opt/venv/bin:$PATH"
 # (test_python_base_images.py).
 #
 # git: the control plane fetches git model catalogs with the git program, in a child
-# process (control_plane/catalog_git.py, docs/proposals/catalogs.md), with the
+# process (control_plane/catalog_git.py, docs/architecture/catalogs.md), with the
 # libraries Alpine's package names for it.
 RUN apk upgrade --no-cache \
     && apk add --no-cache git git-init-template \

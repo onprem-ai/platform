@@ -1,7 +1,7 @@
 """Alert notifications: the Alertmanager configuration, built from what operators store.
 
 What leaves the platform when an alert fires is Alertmanager's decision, made from its
-configuration file (docs/proposals/alert-notifications.md). The control plane does not
+configuration file (docs/architecture/metrics-and-observability.md). The control plane does not
 model receivers or routes: the operator writes Alertmanager's own YAML. Three values
 make the file, all of them edited on the Notifications page or through the API:
 

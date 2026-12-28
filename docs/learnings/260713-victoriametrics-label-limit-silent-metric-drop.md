@@ -25,7 +25,7 @@
 **Node observed:** customer node (behavior is fleet-wide: every GPU node)
 **Stack:** victoria-metrics-k8s-stack 0.69.0, VictoriaMetrics v1.134.0, k3s
 **Fix:** `zarf/values/victoria-metrics.yaml` (kubelet relabel override + k3s scrape disables),
-`ContainerMemoryNearLimit` VMRule. Alert *delivery* is a separate change (`docs/proposals/alert-notifications.md`).
+`ContainerMemoryNearLimit` VMRule. Alert *delivery* is a separate change (`docs/architecture/metrics-and-observability.md`).
 
 ---
 
@@ -101,7 +101,7 @@ kubectl get node <node> -o jsonpath='{.metadata.labels}' | python3 -c \
 ## References
 
 - Incident that exposed this: `docs/learnings/260713-paddleocr-vlm-ram-oom-vram-restart-deadlock.md`
-- Alert delivery: `docs/proposals/alert-notifications.md`
+- Alert delivery: `docs/architecture/metrics-and-observability.md`
 - VictoriaMetrics label-limit behavior: https://docs.victoriametrics.com/victoriametrics/keyconcepts/
   (limit + drop semantics), https://github.com/VictoriaMetrics/VictoriaMetrics/issues/7661
   (default raised 30 -> 40 because "default k8s monitoring can easily exceed" 30),

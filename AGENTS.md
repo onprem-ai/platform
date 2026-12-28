@@ -710,7 +710,7 @@ calling it.
   say what it previews.
 - Name the excerpts tested, the readings, and the verdict in the proposal (a
   `## The cold reads` section) or the change description, so a reviewer can see the
-  test ran. `docs/proposals/catalogs.md` ("The cold reads") is a complete example.
+  test ran. `docs/architecture/ai-deploy-profiles/cold-reads.md` is a complete example.
 
 ## Non-negotiable Python model design
 

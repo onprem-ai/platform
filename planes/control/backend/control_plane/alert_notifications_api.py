@@ -1,7 +1,7 @@
 """The Notifications page's commands: the Alertmanager configuration, the notification
 templates, the secrets they refer to, and a test notification.
 
-docs/proposals/alert-notifications.md. Every update replaces the whole value, names the
+docs/architecture/metrics-and-observability.md. Every update replaces the whole value, names the
 SHA-256 of the value it started from (refused with 409 when someone saved in between),
 and has a dry run that checks the change and stores nothing. A change is checked with
 Alertmanager's own ``amtool check-config`` before it is stored, so a stored configuration

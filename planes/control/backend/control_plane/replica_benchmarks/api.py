@@ -7,7 +7,7 @@ results; ``.../benchmark/cancel`` stops it. The node keeps the job's output in m
 and knows nothing of benchmarks; the control plane stores nothing of it. ``get`` answers
 a finished run as a deploy profile benchmark file (``benchmark_file``), ready to commit
 in the profile's ``benchmarks/``, where the figures are kept
-(docs/proposals/replica-benchmark-runs.md). An OCR run reads its page images, and a run
+(docs/architecture/replica-benchmarks.md). An OCR run reads its page images, and a run
 of a coding workload its prompts, from a cached file set of content kind ``benchmarks``
 (``OCR_PAGE_SET``, ``CODING_PROMPT_SET``, ``DECISION_CASE_SET``): the start adds it to the node's desired state
 when it is not there, and the job mounts it read-only; the node downloads it once and

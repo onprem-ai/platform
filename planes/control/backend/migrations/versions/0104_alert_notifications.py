@@ -1,7 +1,7 @@
 """Alert notifications: the operator's Alertmanager configuration and templates.
 
 ``control_plane_settings`` gains two nullable text columns, edited on the Notifications
-page (docs/proposals/alert-notifications.md):
+page (docs/architecture/metrics-and-observability.md):
 
 - ``alertmanager_config``: the operator's Alertmanager configuration, secrets written as
   ``${NAME}`` references; NULL runs the shipped default, which sends nothing;

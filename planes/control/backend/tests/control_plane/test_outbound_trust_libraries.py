@@ -365,7 +365,6 @@ PACKAGES_WITHOUT_OUTBOUND_TLS: dict[str, str] = {
         "the event loop implementation; transports run on it, and the connections and "
         "their trust belong to the client libraries"
     ),
-    "watchfiles": "file watching for uvicorn's development reload",
     "wrapt": "proxying for aiobotocore's event monitors",
     "wsproto": (
         "the WebSocket protocol for simple-websocket; the sockets are handed to it"

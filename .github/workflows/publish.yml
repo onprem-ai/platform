@@ -210,7 +210,6 @@ jobs:
   # through another workflow's history). They run for a candidate tag only:
   # a promotion runs no test (see the promote job).
   # The race suite and scanners run in parallel. Publication requires both.
-  # failure of either still stops the pipeline exactly where it did.
   gate-inference-node:
     name: Inference node race tests
     needs: [context]
@@ -1244,8 +1243,9 @@ jobs:
   # -<arch> tag. The images job below joins each component's two into one
   # index, the digest the compose file pins; a machine pulls its own
   # architecture from it.
-  # Each image and architecture builds in parallel. Each job builds its image with release/build-image.sh (the same script the pull
-  # request check runs), takes layers from the GitHub Actions cache that main's
+  # Build each image and architecture in parallel. Each job runs
+  # release/build-image.sh like the pull request check, takes layers from
+  # the GitHub Actions cache that main's
   # container-images workflow keeps warm, checks that the image starts, scans it,
   # and pushes it only then.
   #

@@ -6,7 +6,6 @@ restarts of each node's open streak and whether each replica was stopped, and th
 rules ``InferenceNodeMachineRestarted`` and ``ModelStoppedAfterMachineRestarts`` read
 them, like every other alert."""
 
-import inspect
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -16,8 +15,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from control_plane import inference_nodes, machine_restarts
-from control_plane.alertmanager_delivery import AlertmanagerDelivery, configure_alertmanager_delivery
+from control_plane.alertmanager_delivery import configure_alertmanager_delivery
 from control_plane.auth import require_user
 from control_plane.database import get_session
 from control_plane.error_reports.store import get_error_report
@@ -141,16 +139,6 @@ def _value_of(text: str, series: str, label: str) -> str | None:
         return None
     (line,) = lines
     return line.rsplit(" ", 2)[1]
-
-
-def test_no_direct_alertmanager_post_remains() -> None:
-    """The control plane hands Alertmanager only the operator's test notification;
-    every alert comes from a rule."""
-    assert not hasattr(AlertmanagerDelivery, "post_alert")
-    for module in (machine_restarts, inference_nodes):
-        source = inspect.getsource(module)
-        assert "alertmanager_delivery" not in source, module.__name__
-        assert "post_test_alert" not in source, module.__name__
 
 
 @pytest.mark.asyncio

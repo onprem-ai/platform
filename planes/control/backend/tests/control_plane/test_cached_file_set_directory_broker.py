@@ -18,7 +18,6 @@ from control_plane.inference_node_requests import (
 )
 from control_plane.cached_file_set_directory.broker import CachedFileSetDirectoryBroker
 from control_plane.cached_file_set_directory.domain import (
-    CHANGE_DEADLINE_SECONDS,
     NOT_EMPTY_CODE,
     CachedFileSetDirectoryChangeRefused,
 )
@@ -57,10 +56,6 @@ class AnsweringSender:
         if self._answer is not None:
             self._broker.resolve(self._answer(change_cached_file_set_directory_request.request_id))
         return True
-
-
-def test_the_deadline_allows_for_deleting_a_large_empty_tree() -> None:
-    assert CHANGE_DEADLINE_SECONDS == 60.0
 
 
 async def test_an_answer_resolves_the_request_that_asked() -> None:

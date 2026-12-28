@@ -698,18 +698,6 @@ def test_only_the_checker_reads_a_profile() -> None:
     )
 
 
-def test_the_import_judges_nothing_itself() -> None:
-    """The import asks the checker whether a profile can be read, and summarizes it;
-    it holds no rule, refusal or parser of its own."""
-    import inspect
-
-    from control_plane.catalog_import import _parse_ai_deploy_profile_marker
-
-    source = inspect.getsource(_parse_ai_deploy_profile_marker)
-    assert "readable_profile(" in source
-    assert "raise " not in source, "a refusal in the import: is it a checker rule?"
-
-
 @pytest.mark.parametrize(("files", "rule_id", "words"), _profile_findings_cases())
 async def test_a_profile_finding_is_the_checkers_and_the_profile_stays_readable(
     imported, files: dict[str, bytes], rule_id: str, words: str

@@ -291,7 +291,7 @@ async def test_a_package_that_cannot_be_stored_leaves_it_on_the_inference_node(
     completion: Completion, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The operator is told the object storage reason, and the node's copy is still theirs
-    to retrieve again (CLAUDE.md error transparency)."""
+    to retrieve again."""
 
     store = completion.harness.package_store
     put_file = store.put_file
@@ -675,7 +675,7 @@ async def test_a_completion_this_instance_never_minted_is_refused(
     assert unknown_file_transfer_id in str(refusal.value)
     assert str(completion.harness.inference_node_id) in str(refusal.value)
     # The error report an operator reads is written in operator words: this sentence says
-    # "the node's connection to the control plane", never "management stream" (CLAUDE.md).
+    # "the node's connection to the control plane", never "management stream".
     assert "connection to the control plane" in str(refusal.value)
     assert "management stream" not in str(refusal.value)
     assert (await completion.record()).package_state is PackageState.RETRIEVING
@@ -938,7 +938,7 @@ async def test_an_os_error_while_unpacking_is_refused_without_the_staging_path(
     """The internal staging directory `unpack_error_report_package` builds its output in
     is this host's own path, not the operator's; the errno and its text are the whole
     actionable part, and the path is logged beside the reason instead of being repeated
-    inside it (CLAUDE.md error transparency)."""
+    inside it."""
     staged = completion.stage_package({"manifest.json": "{}", "stack_trace.txt": "abc"})
     _copying_an_entry_out_always_fails(monkeypatch)
     scratch_path = scratch_directory_for(completion.harness.node_error_report_id)

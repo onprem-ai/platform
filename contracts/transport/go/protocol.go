@@ -7,8 +7,7 @@ import (
 
 // Connection is one logical connection between an inference node and the
 // control plane. Each has its own path, and so its own WebSocket and its own
-// inner TLS session: the connections stay separate (CLAUDE.md, transport
-// boundaries).
+// inner TLS session: the connections stay separate.
 type Connection string
 
 // The logical connections, in the vocabulary of the URL path.

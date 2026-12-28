@@ -44,7 +44,7 @@ Both are in `docs/`, at its first level, for three reasons:
   ```
 
   The developer folders stay where they are: 510 mentions of `docs/architecture/` and
-  154 of `docs/proposals/` in code comments, tests and `CLAUDE.md` stay correct.
+  154 of `docs/proposals/` in code comments, tests and `AGENTS.md` stay correct.
 
 - **D2. What is published is selected by folder, by name, in one list.** The image
   build, the documentation reader and the website take `guides`, `concepts` and
@@ -133,7 +133,7 @@ repository, which is the second case.
   draws the topics as it does today.
 - **Pointers into the documentation:** about 34 files outside it, 6 agent skills
   (`docs:` pointers), 7 addresses in the frontend, the links between documents, the
-  root `README.md`, `CLAUDE.md`, and one Go test in `planes/control/ctl` that reads a
+  root `README.md`, `AGENTS.md`, and one Go test in `planes/control/ctl` that reads a
   guide by path. The existing tests refuse a broken link and a broken skill pointer.
 - **Files a document offers for download** (the Grafana dashboard) move with their
   document.

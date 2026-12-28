@@ -57,7 +57,7 @@ each side now pays for the other's needs.
 - The UI gets small reads too: short rows first, one record when it is opened. That rule
   exists ("a list answers short rows, one record is its own read").
 
-## Rules in CLAUDE.md
+## Rules in AGENTS.md
 
 Changed together with this proposal:
 

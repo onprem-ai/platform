@@ -47,7 +47,7 @@ END_PATH = "/api/v1/inference-nodes/end-maintenance"
 NODE_RELEASE = "99.0.0"
 NODE_NAME = "___probe___-gpu-1"
 
-#: Engineering vocabulary that must never reach an operator (CLAUDE.md).
+#: Engineering vocabulary that must never reach an operator.
 INTERNAL_VOCABULARY = ("management stream", "lifecycle manager", "reconciler", "backend instance", "broker")
 
 Answer = Callable[[pb.MaintenanceRequest], pb.InferenceNodeMessage]

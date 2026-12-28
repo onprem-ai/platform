@@ -281,19 +281,19 @@ docs: record the commit-message convention
 | Aspect | Convention |
 |---|---|
 | Types | `feat`, `fix`, `docs`, `refactor`, `chore`, `test`, `ci`, `perf`, `style`; nothing outside the nine |
-| Scope | The most specific area of the tree the change lands in, spelled with the canonical vocabulary (CLAUDE.md): `control-plane-backend`, `frontend`, `api-gateway`, `lifecycle-manager`, `container-admission-control`, `packaging`, `vmagent`, `contracts`, `catalog`. One concept, one name: never `backend`, `agent`, or `gateway` as a scope |
+| Scope | The most specific area of the tree the change lands in, spelled with the canonical vocabulary (AGENTS.md): `control-plane-backend`, `frontend`, `api-gateway`, `lifecycle-manager`, `container-admission-control`, `packaging`, `vmagent`, `contracts`, `catalog`. One concept, one name: never `backend`, `agent`, or `gateway` as a scope |
 | Scope optional | Only for repo-level changes that belong to no area: `chore: release vX.Y.Z`, `docs: ...`, `ci: ...` |
 | Subject casing | Lowercase after the colon, imperative present tense ("add", "prevent", "require") |
 | Punctuation | No trailing period |
 | Length | Under 72 characters |
-| Breaking changes | No `!` marker and no `BREAKING CHANGE` footer; the body says what breaks, and the release's operator notes carry the release note (`release.sh --notes-file`, kept as `release/notes/X.Y.Z.md`, written into the candidate tag's message and published in the release's `notes.md`). A breaking change to `contracts/proto/` lands only in a major release (CLAUDE.md, version compatibility); the `contracts-compatibility` gate refuses it otherwise |
+| Breaking changes | No `!` marker and no `BREAKING CHANGE` footer; the body says what breaks, and the release's operator notes carry the release note (`release.sh --notes-file`, kept as `release/notes/X.Y.Z.md`, written into the candidate tag's message and published in the release's `notes.md`). A breaking change to `contracts/proto/` lands only in a major release (AGENTS.md, version compatibility); the `contracts-compatibility` gate refuses it otherwise |
 | Body | The long-form record, present whenever a change has reasoning to record. |
 | Merge commits | Git's default merge subject; when to merge and when to squash: `CONTRIBUTING.md` (Pull requests) |
 | Releases | `chore: release vX.Y.Z`, scopeless by design |
 
 The naming rule governs scopes as it governs everything else: a scope
 that provokes "of what?" is wrong, and a synonym for an existing concept
-never lands in a subject line. The vocabulary table in CLAUDE.md is
+never lands in a subject line. The vocabulary table in AGENTS.md is
 authoritative.
 
 ## Data and API design: no invented values
@@ -304,11 +304,11 @@ should be becomes indistinguishable from real data the day someone or
 something uses that same string, and no developer reading the store later
 can tell the difference. Test values in production-shaped stores are
 unmistakably non-real (`___probe___` prefix, an impossible shape). See
-CLAUDE.md (data integrity) for the full rule.
+AGENTS.md (data integrity) for the full rule.
 
 ## Error messages: layout, length and cropping
 
-The rules are in CLAUDE.md (error classification); this is how to apply them.
+The rules are in AGENTS.md (error classification); this is how to apply them.
 
 - **Lay the message out for scanning, not reading.** Every operator message has the
   same parts, each on its own line, in this order:

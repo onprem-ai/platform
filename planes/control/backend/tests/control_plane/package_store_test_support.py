@@ -41,7 +41,7 @@ async def check_a_package_file_that_is_not_there(
     """A name nothing was stored under is `PackageFileNotFound`, not an empty answer.
 
     An operator whose stack trace is missing is told that it is missing; a store that
-    answered with zero bytes would show them an empty box (CLAUDE.md error transparency).
+    answered with zero bytes would show them an empty box.
     """
     try:
         await store.read_text(error_report_id, "stack_trace.txt", limit=100)

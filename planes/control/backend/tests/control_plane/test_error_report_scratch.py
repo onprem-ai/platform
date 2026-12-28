@@ -48,7 +48,7 @@ async def test_creating_a_scratch_directory_twice_is_not_a_failure(
 async def test_a_scratch_directory_that_cannot_be_created_says_why(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CLAUDE.md: the reason is the path and the operating system's own message."""
+    """The reason is the path and the operating system's own message."""
     unwritable = tmp_path / "unwritable"
     unwritable.mkdir()
     unwritable.chmod(0o500)
@@ -169,7 +169,7 @@ async def test_scratch_that_cannot_be_swept_leaves_the_reason_and_the_sweep_carr
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Startup must not depend on this, and one directory that cannot go must not keep
-    the next one from going (CLAUDE.md: the whole reason, never a class name)."""
+    the next one from going, and the log holds the whole reason, never a class name."""
     import logging
 
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))

@@ -117,7 +117,7 @@
          groups of categories, Aider Polyglot by language), each axis with its n. A
          benchmark with fewer than three groups has no radar (SWE-bench Verified Mini, two
          repositories): a conditional element, at the explicit request of the human
-         directing the UI (CLAUDE.md, "no conditional UI elements"). -->
+         directing the UI. -->
     <div class="mt-4 grid gap-4 md:grid-cols-2" :data-testid="`agentic-${block.suite}-radars`">
       <figure v-for="radar in block.radars" :key="radar.benchmark" class="m-0">
         <h3 class="mb-1 text-xs font-medium">

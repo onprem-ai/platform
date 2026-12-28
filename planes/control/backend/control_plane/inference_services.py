@@ -1,6 +1,6 @@
 """Deploying a catalog model to an inference node, and everything an operator does next.
 
-Command-oriented HTTP per ``CLAUDE.md``: the path scopes the operation and the last
+Command-oriented HTTP: the path scopes the operation and the last
 segment is the method, identifiers travel in a typed body, one strict Pydantic model in
 and one out. A deploy renders the deploy profile onto the chosen GPUs as a deployment
 plan, stores the plan in object storage, and writes the inference service, its replica,

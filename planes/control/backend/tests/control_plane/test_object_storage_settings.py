@@ -80,8 +80,7 @@ def test_the_credentials_are_read_from_their_files(tmp_path: Path) -> None:
 
 
 def test_a_missing_credential_file_says_which_file_is_missing(tmp_path: Path) -> None:
-    """The reason a control plane refuses to start must be the path an operator must fix
-    (CLAUDE.md error transparency)."""
+    """The reason a control plane refuses to start must be the path an operator must fix."""
     missing = tmp_path / "not-here"
     settings = Settings(_env_file=None, OBJECT_STORAGE_ACCESS_KEY_FILE=str(missing))
 

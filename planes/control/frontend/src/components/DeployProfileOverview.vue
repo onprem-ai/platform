@@ -249,8 +249,8 @@
     <!-- One section per benchmark kind beyond text generation: OCR, decisions and agentic
          benchmarks, each with its figures in a line, a chart and a details dialog. A
          section is drawn only when the profile has a file of its kind: a conditional
-         element, at the explicit request of the human directing the UI (CLAUDE.md, "no
-         conditional UI elements"). Until the profile's record answered, the performance
+         element, at the explicit request of the human directing the UI.
+         Until the profile's record answered, the performance
          view above shows its spinner. -->
     <FullPassBenchmarks
       v-if="ocrEntries.length > 0"

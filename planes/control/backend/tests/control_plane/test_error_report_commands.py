@@ -350,7 +350,7 @@ async def test_the_detail_view_reads_the_stack_trace_out_of_object_storage(
 async def test_a_package_without_a_stack_trace_says_so_rather_than_showing_an_empty_box(
     commands: CommandsHarness,
 ) -> None:
-    """CLAUDE.md: an operator is never shown an empty box without a reason."""
+    """An operator is never shown an empty box without a reason."""
     del commands.package_store.package_files[f"error-reports/{commands.error_report_id}/stack_trace.txt"]
 
     response = await commands.client.post(
@@ -439,7 +439,7 @@ async def test_a_download_missing_one_file_holds_the_rest(commands: CommandsHarn
 async def test_a_download_object_storage_refuses_says_the_object_storage_reason(
     commands: CommandsHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CLAUDE.md: the whole reason reaches the operator, and no credential does."""
+    """The whole reason reaches the operator, and no credential does."""
 
     def _refuse(*_arguments, **_keyword_arguments):
         raise PackageStoreError(

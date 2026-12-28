@@ -138,7 +138,7 @@ def test_an_interrupted_run_that_left_an_empty_file_is_repaired(tmp_path: Path) 
 
 
 def test_an_argument_it_does_not_understand_is_refused_by_name(tmp_path: Path) -> None:
-    """CLAUDE.md error transparency: the reason names the argument, and nothing is
+    """The reason names the argument, and nothing is
     written -- a mistyped `--secrets-directory` must not quietly fill the default one."""
     secrets_directory = tmp_path / ".secrets"
 

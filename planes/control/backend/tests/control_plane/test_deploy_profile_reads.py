@@ -1,5 +1,5 @@
-"""The deploy profile reads (CLAUDE.md, "a list answers short rows, one record is its
-own read"; docs/proposals/model-catalog-built-state.md, "The reads").
+"""The deploy profile reads: a list answers short rows, one record is its own read
+(docs/proposals/model-catalog-built-state.md, "The reads").
 
 GET .../deploy-profiles/list answers one short row per profile, under the built listing
 entry's own field names; GET .../deploy-profiles/get answers one profile's record; GET

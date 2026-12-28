@@ -165,7 +165,7 @@ The parameters snapshot is an API body or a function's arguments, under the same
   field existed and invites probing; an absent one says nothing.
 - The serialized snapshot is bounded at 16 KiB. A larger one is kept as its first
   16 KiB with the marker `…(truncated)`, so a reader knows the bound fired.
-- `outcome_reason` is cropped rather than refused, like every operator text (CLAUDE.md,
+- `outcome_reason` is cropped rather than refused, like every operator text (AGENTS.md,
   "Crop text, refuse identities"); a refused request's reason passes the redactor
   before it is recorded.
 

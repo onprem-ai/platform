@@ -203,7 +203,7 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/config/outbound-proxy GET",
         "/api/gateway/endpoints",
         "/api/v1/inference-nodes/list",
-        # Added with the overview methods (CLAUDE.md): the same nodes an Operator lists,
+        # Added with the overview methods: the same nodes an Operator lists,
         # in short rows, and one of them in full.
         "/api/v1/inference-nodes/overview",
         "/api/v1/inference-nodes/get",

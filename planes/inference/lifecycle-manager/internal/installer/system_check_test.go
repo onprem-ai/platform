@@ -147,8 +147,8 @@ func TestRefuseUnsupportedSystemDoesNotReadADockerComposeSnapAsDocker(t *testing
 
 func TestRefuseUnsupportedSystemStopsWhenSnapdIsPresentButDoesNotAnswer(t *testing.T) {
 	// snapd installed and not running is snap present and failing: not a
-	// negative. The install stops with snap's own words (CLAUDE.md error
-	// transparency; the same rule as the unanswered docker info in L6).
+	// negative. The install stops with snap's own words (the
+	// same rule as the unanswered docker info in L6).
 	runner := newFakeRunner()
 	runner.snapMissing = false
 	runner.snapListRefuses = `error: cannot list snaps: cannot communicate with server: Get "http://localhost/v2/snaps": dial unix /run/snapd.socket: connect: no such file or directory`

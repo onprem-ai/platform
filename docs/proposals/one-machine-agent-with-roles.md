@@ -176,7 +176,7 @@ appliance.
   the control plane role's own process only (Least privilege, requirement 1 and 3).
 - **Vocabulary.** "Inference node" becomes a role, and a new word names the machine the
   agent runs on. Every contract, column, UI string and document follows in one change
-  (CLAUDE.md, naming consistency); the cold read decides the word.
+  (AGENTS.md, naming consistency); the cold read decides the word.
 - **Version compatibility.** The agent and the control plane on one machine come from
   one release; the major version rule
   ([`inference-mesh-connectivity.md`](../architecture/inference-mesh-connectivity.md))

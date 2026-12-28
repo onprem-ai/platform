@@ -4,7 +4,7 @@ Which traces a failed request to the control plane leaves: an error report, an a
 event, a log line, a count in the refused-request series. The answer to the caller never depends on it: every failure still
 carries its reason and next step, and the id of an error report when one was written.
 
-The rule behind the defaults is the support email (CLAUDE.md, "Think from the support
+The rule behind the defaults is the support email (AGENTS.md, "Think from the support
 email"): a customer writes "I get an error", support asks for the error report, and the
 report must exist. The policy decides where that holds by default and lets an
 administrator refine it, with the cost of every refinement said where it is made.

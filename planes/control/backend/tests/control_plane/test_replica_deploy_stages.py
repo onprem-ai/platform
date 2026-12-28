@@ -30,8 +30,7 @@ from control_plane.replica_deploy_stages import (
 NOW = datetime(2026, 10, 24, 12, 0, tzinfo=UTC)
 FRESHNESS_BOUND_SECONDS = 90.0
 
-#: Engineering vocabulary that must never reach an operator (CLAUDE.md, error
-#: classification and the canonical vocabulary).
+#: Engineering vocabulary that must never reach an operator.
 INTERNAL_WORDS = (
     "lifecycle manager",
     "management stream",

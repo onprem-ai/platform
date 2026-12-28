@@ -8,7 +8,7 @@ gets. How an installed machine reaches a later release is in [updates.md](update
 **A program installs itself, and only itself. You download version X, so X is what you
 get.**
 
-This is one of the two principles of install and update (`CLAUDE.md`); the other one,
+This is one of the two principles of install and update (`AGENTS.md`); the other one,
 "an update has one defined next step", is in [updates.md](updates.md). Both are binding
 for every change to the platform.
 

@@ -14,7 +14,7 @@ can change at any time answers the next step.
 
 **An update has one defined next step. Nobody picks a target.**
 
-This is one of the two principles of install and update (`CLAUDE.md`); the other one,
+This is one of the two principles of install and update (`AGENTS.md`); the other one,
 "a program installs itself, and only itself", is in
 [installation.md](installation.md). Both are binding for every change to the platform.
 

@@ -524,7 +524,7 @@ async def test_a_write_after_the_staged_file_disappears_is_refused(
 
     The reason an operator reads names the file transfer and the committed size only --
     the staging path is this host's own and not theirs to quote in a ticket -- and is
-    logged beside it (CLAUDE.md error transparency).
+    logged beside it.
     """
     servicer, registry, fail_transfer, transfer = await _servicer_with_one_transfer(tmp_path)
     await servicer.Write(
@@ -626,8 +626,7 @@ async def test_a_write_onto_a_truncated_staged_file_is_refused_with_both_sizes(
     has already promised the node the larger number -- so the transfer is stopped rather
     than continued over a hole. Both sizes are in the refusal: what the file holds and
     what this control plane had committed. The staging path is this host's own, not the
-    operator's, so it is logged beside the reason instead of being named inside it
-    (CLAUDE.md error transparency).
+    operator's, so it is logged beside the reason instead of being named inside it.
     """
     servicer, _registry, fail_transfer, transfer = await _servicer_with_one_transfer(tmp_path)
     await servicer.Write(

@@ -151,4 +151,4 @@ The incident evidence behind the whole rule set is recorded in `docs/learnings/`
 - [`contracts/metrics.md`](../../contracts/metrics.md) — the metrics transport contract.
 - [`inference-mesh-connectivity.md`](inference-mesh-connectivity.md) — outbound-only connectivity and state authority.
 - [`timeouts-and-liveness.md`](timeouts-and-liveness.md) — the connection and request limits the connection alerts watch.
-- `CLAUDE.md` — state placement and transport boundaries.
+- `AGENTS.md` — state placement and transport boundaries.

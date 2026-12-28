@@ -1151,7 +1151,7 @@ names its source so the context can be recovered).
 - [ ] **Configuration routes are not command-oriented.** `/api/config/*`
   (`api-gateway-endpoints`, `error-reports`, `inference-node-endpoints`,
   `license-key`, `system`, `test-request-failures`) use REST verbs on one path
-  (GET/PUT/DELETE), where the API rule (CLAUDE.md, command-oriented HTTP) wants
+  (GET/PUT/DELETE), where the API rule (AGENTS.md, command-oriented HTTP) wants
   `/api/v1/<domain>/<method-name>`; their MCP tools are named `config_*_put` and
   `config_license_key_delete` accordingly. Also `/api/auth/*`, `/api/docs/*`,
   `/api/gateway/endpoints`, `/api/control-plane/status` and `/api/version` sit

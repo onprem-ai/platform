@@ -381,7 +381,7 @@ class ByteStreamServicer(bs_grpc.ByteStreamServicer):
                     except (FileNotFoundError, StagedSizeMismatch) as unusable:
                         # The staging path is this host's own, not the operator's, and
                         # not theirs to quote in a ticket; it is logged beside the
-                        # reason instead of inside it (CLAUDE.md error transparency),
+                        # reason instead of inside it,
                         # the same pattern as the coordinator's `in_operator_words`.
                         log_expected_exception(
                             "File transfer %s could not append to the staged file at "

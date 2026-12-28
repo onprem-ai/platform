@@ -12,7 +12,7 @@
 > so the control plane never received it and could not report it.
 >
 > **Resolution:** The routes are renamed to `/api/v1/usage/...`, after
-> the page. The API design rules in `CLAUDE.md` now forbid path words that
+> the page. The API design rules in `AGENTS.md` now forbid path words that
 > privacy filters block. Until the change ships, the operator turns off the
 > filter for the control plane's address.
 
@@ -50,7 +50,7 @@
   that privacy filters block, such as `metrics`, `analytics`, `telemetry`,
   `tracking`, `stats`, `beacon`, `collect`, `pixel` or `ads`. A route is named
   after the page or the domain it serves (`usage`, not `metrics`). The rule is
-  in `CLAUDE.md` (API design).
+  in `AGENTS.md` (API design).
 - **Check, do not guess.** Before naming a new path the browser calls, search
   the current lists for it:
   `curl -fsSL https://easylist.to/easylist/easyprivacy.txt | grep -n '<path>'`

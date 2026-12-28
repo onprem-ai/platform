@@ -3,7 +3,7 @@
 The product and interface principles that survive individual proposals:
 each one earned its place in review, and every surface change checks
 against this list before it ships. Repository working rules live in
-CLAUDE.md; a proposal's own rules live in that proposal; what lands here is
+AGENTS.md; a proposal's own rules live in that proposal; what lands here is
 the small set that governs everything, whatever proposal touches it.
 
 ## Responsibility grouping beats component taxonomy

@@ -117,7 +117,7 @@ issuance and revocation), or MASQUE (it needs UDP 443, often blocked where R2 ap
 ## The connections
 
 Each logical connection is its own TCP connection, WebSocket and inner TLS session
-(CLAUDE.md keeps them separate):
+(AGENTS.md keeps them separate):
 
 | Connection | What it carries | HTTP/2 client |
 |---|---|---|

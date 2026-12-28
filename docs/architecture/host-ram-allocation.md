@@ -7,7 +7,7 @@ replicas, how it computes what is free on an inference node, how it warns when a
 deploy does not fit, and which processes the kernel stops first when an inference node
 runs out of memory. It is the counterpart of
 [`gpu-memory-allocation.md`](gpu-memory-allocation.md) and follows the same rule: a
-booking is advice, never a refusal (CLAUDE.md, "warn and hint, never block a
+booking is advice, never a refusal (AGENTS.md, "warn and hint, never block a
 deployment").
 
 What is built is the warn-only ledger and the replicas' OOM score. What is proposed and

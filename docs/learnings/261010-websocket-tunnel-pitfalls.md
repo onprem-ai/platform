@@ -154,7 +154,7 @@ itself ([cloudflare/cloudflared#1652](https://github.com/cloudflare/cloudflared/
 without anyone changing anything.
 
 **Our design:** a refused upgrade is retried with the normal backoff and writes
-one error report per streak (CLAUDE.md, error classification). It is never
+one error report per streak (AGENTS.md, error classification). It is never
 treated as permanent.
 
 ### 1.7 Forward proxies that need authentication

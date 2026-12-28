@@ -2,7 +2,7 @@
 
 The protobuf ``ErrorReport`` is the contract; these strict Pydantic models are how the
 control plane holds one in memory, hands one to an API consumer, and validates one on the
-way into and out of storage. Names follow the contract exactly (CLAUDE.md), with the
+way into and out of storage. Names follow the contract exactly, with the
 control-plane-only columns (docs/architecture/error-reports.md, "Storage on the control plane") added: package location, package state, occurrence
 count, username and client IP.
 """

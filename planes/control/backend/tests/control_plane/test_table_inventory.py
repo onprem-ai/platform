@@ -1,6 +1,6 @@
 """Every table in the schema, named with its one purpose.
 
-Every fact has one home (CLAUDE.md, "extend existing data structures"). A new table is
+Every fact has one home. A new table is
 the exception and needs a human's explicit approval before it is written; this list
 makes sure one never lands unnoticed. A new table fails this test until it is listed
 here with its purpose, and a removed one fails it until its entry goes, so the list is
@@ -126,7 +126,7 @@ def test_every_table_is_listed_with_its_purpose() -> None:
     removed = sorted(listed - schema)
     assert not unlisted, (
         f"Tables not in the inventory: {unlisted}. A new table needs a human's explicit "
-        "approval (CLAUDE.md, extend existing data structures); check whether an existing "
+        "approval (AGENTS.md, extend existing data structures); check whether an existing "
         "table owns the concept before listing it here."
     )
     assert not removed, f"Listed tables that no longer exist: {removed}; remove their entries."

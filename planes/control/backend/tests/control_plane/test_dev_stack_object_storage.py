@@ -378,7 +378,7 @@ def test_the_initialisation_changes_nothing_the_second_time(
 def test_a_wrong_secret_stops_the_initialisation_with_the_stores_reason_and_no_secret(
     tmp_path: Path, s3_server: _SigningS3Server, shell: tuple[str, ...] | None
 ) -> None:
-    """CLAUDE.md: the store's own reason survives; the credential never appears."""
+    """The store's own reason survives; the credential never appears."""
     wrong_secret = "___probe___wrong-secret-a\\tb"
     result = _initialize_object_storage(
         tmp_path, s3_server, secret_key=wrong_secret, shell=shell

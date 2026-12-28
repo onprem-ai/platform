@@ -406,7 +406,7 @@ async def test_the_captured_body_is_redacted_and_truncated(http, tmp_path) -> No
 async def test_a_handler_that_itself_fails_still_answers_with_the_complete_reason(
     http, monkeypatch: pytest.MonkeyPatch, caplog
 ) -> None:
-    """The operator must never lose the original failure to a second one (CLAUDE.md)."""
+    """The operator must never lose the original failure to a second one."""
     client, _sessions, _ring, _spawned, _states = http
 
     async def _explode(**_keywords: object) -> str:
@@ -451,7 +451,7 @@ async def test_a_failure_under_a_path_parameter_reports_the_template_and_the_id(
 
 
 async def test_an_exception_whose_message_cannot_be_rendered_still_answers_500(http) -> None:
-    """A hostile ``__str__`` must not cost the operator the response (CLAUDE.md)."""
+    """A hostile ``__str__`` must not cost the operator the response."""
     client, _sessions, _ring, _spawned, _states = http
 
     response = await client.post("/api/v1/testing/raise-unprintable")
@@ -600,7 +600,7 @@ async def test_two_refusals_about_the_same_objects_coalesce(http) -> None:
 
 
 async def test_the_get_command_says_why_a_refusal_has_no_frames(http) -> None:
-    """An operator is never shown an empty stack trace box without a reason (CLAUDE.md)."""
+    """An operator is never shown an empty stack trace box without a reason."""
     client, sessions, _ring, _spawned, _states = http
     from control_plane.main import fastapi_app
 
@@ -756,7 +756,7 @@ async def test_an_unrouted_call_is_answered_even_when_the_recorder_fails(
 async def test_a_refusal_is_answered_even_when_the_recorder_fails(
     http, monkeypatch: pytest.MonkeyPatch, caplog
 ) -> None:
-    """Capturing a refusal must never turn the 409 into a 500 (CLAUDE.md)."""
+    """Capturing a refusal must never turn the 409 into a 500."""
     client, _sessions, _ring, _spawned, _states = http
 
     async def _explode(**_keywords: object) -> str:

@@ -69,7 +69,7 @@ export function takeKeptFragment(path: string): string | null {
 // Single source of truth for the login URL shape, used by both the reactive
 // 401/socket redirect below and the router's authentication guard
 // (router/authentication-guard.ts). Keeps the redirect query param format
-// from diverging between the two enforcement paths (issue #331).
+// from diverging between the two enforcement paths.
 //
 // A fragment never goes into the redirect parameter: a fragment is the part of an
 // address a browser never sends, and the redirect parameter is sent (to the login

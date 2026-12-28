@@ -325,8 +325,7 @@
 
       <!-- The operator's own trusted certificate authorities: what this control plane
            trusts on its own outbound connections, from the folder the operator fills.
-           Read-only, and loaded at start: a change needs a restart (issue #350,
-           decision E11). -->
+           Read-only, and loaded at start: a change needs a restart. -->
       <section class="space-y-2" data-testid="certificates-trusted-authorities">
         <h3 class="flex items-center gap-1 text-sm font-medium">
           Trusted certificate authorities

@@ -157,7 +157,7 @@ export interface StoredCheckResult {
 
 <script setup lang="ts">
 /**
- * One deploy profile's check report (#186): its errors, warnings and hints, the rules
+ * One deploy profile's check report: its errors, warnings and hints, the rules
  * that passed and the ones that could not run. Opened from the warning triangle on a
  * model card and from "Check results" in its menu.
  *

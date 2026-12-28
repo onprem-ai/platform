@@ -745,7 +745,7 @@ export interface InferenceServiceWithPods {
   desired_replicas?: number
   // Per-status count lines for live (non-terminal) pods vs desired_replicas.
   // Backend-computed (PodStatusSummaryBuilder) so the denominator is never raw
-  // pod count, which also includes terminal eviction corpses (#423).
+  // pod count, which also includes terminal eviction corpses.
   pod_status_summary?: PodStatusSummaryLine[]
   // Terminal pod corpses (evicted/completed/failed) that Kubernetes has not
   // garbage-collected, reported separately from the live readiness fraction.
@@ -760,7 +760,7 @@ export interface PodStatusSummaryLine {
   is_healthy: boolean
 }
 
-/** Summary of terminal pod corpses Kubernetes never garbage-collected (#423). */
+/** Summary of terminal pod corpses Kubernetes never garbage-collected. */
 export interface TerminalPodSummary {
   count: number
   dominant_reason: string

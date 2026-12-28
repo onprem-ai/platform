@@ -182,6 +182,20 @@ printed "out of memory" is evidence, that memory ran out is the engine's conclus
 
 Why, with an example: `docs/proposals/agent-first.md` (Evidence and conclusions).
 
+## Non-negotiable: the API gives values, the web app formats them
+
+An answer of the API or of MCP carries what was measured. How a person sees it (a unit
+behind a number, a duration in words, a bar of a chart, a time zone) is decided by the
+web app, and only there. An agent takes every value for a measurement and cannot get the
+real one back from a displayed one.
+
+- A time is a moment with a time zone, as it was measured. Never the edge of a chart's bar,
+  never a rounded age.
+- A duration, a size, a rate is a number with its unit in the name (`for_seconds`).
+- An answer made of a chart's bars is for the page that draws them. Agents get one of
+  their own (`agents_only`), and it says how exact its times are.
+- A sentence for an operator names moments in UTC, with the date.
+
 ## Non-negotiable error classification
 
 Every failure an operator can see is either expected or unexpected, and the

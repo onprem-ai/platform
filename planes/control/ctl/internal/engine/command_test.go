@@ -208,28 +208,6 @@ func TestOnlyPodmanReloadsItsNetworksAfterAFirewallReload(t *testing.T) {
 	}
 }
 
-func TestPodmanOnTheHostKeepsItsNetworksAcrossFirewallReloads(t *testing.T) {
-	r := &recorder{answers: map[string]string{"show": "LoadState=loaded\nActiveState=active\n"}}
-	_ = newCommand(Docker, "", r).KeepNetworksAcrossFirewallReloads(context.Background())
-	inJob := newCommand(Podman, "", r)
-	inJob.InUpdateJob = true
-	_ = inJob.KeepNetworksAcrossFirewallReloads(context.Background())
-	if len(r.calls) != 0 {
-		t.Fatalf("Docker or the update job ran %v", r.calls)
-	}
-	if err := newCommand(Podman, "", r).KeepNetworksAcrossFirewallReloads(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{
-		"systemctl show --property=LoadState,ActiveState firewalld.service",
-		"systemctl enable netavark-firewalld-reload.service",
-		"systemctl start netavark-firewalld-reload.service",
-	}
-	if !slices.Equal(r.calls, want) {
-		t.Fatalf("Podman ran %v, want %v", r.calls, want)
-	}
-}
-
 // TestAStoppedFirewalldGetsTheUnitEnabledOnly: started without firewalld,
 // the unit would fail; enabled, it starts with firewalld.
 func TestAStoppedFirewalldGetsTheUnitEnabledOnly(t *testing.T) {
@@ -798,16 +776,6 @@ func TestAnImageDownloadsFailureNamesTheReasonWithoutTheProgress(t *testing.T) {
 	got := Reason(" a58ecd4f0c86 Downloading 1.049MB\n a58ecd4f0c86 Extracting 1B\n a58ecd4f0c86 Pull complete 0B\nError response from daemon: ___probe___ denied\n")
 	if got != "Error response from daemon: ___probe___ denied" {
 		t.Fatalf("Reason() = %q", got)
-	}
-}
-
-func TestTheEngineSaysWhetherItConfinesContainers(t *testing.T) {
-	for answer, want := range map[string]bool{"null\n[\"name=seccomp,profile=builtin\",\"name=selinux\"]\n": true, "null\n[\"name=seccomp,profile=builtin\"]\n": false} {
-		r := &recorder{answers: map[string]string{"SecurityOptions": answer}}
-		got, err := newCommand(Podman, PodmanSocketPath, r).ConfinesContainers(context.Background())
-		if err != nil || got != want {
-			t.Errorf("%s: got %v (%v), want %v", answer, got, err, want)
-		}
 	}
 }
 

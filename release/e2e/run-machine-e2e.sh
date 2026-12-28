@@ -8,6 +8,7 @@
 #   release/e2e/run-machine-e2e.sh fresh-install                 (the default)
 #   release/e2e/run-machine-e2e.sh update-from-promoted-release
 #   release/e2e/run-machine-e2e.sh behind-an-outbound-proxy
+#   release/e2e/run-machine-e2e.sh on-rocky-linux-with-podman
 #
 # The machine of the first two is the one this runs on, which must be a disposable Ubuntu
 # machine with systemd, Docker Engine with its compose plugin, root through
@@ -150,17 +151,29 @@
 #
 #   E2E_KEEP_MACHINES        1: keep the machines and the proxy after a failure
 #
+# --- on-rocky-linux-with-podman -------------------------------------------------
+#
+# A virtual machine of Rocky Linux 10.3 (KVM, from Rocky Linux's own cloud image)
+# with SELinux enforcing, firewalld on and Podman as the container engine: both
+# planes installed with the one-line install, a firewalld reload, a relabel of the
+# machine with every container restarted, an update of both planes from A to B, a
+# broken D that goes back to B, and no SELinux denial at any step.
+# release/e2e/rocky-linux/steps.sh.
+#
+#   E2E_KEEP_MACHINES        1: keep the machine after a failure
+#
 # Needs: bash, curl, jq, docker; for fresh-install also docker buildx, go (the
-# version go.mod pins), gcc, and about 20 GB of disk.
+# version go.mod pins), gcc, and about 20 GB of disk; for on-rocky-linux-with-podman
+# also /dev/kvm, ssh and the same builds.
 
 set -Eeuo pipefail
 
 # Which of the two ways this run tests.
 WAY="${1:-fresh-install}"
 case "$WAY" in
-  fresh-install | update-from-promoted-release | behind-an-outbound-proxy) ;;
+  fresh-install | update-from-promoted-release | behind-an-outbound-proxy | on-rocky-linux-with-podman) ;;
   *)
-    printf 'Usage: run-machine-e2e.sh [fresh-install | update-from-promoted-release | behind-an-outbound-proxy]\n' >&2
+    printf 'Usage: run-machine-e2e.sh [fresh-install | update-from-promoted-release | behind-an-outbound-proxy | on-rocky-linux-with-podman]\n' >&2
     exit 2
     ;;
 esac
@@ -295,6 +308,26 @@ if [[ "$WAY" == behind-an-outbound-proxy ]]; then
     [[ -z "${RELEASE_SERVER_PID:-}" ]] || kill "$RELEASE_SERVER_PID" 2>/dev/null || true
     # The proxy and the machines write as users of their own.
     docker run --rm --user 0 --entrypoint rm -v "$WORK:/work" "$MITMPROXY_IMAGE" -rf /work/proxy >/dev/null 2>&1 || true
+    rm -rf "$WORK"
+  }
+  trap clean_up EXIT
+fi
+if [[ "$WAY" == on-rocky-linux-with-podman ]]; then
+  # shellcheck source=release/e2e/rocky-linux/steps.sh
+  . "$REPO_ROOT/release/e2e/rocky-linux/steps.sh"
+  diagnose() { rocky_diagnose; }
+  clean_up() {
+    local status=$?
+    trap - ERR
+    if ((status != 0)) && [[ "${E2E_KEEP_MACHINES:-}" == 1 ]]; then
+      printf 'Kept: the container %s (ssh -i %s -p %s administrator@127.0.0.1) and %s\n' "$ROCKY_CONTAINER" "$ROCKY_KEY" "$ROCKY_SSH_PORT" "$WORK" >&2
+      return
+    fi
+    stop_rocky_machine
+    docker rm --force --volumes machine-e2e-registry >/dev/null 2>&1 || true
+    [[ -z "${RELEASE_SERVER_PID:-}" ]] || kill "$RELEASE_SERVER_PID" 2>/dev/null || true
+    # The machine's disk was written by its container's root.
+    docker run --rm --user 0 --entrypoint rm -v "$WORK:/work" machine-e2e-rocky-linux-vm -rf /work/rocky-linux >/dev/null 2>&1 || true
     rm -rf "$WORK"
   }
   trap clean_up EXIT
@@ -724,7 +757,7 @@ downloads() { printf '%s/v1/downloads/platform' "$WORK/distribution"; }
 
 # Every control plane container's definition as it starts, one JSON line each,
 # so a failure shows what differed between two starts of the same service.
-[[ "$WAY" == behind-an-outbound-proxy ]] || ( trap - ERR; set +e
+[[ "$WAY" == behind-an-outbound-proxy || "$WAY" == on-rocky-linux-with-podman ]] || ( trap - ERR; set +e
   sudo docker events --filter type=container --filter event=start --format '{{.Actor.ID}}' 2>/dev/null |
   while read -r container; do
     sudo docker inspect "$container" 2>/dev/null |
@@ -937,16 +970,11 @@ MIGRATION
   rm -rf "$update_job_context"
   mkdir -p "$update_job_context/planes/control"
   cp -a "$tree/planes/control/ctl" "$update_job_context/planes/control/ctl"
-  # The packages of the container admission control that a tree's onprem-ai-ctl
-  # imports are beside the module.
-  local shared_package
-  for shared_package in trustedauthorities enginesetup; do
-    [[ -d "$tree/planes/inference/container-admission-control/$shared_package" ]] || continue
-    mkdir -p "$update_job_context/planes/inference/container-admission-control"
-    cp "$tree/planes/inference/container-admission-control/go.mod" "$update_job_context/planes/inference/container-admission-control/go.mod"
-    cp -a "$tree/planes/inference/container-admission-control/$shared_package" \
-      "$update_job_context/planes/inference/container-admission-control/$shared_package"
-  done
+  # The container admission control's module, whole: the image's ignore file,
+  # copied beside it, names the packages onprem-ai-ctl imports, so no second
+  # list here can miss one.
+  mkdir -p "$update_job_context/planes/inference"
+  cp -a "$tree/planes/inference/container-admission-control" "$update_job_context/planes/inference/container-admission-control"
   cp "$tree/planes/control/update-job/Dockerfile.dockerignore" "$update_job_context/.dockerignore"
   perl -pi -e "s/^(const usageText = \\\`onprem-ai-ctl: the onprem.ai control plane's command line) \\(\Q$release\E\\)\\.\$/\$1./" \
     "$update_job_context/planes/control/ctl/cmd/onprem-ai-ctl/main.go"
@@ -1166,6 +1194,26 @@ if [[ "$WAY" == behind-an-outbound-proxy ]]; then
   build_release "$RELEASE_B"
   publish_pointer "$RELEASE_A"
   behind_an_outbound_proxy
+  exit 0
+fi
+# On Rocky Linux, A, B and the broken D, built while the machine starts and is
+# prepared: the build is CPU work, the machine's preparation mostly downloads.
+if [[ "$WAY" == on-rocky-linux-with-podman ]]; then
+  log "Starting the Rocky Linux machine while $RELEASE_A, then $RELEASE_B and $RELEASE_D (broken) are built"
+  ( start_rocky_machine ) >"$WORK/rocky-linux-start.log" 2>&1 &
+  ROCKY_START_PID=$!
+  build_release "$RELEASE_A"
+  build_release "$RELEASE_B"
+  build_release "$RELEASE_D" broken
+  publish_pointer "$RELEASE_A"
+  rocky_started=0
+  wait "$ROCKY_START_PID" || rocky_started=$?
+  ROCKY_START_PID=
+  printf '\n---- the start of the Rocky Linux machine ----\n'
+  cat "$WORK/rocky-linux-start.log"
+  ((rocky_started == 0)) || fail "the Rocky Linux machine did not start; its log is above"
+  connect_rocky_to_the_registry
+  on_rocky_linux_with_podman
   exit 0
 fi
 log "Building $RELEASE_A, then $RELEASE_B, $RELEASE_C (root-change) and $RELEASE_D (broken) at the same time"

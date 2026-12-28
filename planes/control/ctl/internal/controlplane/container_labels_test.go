@@ -12,21 +12,16 @@ import (
 	"github.com/onprem-ai/platform/planes/inference/container-admission-control/selinuxrules"
 )
 
-// fakeLabels records what the installer asks of the machine's SELinux policy,
-// and whether each folder existed when it did.
+// fakeLabels records what the installer asks of the machine's SELinux policy.
 type fakeLabels struct {
 	machine  *testMachine
 	labelled []string
-	existed  []bool
 	removed  []string
 	err      error
 }
 
 func (f *fakeLabels) Label(_ context.Context, directories ...string) error {
 	f.labelled = append(f.labelled, directories...)
-	for _, directory := range directories {
-		f.existed = append(f.existed, f.machine.Exists(strings.TrimPrefix(directory, f.machine.Root)))
-	}
 	return f.err
 }
 
@@ -41,33 +36,6 @@ func (f *fakeLabels) on(paths ...string) []string {
 		want = append(want, f.machine.path(path))
 	}
 	return want
-}
-
-// TestTheInstallRecordsTheLabelRuleOfEveryFolderContainersRead: the secrets,
-// the state, the certificate files and the trusted-certificate-authorities
-// folder, each made before its rule is applied, and before anything starts.
-func TestTheInstallRecordsTheLabelRuleOfEveryFolderContainersRead(t *testing.T) {
-	installer, machine, docker, distribution := newTestInstaller(t)
-	docker.SELinux = true
-	labels := &fakeLabels{machine: machine}
-	installer.Labels = labels
-	sha := distribution.publish(t, "4.5.0")
-
-	if _, err := installer.Install(context.Background(), InstallOptions{Release: "4.5.0", ManifestSHA256: sha}); err != nil {
-		t.Fatal(err)
-	}
-
-	layout := installer.Layout
-	want := labels.on(layout.SecretsDirectory(), layout.StateDirectory(), layout.TLSDirectory(), layout.TrustedCertificateAuthoritiesDirectory())
-	if !slices.Equal(labels.labelled, want) {
-		t.Fatalf("labelled %v, want %v", labels.labelled, want)
-	}
-	if slices.Contains(labels.existed, false) {
-		t.Fatalf("a folder was labelled before it existed: %v %v", labels.labelled, labels.existed)
-	}
-	if !docker.Ran("start") {
-		t.Fatalf("the install did not start the control plane: %v", docker.Calls)
-	}
 }
 
 // TestTheUpdateJobRecordsNoLabelRule: its container has no policy tools of

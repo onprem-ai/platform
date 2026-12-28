@@ -34,21 +34,6 @@ func (m *machine) run(_ context.Context, program string, arguments ...string) (s
 	return "", nil
 }
 
-func TestLabelRecordsAMissingRuleAndAppliesItWithTheSharedLevel(t *testing.T) {
-	m := &machine{}
-	if err := m.rulesOn().Label(context.Background(), "/missing/folder", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
-	adds := slices.DeleteFunc(slices.Clone(m.calls), func(call string) bool { return !strings.Contains(call, " -a ") })
-	if len(adds) != 2 || !strings.Contains(adds[0], `-t container_file_t /missing/folder(/.*)?`) {
-		t.Fatalf("want a rule added for each folder, got %v", m.calls)
-	}
-	restores := slices.DeleteFunc(slices.Clone(m.calls), func(call string) bool { return !strings.HasPrefix(call, "restorecon") })
-	if len(restores) != 1 || !strings.HasPrefix(restores[0], "restorecon -R -F ") {
-		t.Fatalf("want one forced restorecon, for the folder that exists, got %v", restores)
-	}
-}
-
 func TestARecordedRuleIsKeptAndAnotherLabelIsChanged(t *testing.T) {
 	m := &machine{rules: []string{
 		`/kept(/.*)?    all files    system_u:object_r:container_file_t:s0`,

@@ -325,7 +325,9 @@ The rules are in AGENTS.md (error classification); this is how to apply them.
   ```
 
   - The first line says what failed, in one short sentence.
-  - `Cause:` gives the reason in keywords and keeps the original error text.
+  - `Cause:` gives the reason in keywords and keeps the original error text. It is a
+    conclusion: name the evidence it rests on, or say that nothing was concluded
+    (AGENTS.md, evidence and conclusions are separate).
   - `Fix:` gives numbered steps: one action or one exact command per step, with the
     exact path, flag, command or UI location ("Configuration → Security →
     Certificates"), never a paraphrase.

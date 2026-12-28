@@ -404,6 +404,50 @@ before any agent had tried one of them. It was stopped after 14 runs, which alre
 question: 12.6 calls per run instead of 16.7, all 14 right. Two runs per change would have shown it
 before the changes were finished.
 
+### A worked example: when did users get errors?
+
+Agents found this defect of our MCP answers while they did an operator's task (2026-12-28,
+https://github.com/onprem-ai/platform/issues/236). No issue had reported it, and every test
+passed: a test checks that an answer is what we specified, and we had specified the wrong
+answer. Only somebody who needs the answer for a task notices that.
+
+The task `errors-for-a-while`: users got errors from a model for a while; what happened, from
+when until when, and why? Two small models, two runs each; the characters are the median:
+
+| State of the platform | Right | Characters read, Haiku 5.5 | Qwen4 35B |
+|---|---|---|---|
+| Outage times and failed requests as the bars of a chart | 0 of 4 | 34,640 | 145,705 |
+| Outage times as measured | 0 of 4 | 131,010 | 167,810 |
+| Failed requests with their periods to the minute too | 4 of 4 | 35,104 | 72,878 |
+
+1. **The agents were wrong because they read our answer correctly.** Errors that lasted 90
+   seconds became "11:30 to 11:40" in two answers and "11:30 to 12:00" in a third; the fourth run
+   reached its time limit. All three named the right cause. The platform had given the edges of a
+   bar on the Status page, written like a measurement. A stronger model had found the right period
+   by a detour, so the platform held the answer and made it hard to find.
+2. **The first fix was not enough, and the same task showed it.** The agents went on to the next
+   answer made of bars, read up to 86,000 characters of it and missed the period again. Without a
+   second run we would have called it solved.
+3. **The fix went to the base.** Agents got an answer of their own with the periods to the
+   minute. A search for the same mistake found it in alert rules, GPU readings and the reasons
+   of a replica's stage. The rule is now: the API gives values, the web app formats them.
+4. **Then a test could hold it.** It reads the schema of every answer offered to agents and
+   refuses text in a field whose name ends in a measurement, such as `seconds` or `bytes`.
+
+The next idea came from the same transcripts: shorten long answers by default
+(https://github.com/onprem-ai/platform/issues/238). It was tried in the runner's relay, without a
+line of platform code. Long lists cost 43 to 74 % fewer characters. One wrong answer showed that
+the cursor skipped entries, and shortened guides cost more than whole ones, so that part was
+dropped before anybody built it.
+
+What to take from it:
+
+- When an agent is wrong, read what the platform told it before blaming the agent.
+- Repeat the same task after the fix. The second obstacle only shows once the first is gone.
+- Look for the same mistake everywhere, then write the rule and the test.
+- An answer that is good for agents is short because it answers the question, not because it was
+  cut.
+
 ### Learned from the first replaced reads
 
 From https://github.com/onprem-ai/platform/issues/195; the numbers are in

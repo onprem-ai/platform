@@ -146,6 +146,15 @@ When the tools cost an agent calls it should not need (a missing filter or field
 
 An operation that only reads also takes `jmespath`: a [JMESPath](https://jmespath.org) expression that selects the part of the answer the agent needs, so a long list does not fill its context. `inference_nodes_read` with `{"operation": "overview", "jmespath": "inference_nodes[].{name: display_name, status: operator_connection_status.label}"}` answers only those two fields of every node. The HTTP API always answers in full. `describe_operation` answers an operation's output schema to write the expression against. An expression that does not fit the answer is refused with the answer's shape, never with the whole answer. A field that the answer does not have comes back as `null`; a second text beside the selection then names it and the fields that are there, so it is not mistaken for an empty value.
 
+### Is a fix installed?
+
+The platform's source is public at [github.com/onprem-ai/platform](https://github.com/onprem-ai/platform), with one Git tag per release, for example `v5.10.8`. A fix is installed when the tag of the running release contains the fix's commit: `git tag --contains <commit>` lists the tags that do.
+
+The control plane and each inference node run a release of their own, and a node can be older. Compare the one the fix belongs to:
+
+- Control plane: `control_plane_read`, operation `software_updates_status`, field `installed_version`.
+- Inference node: `inference_nodes_read`, operation `overview`, field `lifecycle_manager_version`. When it was installed: `inference_nodes_software_updates_read`, operation `history`.
+
 ## The command line
 
 The control plane's command line, `onprem-ai-ctl`, is installed with the control plane and runs from any machine that reaches it: copy it from the control plane's machine (`/usr/local/bin/onprem-ai-ctl`) to the machine you want to run it on.

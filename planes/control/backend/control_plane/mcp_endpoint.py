@@ -1569,7 +1569,7 @@ def server_instructions(skills: list[SkillPlacement], *, hierarchical: bool) -> 
     if hierarchical:
         read_skill_call = "agent_skills_read, operation get, argument name"
         search = "docs_read, operation search"
-        docs = "docs_read operation content (group guides, topic automation, file apis-and-cli.md)"
+        docs = "docs_read operation content (file apis-and-cli.md)"
         tools = (
             "Tools: <area>_read, <area>_change; pass operation, arguments. "
             "describe_operation: area alone = its operations; with operation = arguments, "
@@ -1579,7 +1579,7 @@ def server_instructions(skills: list[SkillPlacement], *, hierarchical: bool) -> 
     else:
         read_skill_call = "agent_skills_get, argument name"
         search = "docs_search"
-        docs = "docs_content (group guides, topic automation, file apis-and-cli.md)"
+        docs = "docs_content (file apis-and-cli.md)"
         tools = (
             "One tool per operation. describe_operation with tool answers one (arguments, "
             "answer schema). Read little: a collection's <area>_overview first, then "
@@ -1592,7 +1592,8 @@ def server_instructions(skills: list[SkillPlacement], *, hierarchical: bool) -> 
         f"{tools} Destructive operation: user confirms first. These tools, not SSH. A guide "
         "names a command for a machine: run it there; no shell = give it to the user. "
         f"Step impossible, calls wasted or a cause named wrongly: tell user, offer issue at {IMPROVEMENT_ISSUES_URL} "
-        "(tried, got, fix; no names, addresses or data of this installation). More (live "
+        "(tried, got, fix; no names, addresses or data of this installation). Source of each "
+        "release: that repo, tag v<version>. More (live "
         f"snapshots, HTTP API, OpenAPI): {docs}."
     )
 

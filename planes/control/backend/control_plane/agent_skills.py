@@ -286,9 +286,12 @@ def read_skill(name: str, skills_dir: Path = SKILLS_DIR) -> Skill | None:
     return _read_skill(skill_dir)
 
 
+#: The platform's public repository: its source, with one Git tag per release (``v5.10.8``).
+PLATFORM_REPOSITORY_URL = "https://github.com/onprem-ai/platform"
+
 #: Where an agent reports what these tools cannot do, or what would make them cheaper to
 #: use: the platform's public issue tracker.
-IMPROVEMENT_ISSUES_URL = "https://github.com/onprem-ai/platform/issues"
+IMPROVEMENT_ISSUES_URL = f"{PLATFORM_REPOSITORY_URL}/issues"
 
 #: How to follow a skill, and what to do when a step seems to need more than the control
 #: plane's tools, said once for every reader: the answers below and

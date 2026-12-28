@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from control_plane.agent_skills import list_skills
+from control_plane.agent_skills import PLATFORM_REPOSITORY_URL, list_skills
 from control_plane.llms_txt import llms_txt, website_documentation_url
 
 
@@ -50,6 +50,8 @@ async def test_llms_txt_is_open_and_names_the_address_and_release(control_plane_
     assert website < built_in, "without a key, the website documentation comes first"
     assert "Reading it needs the key" in text
     assert "Reading a skill needs the key" in text
+    assert "[Source code](https://github.com/onprem-ai/platform)" in text
+    assert "one Git tag per release (`v<version>`)" in text
 
 
 async def test_llms_txt_is_no_operation_of_the_api(control_plane_api: AsyncClient) -> None:
@@ -87,7 +89,9 @@ def test_without_a_host_the_text_names_paths_only() -> None:
 
     assert "Run `onprem-ai-ctl login <address>` once" in text
     assert " /mcp." in text
-    assert "https://" not in text.replace("https://www.onprem.ai/", "").replace("https://llmstxt.org", "")
+    for public_address in ("https://www.onprem.ai/", "https://llmstxt.org", PLATFORM_REPOSITORY_URL):
+        text = text.replace(public_address, "")
+    assert "https://" not in text
 
 
 def test_the_text_is_for_operating_the_control_plane_only() -> None:

@@ -23,6 +23,13 @@ name: machine-e2e
 #   proxy that inspects TLS and asks for a sign-in: a control plane and an
 #   inference node are installed with the three steps of the outbound proxy
 #   guide, download a model and an image, and update.
+# - on-rocky-linux-with-podman: the tree, like fresh-install, on a Rocky Linux
+#   10 virtual machine (KVM on the runner) with SELinux enforcing, firewalld on
+#   and Podman as the container engine: both planes are installed with the
+#   one-line install, keep working through a firewalld reload and a relabel of
+#   the machine, and update, and a broken release goes back; any SELinux denial
+#   fails it. The runner cannot be
+#   this machine: an Ubuntu runner has no SELinux to enforce.
 #
 # The publish workflow calls it twice for a candidate, both at the start of its
 # run: the two tests of the tree beside the builds and the upload, and
@@ -34,9 +41,9 @@ on:
   workflow_dispatch:
     inputs:
       way:
-        description: "Which way to run: all runs fresh-install and behind-an-outbound-proxy, and update-from-promoted-release when candidate is given"
+        description: "Which way to run: all runs fresh-install, behind-an-outbound-proxy and on-rocky-linux-with-podman, and update-from-promoted-release when candidate is given"
         type: choice
-        options: [all, fresh-install, behind-an-outbound-proxy, update-from-promoted-release]
+        options: [all, fresh-install, behind-an-outbound-proxy, on-rocky-linux-with-podman, update-from-promoted-release]
         default: all
       candidate:
         description: "update-from-promoted-release: the published release the release server must offer as the next step (for example 5.9.0-rc.1). The test never names it to the control plane: it fails when the offer is another release"
@@ -58,7 +65,7 @@ on:
   workflow_call:
     inputs:
       way:
-        description: "all (the two tests of the tree: fresh-install and behind-an-outbound-proxy), one of them, or update-from-promoted-release"
+        description: "all (the three tests of the tree: fresh-install, behind-an-outbound-proxy and on-rocky-linux-with-podman), one of them, or update-from-promoted-release"
         type: string
         required: true
       candidate:
@@ -92,7 +99,7 @@ on:
 
 permissions:
   contents: read
-  # The two tests of the tree cancel their run when they fail (their last step);
+  # The tests of the tree cancel their run when they fail (their last step);
   # called from the publish workflow, that is the publish run.
   actions: write
 
@@ -107,7 +114,7 @@ concurrency:
 
 jobs:
   # On main, a commit that changes nothing the test builds (a release's version
-  # bump, a docs change) is tested by the run of the commit before it: its two
+  # bump, a docs change) is tested by the run of the commit before it: its
   # tests of the tree are skipped, so its run never reads as a passed test.
   plan:
     runs-on: ubuntu-latest
@@ -232,6 +239,70 @@ jobs:
             >"$RUNNER_TEMP/free-disk-space.log" 2>&1 &
       - name: Install and update both planes on two machines behind a proxy
         run: release/e2e/run-machine-e2e.sh behind-an-outbound-proxy
+      - name: The disk as the run ends, and the background removal's record
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/free-disk-space.log" || true
+          df -h / | tail -1
+      - name: Cancel the run when this job fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "::error::This job failed, so the candidate cannot be published; the other jobs of this run are cancelled. This job's log names the cause."
+          gh run cancel "${{ github.run_id }}"
+
+  # The tree on a Rocky Linux 10 machine with Podman, SELinux enforcing and
+  # firewalld (release/e2e/rocky-linux/): a virtual machine on the runner,
+  # because SELinux cannot be enforced on an Ubuntu runner or in a container.
+  # A job of its own beside fresh-install, so a release waits for the slowest
+  # of them, not for their sum.
+  on-rocky-linux-with-podman:
+    needs: [plan]
+    if: (inputs.way == '' || inputs.way == 'all' || inputs.way == 'on-rocky-linux-with-podman') && needs.plan.outputs.test == 'true'
+    runs-on: ubuntu-24.04
+    # As for fresh-install; the machine starts and is prepared while the two
+    # releases build.
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: planes/inference/lifecycle-manager/go.mod
+          cache: true
+          cache-dependency-path: |
+            planes/inference/lifecycle-manager/go.sum
+            planes/inference/container-admission-control/go.sum
+            contracts/gen/go/go.sum
+            contracts/transport/go/go.sum
+            planes/control/ctl/go.sum
+      # The Rocky Linux image, pinned in release/e2e/rocky-linux/steps.sh by its
+      # digest, which the run checks before it uses the file.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/onprem-ai-e2e
+          key: rocky-linux-image-${{ hashFiles('release/e2e/rocky-linux/steps.sh') }}
+          restore-keys: rocky-linux-image-
+      # The machine's disk holds the images a second time, beside the runner's:
+      # the same room as fresh-install, made the same way.
+      - name: Free disk space for the machine, in the background
+        run: |
+          set -euo pipefail
+          df -h / | tail -1
+          nohup sh -c 'sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; echo "removed, exit $?, at $(date -u +%T)"' \
+            >"$RUNNER_TEMP/free-disk-space.log" 2>&1 &
+      # GitHub's Linux runners offer KVM; the runner's user reaches it once the
+      # device is open to it.
+      - name: Give the run KVM
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: Install and update both planes on Rocky Linux with Podman and SELinux enforcing
+        run: release/e2e/run-machine-e2e.sh on-rocky-linux-with-podman
       - name: The disk as the run ends, and the background removal's record
         if: always()
         run: |

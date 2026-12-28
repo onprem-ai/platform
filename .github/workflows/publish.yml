@@ -835,7 +835,9 @@ jobs:
   # with the one-line installer and updated between builds of the tree, without
   # and with a change to the programs the inference node runs as root
   # (machine-e2e.yml, the way fresh-install), and the same tree on two machines
-  # behind an outbound proxy (the way behind-an-outbound-proxy). They run beside
+  # behind an outbound proxy (the way behind-an-outbound-proxy) and on a Rocky
+  # Linux machine with Podman and SELinux enforcing (the way
+  # on-rocky-linux-with-podman). They run beside
   # the upload (see upload.needs).
   #
   # Main runs the same test on every commit, and the test builds its own
@@ -868,7 +870,7 @@ jobs:
           set -euo pipefail
           release/e2e/machine-e2e-reuse.sh find "${{ needs.context.outputs.revision }}" 60 | tee find.log
           tail -n 1 find.log >>"$GITHUB_OUTPUT"
-          { echo "### Machine e2e (fresh-install, behind-an-outbound-proxy)"; echo; grep -v '^reused=' find.log; } >>"$GITHUB_STEP_SUMMARY"
+          { echo "### Machine e2e (fresh-install, behind-an-outbound-proxy, on-rocky-linux-with-podman)"; echo; grep -v '^reused=' find.log; } >>"$GITHUB_STEP_SUMMARY"
       # The first failed job decides the run: a candidate is published only when
       # every job passes, so the other jobs are cancelled rather than left running
       # to a result nobody can use. GitHub Actions has no run-wide fail-fast (a

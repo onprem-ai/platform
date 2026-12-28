@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # When a machine e2e run of one commit also tests another.
 #
-# The machine e2e tests of the tree (run-machine-e2e.sh fresh-install and
-# behind-an-outbound-proxy) never install the
+# The machine e2e tests of the tree (run-machine-e2e.sh fresh-install,
+# behind-an-outbound-proxy and on-rocky-linux-with-podman) never install the
 # tree's own version: they copy the tree, write their test releases' versions
 # (9.9.0-rc.1 to rc.4) into exactly the lines a release bump writes, and build
 # those. Two commits whose trees differ only in those version lines, in docs/, in
@@ -77,13 +77,13 @@ runs_of() {
     --jq '.workflow_runs | sort_by(.created_at) | reverse | .[] | "\(.id) \(.status) \(.conclusion // "none")"'
 }
 
-# The conclusion of one run's two tests of the tree, as one word: "success" when
-# both passed, "failure" when one failed, otherwise the conclusion that says why
+# The conclusion of one run's tests of the tree, as one word: "success" when
+# all passed, "failure" when one failed, otherwise the conclusion that says why
 # the tree was not tested ("skipped" for a commit the run's plan found to change
 # nothing the tests build, "none" for a run without one of the jobs).
 tree_tests_of() {
   gh api "repos/$GH_REPO/actions/runs/$1/jobs?per_page=50" \
-    --jq '[.jobs as $jobs | ("fresh-install", "behind-an-outbound-proxy") as $name
+    --jq '[.jobs as $jobs | ("fresh-install", "behind-an-outbound-proxy", "on-rocky-linux-with-podman") as $name
            | [$jobs[] | select(.name == $name)][0].conclusion // "none"]
           | if all(.[]; . == "success") then "success"
             elif any(.[]; . == "failure" or . == "timed_out") then "failure"

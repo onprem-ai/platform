@@ -102,6 +102,16 @@ asks for a sign-in, with nothing but the steps of
 `docs/guides/certificates-and-network/outbound-proxy.md`. It fails when a connection
 goes past the proxy or a log shows the proxy's password.
 
+A third runs beside them: `on-rocky-linux-with-podman`. It takes install, update and a
+broken release that goes back on a Rocky Linux 10 virtual machine with SELinux enforcing, firewalld on and Podman as
+the container engine, and in between reloads firewalld and relabels the machine
+(`restorecon -R -F`) with every container restarted. It fails on any SELinux denial
+other than the known `nnp_transition` messages
+(`docs/learnings/261120-selinux-nnp-transition-noise-control-plane-keeper.md`). It
+tests against the real `semanage`, `systemctl`, firewalld and Podman of a current Rocky
+Linux, which the unit tests do not replay: they keep only the answers a healthy machine
+never gives.
+
 ## The database update gives way to the control plane that serves
 
 The new release's init step changes the database while the previous release still

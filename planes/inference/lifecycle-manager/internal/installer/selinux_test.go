@@ -84,19 +84,6 @@ func TestLabelCachedFileSetDirectoryDockerWithoutEnforcementChangesNothing(t *te
 	}
 }
 
-func TestLabelCachedFileSetDirectoryPodmanEnforcesWhenDockerCannotAnswer(t *testing.T) {
-	runner := newFakeRunner()
-	runner.dockerInfoFails = true
-	runner.podmanPresent = true
-	install, layout, _, _ := newSELinuxInstaller(t, runner, true)
-	if err := install.LabelCachedFileSetDirectory(context.Background(), testWeightsDirectory(layout), false, "the install"); err != nil {
-		t.Fatal(err)
-	}
-	if len(runner.callsMatching("semanage fcontext -a")) != 1 || len(runner.callsMatching("restorecon")) != 1 {
-		t.Fatalf("Podman enforces always, the rule and the relabel must follow: %v", runner.calls)
-	}
-}
-
 // TestLabelCachedFileSetDirectoryStopsWhenDockerDoesNotAnswer: a Docker that
 // is installed but not running (Fedora installs moby-engine without starting
 // it) is exactly the enforcing machine the label is for, so the install stops

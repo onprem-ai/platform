@@ -37,6 +37,7 @@ GATES=(
   "go-version|$REPO_ROOT|go git|./dev/check-go-version.sh|the Go version in every place that names it, and on this machine"
   "go-test|$REPO_ROOT|go|./dev/go-test.sh|go test -race over every Go module"
   "go-quality|$REPO_ROOT|go|./dev/go-quality.sh|golangci-lint, gofmt, em dash, govulncheck"
+  "python-dependencies|$REPO_ROOT|python3 git|python3 -m unittest discover -s dev -p test_python_dependencies.py && python3 dev/check_python_dependencies.py|direct Python dependencies have a use in their project"
   "backend-pyright|$BACKEND|uv jq|bash pyright-gate.sh|pyright against its baseline"
   "backend-invented-values|$BACKEND|uv|uv run --frozen --no-sync python dev/no_invented_values.py|the no-invented-values AST check"
   "backend-typed-query-results|$BACKEND|uv|uv run --frozen --no-sync python dev/typed_query_results.py|SQL results read through typed accessors, never as bare Rows"

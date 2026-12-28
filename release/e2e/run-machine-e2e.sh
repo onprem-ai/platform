@@ -334,13 +334,17 @@ wait_until() {
   printf '    %s s for %s\n' "$((SECONDS - started))" "$description"
 }
 
-# On the release, and through the port for inference nodes.
+# On the release, and through the port for inference nodes; all of it from one answer.
 node_connected_on() {
-  [[ "$(node_field connection_status)" == connected && "$(node_field lifecycle_manager_version)" == "$1" &&
-    "$(node_field management_connection | jq -r .endpoint)" == *":$NODE_CONNECT_PORT" ]]
+  api "$CONTROL_PLANE_URL/api/v1/inference-nodes/list" |
+    jq -e --arg release "$1" --arg port ":$NODE_CONNECT_PORT" '.inference_nodes[0] | .connection_status == "connected" and
+      .lifecycle_manager_version == $release and (.management_connection.endpoint // "" | endswith($port))' >/dev/null
 }
 # A request without a key is refused with 401: the API answers on its port.
-api_answers() { [[ "$(curl -sSk --max-time 20 -o /dev/null -w '%{http_code}' "${CONTROL_PLANE_URL%:*}:$API_PORT/v1/models")" == 401 ]]; }
+api_answers() {
+  local status
+  status="$(curl -sSk --max-time 20 -o /dev/null -w '%{http_code}' "${CONTROL_PLANE_URL%:*}:$API_PORT/v1/models")" && [[ "$status" == 401 ]]
+}
 
 compose_on_machine() {
   sudo docker compose --project-name onprem-ai-control-plane --project-directory "$DATA_DIRECTORY" --file "$INSTALL_DIRECTORY/compose.yaml" --env-file "$DATA_DIRECTORY/config.generated.env" "$@"

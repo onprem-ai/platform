@@ -167,7 +167,7 @@ not_trusted() {
 }
 # trust_machine_certificate_authorities: the machine's own certificate
 # authorities, read by the rules the planes apply
-# (docs/proposals/trusted-certificate-authorities-per-machine.md): a .pem or .crt
+# (docs/architecture/certificate-management.md): a .pem or .crt
 # file, not a link, that group and others cannot write, owned by the folder's
 # owner, at most 1 MiB, holding PEM certificates that parse, in a folder group
 # and others cannot write (a link to the folder is followed, as the planes do).

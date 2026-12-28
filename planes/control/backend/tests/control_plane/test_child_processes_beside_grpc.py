@@ -1,4 +1,4 @@
-"""Children started beside gRPC streams start their program, always (issue #39).
+"""Children started beside gRPC streams start their program, always.
 
 The backend runs on uvloop, which starts a child with fork(); gRPC's fork support then
 restarted gRPC's threads in the copy, and about 1 copy in 150 died there. The test runs

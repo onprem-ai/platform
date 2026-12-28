@@ -103,7 +103,7 @@ func runUpdateCommand(ctx context.Context, args []string, environment controlPla
 	// downloads, explicitly through the HTTP transport, never by accident of
 	// the shell's HTTPS_PROXY: sudo drops that variable, so an update that
 	// read the shell would go direct where the install went through the
-	// proxy (issue #348).
+	// proxy.
 	outboundProxy, err := controlplane.ResolveOutboundProxy(saved, layout.EnvironmentFile())
 	if err != nil {
 		return machineResult(err, "onprem-ai-ctl update", environment, stderr)
@@ -276,7 +276,7 @@ func runUpdateJob(ctx context.Context, environment controlPlaneEnvironmentValues
 	environment.machine.engine = containerEngineOf(environment.machine.layout, false)
 	// The container-admission-control mounts the shared trust bundle the
 	// compose stack's writer published and points SSL_CERT_FILE at it, which
-	// this process and the docker command line it starts read (issue #350).
+	// this process and the docker command line it starts read.
 	// A bundle that is not there stops the job before any connection, with
 	// the reason, instead of every download failing on its certificate.
 	if refusal := updateJobTrustBundleRefusal(getenv("SSL_CERT_FILE")); refusal != nil {
@@ -291,7 +291,7 @@ func runUpdateJob(ctx context.Context, environment controlPlaneEnvironmentValues
 	// The proxy the install saved in the install directory's .env carries
 	// this job's own downloads, the way the install's and the update's did:
 	// read from the mounted file, never from the container's environment by
-	// accident (issue #348).
+	// accident.
 	saved, err := environment.machine.machine.ReadEnvironment(environment.machine.layout.EnvironmentFile())
 	if err != nil {
 		return machineResult(err, "onprem-ai-ctl update", environment, stderr)

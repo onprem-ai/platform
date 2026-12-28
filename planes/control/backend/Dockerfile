@@ -1,6 +1,6 @@
 # The control plane's production image. The compose file runs it twice: once
 # as the init step (`python -m control_plane.initialize`: the database
-# migrations, once, before anything else starts; issue #19) and once as the
+# migrations, once, before anything else starts) and once as the
 # control plane itself (the CMD below). One image, so the migrations the init
 # step applies are always the ones the control plane was built with.
 #
@@ -85,7 +85,7 @@ COPY planes/control/backend/migrations ./migrations
 # page, the docs API and the agents read (control_plane/docs_content.py,
 # PUBLISHED_GROUPS). No other folder of docs/ is copied: architecture, proposals and
 # learnings are for the platform's developers, and Dockerfile.dockerignore keeps them
-# out of the build altogether (docs/proposals/documentation-layout.md).
+# out of the build altogether (docs/README.md).
 COPY docs/guides ./docs/guides
 COPY docs/concepts ./docs/concepts
 COPY docs/reference ./docs/reference
@@ -119,7 +119,7 @@ ENV PATH="/opt/venv/bin:$PATH"
 # (test_python_base_images.py).
 #
 # git: the control plane fetches git model catalogs with the git program, in a child
-# process (control_plane/catalog_git.py, docs/proposals/catalogs.md), with the
+# process (control_plane/catalog_git.py, docs/architecture/catalogs.md), with the
 # libraries Alpine's package names for it.
 RUN apk upgrade --no-cache \
     && apk add --no-cache git git-init-template \
@@ -149,7 +149,7 @@ ENV BUILT_IN_DOCUMENTATION_DIR=/workspace/docs
 # Every TLS client in the container trusts one file: the shared bundle the
 # one-shot trusted-certificate-authorities-bundle-writer service publishes
 # before this container starts (the base image's roots plus the operator's own
-# certificate authorities, issue #350). Image variables, not an entrypoint, so
+# certificate authorities). Image variables, not an entrypoint, so
 # docker compose exec and docker compose run read the same trust; the compose
 # file mounts the bundle volume read-only at this path.
 ENV SSL_CERT_FILE=/var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem \

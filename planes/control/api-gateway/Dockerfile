@@ -104,7 +104,7 @@ WORKDIR /workspace
 # Every TLS client in the container trusts one file: the shared bundle the
 # one-shot trusted-certificate-authorities-bundle-writer service publishes
 # before this container starts (the base image's roots plus the operator's own
-# certificate authorities, issue #350). Image variables, not an entrypoint, so
+# certificate authorities). Image variables, not an entrypoint, so
 # docker compose exec and docker compose run read the same trust; the compose
 # file mounts the bundle volume read-only at this path.
 ENV SSL_CERT_FILE=/var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem \

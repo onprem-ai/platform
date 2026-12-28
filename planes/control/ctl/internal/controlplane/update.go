@@ -381,7 +381,7 @@ func (u *Updater) carryOut(ctx context.Context) error {
 	}
 	u.status(PhaseDownloading, "", fmt.Sprintf("Downloading the images of %s; the control plane keeps serving.", release.Name))
 	if err := u.Stack.PullImages(ctx, next, u.logWriter()); err != nil {
-		// The same diagnosis as the install's (issue #348), classified from
+		// The same diagnosis as the install's, classified from
 		// the engine's own answer with the two proxy settings read only now,
 		// after the failure; its message goes into the update's status, which
 		// the Configuration page shows.

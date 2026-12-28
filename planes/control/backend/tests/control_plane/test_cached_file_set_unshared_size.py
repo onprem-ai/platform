@@ -1,5 +1,4 @@
-"""The unshared size of a cached file set as the control plane records it (issue #437,
-C5): the node's value when it measured one, NULL from a node that does not, never 0."""
+"""The unshared size of a cached file set as the control plane records it: the node's value when it measured one, NULL from a node that does not, never 0."""
 
 import uuid
 from datetime import UTC, datetime

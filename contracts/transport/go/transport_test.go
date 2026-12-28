@@ -182,7 +182,7 @@ func TestThroughAForwardProxy(t *testing.T) {
 	exchange(t, client, server, 64*1024)
 }
 
-// The R2 case: a TLS inspection proxy that ends the outer TLS with its own
+// A TLS inspection proxy that ends the outer TLS with its own
 // certificate authority (which the machine trusts) and speaks HTTP/1.1. The
 // connection works, the node is still authenticated end to end, and the
 // proxy reads nothing of what the connection carries.

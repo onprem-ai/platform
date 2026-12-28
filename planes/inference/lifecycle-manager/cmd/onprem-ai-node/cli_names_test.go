@@ -1,7 +1,7 @@
 // The commands and flags the CLI names change brought: stop and start,
 // remove-data's --keep-model-weights refusal, connect --dry-run, uninstall
 // --json, the refusal of run's diagnostics address flags, and the refusal of every removed
-// flag and command with its replacement (docs/proposals/cli-names.md).
+// flag and command with its replacement (docs/architecture/installation.md).
 package main
 
 import (

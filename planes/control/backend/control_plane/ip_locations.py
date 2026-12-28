@@ -1,4 +1,4 @@
-"""Where each machine is, for the Locations page (docs/proposals/locations.md).
+"""Where each machine is, for the Locations page (docs/architecture/data-architecture.md).
 
 The license server provides IP geolocation: ``POST /v1/network/get-address-locations``
 answers a location, or a reason why there is none, for up to 100 addresses. Which

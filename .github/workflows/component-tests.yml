@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Which suites this change needs (dev/ci-changed-areas.sh, issue #465): a pull
+  # Which suites this change needs (dev/ci-changed-areas.sh): a pull
   # request runs the suites of the planes it changed, so a change to one plane
   # waits for that plane's suites only. A push to main and a manual run run every
   # suite, so main's badges and coverage always describe the whole repository.
@@ -49,6 +49,19 @@ jobs:
           else
             dev/ci-changed-areas.sh --all | tee -a "$GITHUB_OUTPUT"
           fi
+
+  python-dependencies:
+    name: Direct Python dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s dev -p test_python_dependencies.py
+      - run: python dev/check_python_dependencies.py
 
   # The backend's static checks, beside its test shards.
   control-plane-backend-checks:
@@ -383,11 +396,7 @@ jobs:
           minColorRange: 50
           maxColorRange: 100
 
-  # The inference node's tests and its quality scanners run as parallel
-  # jobs: the scanners used to run sequentially after the race suite inside
-  # one job, costing the longer of the two as pure tail (2m23s on the last
-  # measured run). Same steps, same rules, same failure semantics -- a
-  # failing step fails its job either way -- just beside each other.
+  # Run the race suite and quality scanners in parallel. Both must pass.
   inference-node-lifecycle-manager:
     name: Inference node tests (shard ${{ matrix.shard }} of 4)
     needs: [changes]

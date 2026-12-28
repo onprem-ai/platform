@@ -1,4 +1,4 @@
-"""Issue #3: a deploy wrote the replica row before its inference service row.
+"""A deploy wrote the replica row before its inference service row.
 
 Neither table declares a SQLAlchemy relationship, so the unit of work inserts the two rows
 in the order they were added rather than in dependency order. PostgreSQL rejects that with

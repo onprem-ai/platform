@@ -216,7 +216,7 @@ async def test_an_unroutable_model_name_keeps_the_refusal_reason(client) -> None
     # Nothing was swallowed at the HTTP boundary: the client sees the registry's own reason.
     assert "no routable replica serves 'qwen-72b'" in error["message"]
     # A back-off hint, so clients that retry at once do not turn the moment into a
-    # retry storm (issue 95).
+    # retry storm.
     assert response.headers["retry-after"] == "5"
 
 

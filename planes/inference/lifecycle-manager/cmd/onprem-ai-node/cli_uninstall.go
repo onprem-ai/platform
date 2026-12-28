@@ -334,7 +334,7 @@ func (r *uninstallRun) execute() (int, error) {
 		}
 	}
 	// The install of a machine whose runtime enforces SELinux on containers
-	// recorded a label rule for the weights directory (L6); a rule naming a
+	// recorded a label rule for the weights directory; a rule naming a
 	// directory this machine no longer runs a node on must not outlive the
 	// node. The default directory is offered even when the operator moved the
 	// weights: the install added the rule for it, and a rule that is not

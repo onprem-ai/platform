@@ -1,6 +1,6 @@
 // The run loop never gives up: an attempt that times out is retried like
 // every other failure, and a loop that ends without being told to is
-// reported and started again (issue 185).
+// reported and started again.
 
 package inferenceapitunnel
 

@@ -92,7 +92,7 @@ TABLE_PURPOSES: dict[str, str] = {
     "observed_inference_service_replica_events": "a replica event a node reported",
     "observed_inference_gateway_routes": (
         "one API gateway's acknowledgement of one replica's route, as its node reported "
-        "it (approved 2026-10-25, multiple API gateways, #209)"
+        "it"
     ),
     "deployment_plans": "the index of a deployment plan held in object storage",
     "deployment_plan_files": "one file of a deployment plan: path, size, digest",

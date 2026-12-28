@@ -247,7 +247,7 @@ diagnose() {
   exit {{.ExitCode}} at {{.End}}: {{.Output}}{{end}}{{end}}{{end}}' >&2 2>&1 || true
   done
   # Each container's configuration hash and creation time: a container the
-  # keeper's start recreated after an update has a new one (#386).
+  # keeper's start recreated after an update has a new one.
   printf '\n---- containers: created, configuration hash ----\n' >&2
   sudo docker ps --all --filter label=com.docker.compose.project=onprem-ai-control-plane \
     --format '{{.Names}} {{.CreatedAt}} {{.Label "com.docker.compose.config-hash"}}' >&2 2>&1 || true
@@ -1293,7 +1293,7 @@ sudo ip link set machine-e2e0 up
 certificate_names_extra() { certificate_names "$lan_address" | grep -qF "IP Address:$extra_address"; }
 wait_until 120 "the certificate to name the address $extra_address added at runtime" certificate_names_extra
 # The new certificates end the node's stream once: the node notices after its
-# missed heartbeats and connects again (issue #425). The step shows what the
+# missed heartbeats and connects again. The step shows what the
 # node's own log says of that window and waits until it is connected again.
 address_added_at="$(date -u -d '-150 seconds' '+%Y-%m-%d %H:%M:%S')"
 sudo journalctl -u onprem-ai-inference-node --since "$address_added_at" --utc --no-pager -o cat |

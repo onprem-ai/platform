@@ -162,8 +162,7 @@ func stubPreviousProcessLog(t *testing.T, text string, err error) {
 	t.Cleanup(func() { readJournalForProcess = previous })
 }
 
-// TestARefusedLogReadIsStatedInTheMessage is #349 G1: the message promised
-// the dead process's lines whether or not they could be read. A refused read
+// TestARefusedLogReadIsStatedInTheMessage checks the log read. A refused read
 // is stated with its reason and the fix, and the package holds no
 // log_tail.txt that the message does not mention.
 func TestARefusedLogReadIsStatedInTheMessage(t *testing.T) {

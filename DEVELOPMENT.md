@@ -48,6 +48,19 @@ How CI spends its time (issue #465):
   that run while it runs, and tests the tree itself only when no run of main
   did.
 
+## Tests
+
+Before adding a test, ask **which mistake in the system would make it fail?**
+Exercise the operation and check what its caller observes. A test that repeats
+a constant, searches for a spelling in the implementation or fixes a guide's
+position cannot tell whether the operation works.
+
+Git history records removals. A deleted route, class or field needs no test
+that it stays absent. Keep tests for current requirements such as a migration
+dropping a column, a path that must work through a privacy filter, or a guide
+that must list every secret the service reads. An independent inventory of
+permissions, tables or metrics makes a contract change a deliberate decision.
+
 ## Cross-language
 
 | Tool | What it catches | Gate | Goal |
@@ -185,9 +198,10 @@ no completion signal. Polling gaps and subprocess lifetime fixtures must not
 be used as success conditions; no assertion may rely on them having given a
 goroutine "enough time".
 
-The implemented boundaries, lifecycle contracts, the classified inventory of
-every remaining wait, and the audit findings are in
-[`docs/proposals/deterministic-go-code-and-tests.md`](docs/proposals/deterministic-go-code-and-tests.md).
+A component that starts a goroutine owns its shutdown and joins it before
+returning from teardown. Give tests a way to observe readiness, completion
+and cancellation at the boundary where the work happens. Drive a timer
+through its clock and wait for the work triggered by that tick to finish.
 
 ## Control plane images
 
@@ -203,7 +217,15 @@ every remaining wait, and the audit findings are in
 | pyright (standard mode) | Type errors: missing attributes, Optional misuse, wrong arguments | `pyright-gate.sh`, CI (before pytest) | 0 errors (hard gate, baseline 0); the gate fails on a toolchain that cannot run (no uv, no error count in pyright's output) instead of counting it as zero |
 | pytest | Behavioral: every route, every path | CI | All pass (875+) |
 | ruff | Style, banned imports | CI (API gateway; backend adoption pending) | 0 findings |
+| `dev/check_python_dependencies.py` | A direct requirement with no import in the owning Python project and no documented indirect use | `dev/gates.sh python-dependencies` and CI | 0 unused requirements |
 | pip-audit | Known CVEs and malware in the hash-pinned Python dependencies (backend, API gateway); the Python half of the supply-chain policy in SECURITY.md, beside govulncheck for Go | CI | 0 findings |
+
+The dependency check covers every `pyproject.toml` in the repository. It
+checks imports per project and keeps test-only imports out of runtime
+requirements. If a distribution has another import name, add the mapping
+to `IMPORTS`. For plugins, command-line tools and drivers selected by a
+connection string, record the consumer in that project's runtime or
+development list in the check.
 
 Run locally with `dev/gates.sh backend-pyright backend-pytest`: it first brings each Python project's environment to its lockfile (`uv sync --frozen`, which also reinstalls the project when a release changed its version), then runs the gate with `uv run --frozen --no-sync`.
 

@@ -1,4 +1,4 @@
-"""The error report reads made for agents (docs/proposals/mcp-and-api-reads.md, R3).
+"""The error report reads made for agents.
 
 ``overview`` answers "what is failing": one row per failure, however many reports it
 wrote. ``search`` answers the single reports in short rows. Both read the same rows with

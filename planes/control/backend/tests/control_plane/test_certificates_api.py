@@ -659,7 +659,7 @@ async def test_an_operator_cannot_set_the_minimum_tls_version(harness) -> None:
 
 
 
-# -- the operator's own trusted certificate authorities (issue #350, decision E11) ---
+# -- the operator's own trusted certificate authorities ---
 
 
 @pytest.fixture
@@ -669,7 +669,7 @@ async def error_report_store(
     """The error report machinery as the lifespan configures it, on this test's own
     SQLite database and scratch under the test's temporary directory: the reports
     the start writes for the folder's unusable files land where every other report
-    lands (decision E7), so a test that reads the certificates list can assert what
+    lands, so a test that reads the certificates list can assert what
     an operator reads in the report list, and that reading the list writes none."""
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "scratch"))
     engine, sessions = await create_sqlite_sessions(tmp_path / "error-reports.sqlite")
@@ -755,9 +755,9 @@ async def test_a_file_added_after_the_start_shows_added_since_start(
     harness, tmp_path, monkeypatch
 ) -> None:
     """The part compares the folder with the set this control-plane backend instance
-    loaded at start, per certificate and never per file name (decision E11): a file
+    loaded at start, per certificate and never per file name: a file
     copied in after the start is in the folder but not yet trusted, and the view
-    says the restart that applies it (decision C6)."""
+    says the restart that applies it."""
     browser, _sessions, _application = harness
     folder = _trust_folder(tmp_path, monkeypatch)
     operator = OperatorCertificateAuthority()
@@ -794,7 +794,7 @@ async def test_a_file_removed_after_the_start_shows_removed_since_start(
     harness, tmp_path, monkeypatch
 ) -> None:
     """A file deleted after the start leaves its certificate still trusted by this
-    instance (decision C6): the entry keeps the certificate's facts and says the
+    instance: the entry keeps the certificate's facts and says the
     restart that stops trusting it."""
     browser, _sessions, _application = harness
     folder = _trust_folder(tmp_path, monkeypatch)
@@ -824,7 +824,7 @@ async def test_a_file_removed_after_the_start_shows_removed_since_start(
 async def test_a_file_replaced_under_the_same_name_shows_both_certificates(
     harness, tmp_path, monkeypatch
 ) -> None:
-    """A replacement counts as both a removal and an addition (decision E11): the
+    """A replacement counts as both a removal and an addition: the
     comparison reads the certificates' fingerprints, never the file name, so the
     entry for the certificate the folder holds now comes first and the one this
     instance still trusts follows it."""
@@ -882,7 +882,7 @@ async def test_a_file_holding_two_certificates_shows_two_entries_with_positions(
 async def test_an_expired_certificate_and_a_leaf_are_shown_as_what_they_are(
     harness, tmp_path, monkeypatch
 ) -> None:
-    """The facts the card shows are the certificate's own (decision E11): an
+    """The facts the card shows are the certificate's own: an
     authority past its expiry carries expired, a leaf certificate -- trusted like
     an authority when the operator puts it in the folder -- is shown with
     is_certificate_authority false, and so is one that states no basicConstraints
@@ -929,7 +929,7 @@ async def test_an_unusable_file_carries_the_report_the_start_wrote(
     harness, tmp_path, monkeypatch, error_report_store
 ) -> None:
     """A file the control plane cannot use is linked to the report the start wrote
-    for it (decisions E7 and E11), and it is no certificate change: the good file
+    for it, and it is no certificate change: the good file
     next to it stays the loaded set, and no restart is asked for."""
     browser, _sessions, _application = harness
     folder = _trust_folder(tmp_path, monkeypatch)
@@ -964,9 +964,9 @@ async def test_an_unusable_file_carries_the_report_the_start_wrote(
 async def test_reading_the_list_writes_no_error_report_and_nothing_audited(
     harness, tmp_path, monkeypatch, error_report_store
 ) -> None:
-    """Reading the route writes nothing (decision E11): no error report, no audit
+    """Reading the route writes nothing: no error report, no audit
     entry. A problem that appeared after the start shows with its reason and no
-    report id, because the next start reports it (decision E7)."""
+    report id, because the next start reports it."""
     browser, sessions, _application = harness
     folder = _trust_folder(tmp_path, monkeypatch)
     operator = OperatorCertificateAuthority()
@@ -995,7 +995,7 @@ async def test_a_control_plane_without_the_folder_shows_it_absent_with_empty_lis
 ) -> None:
     """A control plane the folder is not mounted into, a development stack or a
     mount problem, shows the folder absent, never as an empty one: no certificate,
-    no unusable file, and no restart asked for (decision E11)."""
+    no unusable file, and no restart asked for."""
     browser, _sessions, _application = harness
     monkeypatch.setattr(
         settings, "trusted_certificate_authorities_directory", str(tmp_path / "absent")

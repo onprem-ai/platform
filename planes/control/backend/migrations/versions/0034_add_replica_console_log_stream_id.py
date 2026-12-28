@@ -2,7 +2,7 @@
 
 The node mints one console log stream per inference service replica
 deployment run and names it on the replica's status
-(docs/proposals/console-log-streaming.md); the row carries the id to the
+(contracts/management.md); the row carries the id to the
 inventory, where the console log panel binds it. Empty when no stream
 exists -- a direct-process replica, an adopted one, a node without the
 console log seams wired.

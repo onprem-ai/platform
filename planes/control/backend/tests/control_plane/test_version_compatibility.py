@@ -1,5 +1,5 @@
 """Version compatibility between inference nodes and the control plane, by major version
-(docs/architecture/inference-mesh-connectivity.md, Version compatibility; issue #97).
+(docs/architecture/inference-mesh-connectivity.md, Version compatibility).
 
 Pinned here, end to end through the real registry, the real desired-state builder and
 the node list the Servers page reads:

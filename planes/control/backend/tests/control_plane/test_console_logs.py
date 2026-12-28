@@ -1,4 +1,4 @@
-"""The console log stream on the control plane (docs/proposals/console-log-streaming.md).
+"""The console log stream on the control plane (contracts/management.md).
 
 The whole substrate: the one record shape, the registry row, the replay window, the
 notification bus, the ingest seam, and the Socket.IO channel with its per-stream rooms.
@@ -635,10 +635,6 @@ async def test_a_chunk_naming_another_node_raises_with_the_complete_reason(
 # ======================================================================
 
 
-def test_the_channel_is_named_for_what_it_carries() -> None:
-    assert CONSOLE_LOG_STREAM_CHANNEL == "console_log_stream"
-
-
 class _ServerDouble:
     def __init__(self) -> None:
         self.enter_room = AsyncMock()
@@ -771,12 +767,12 @@ async def test_the_subscribe_event_hands_the_named_stream_to_the_channel(
 
     await socketio_module.subscribe(
         "socket-1",
-        CONSOLE_LOG_STREAM_CHANNEL,
+        "console_log_stream",
         {"console_log_stream_id": str(stream_id)},
     )
     await socketio_module.unsubscribe(
         "socket-1",
-        CONSOLE_LOG_STREAM_CHANNEL,
+        "console_log_stream",
         {"console_log_stream_id": str(stream_id)},
     )
 

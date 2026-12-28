@@ -679,7 +679,7 @@ async def test_storing_a_held_plan_again_writes_nothing(catalog) -> None:
 # Update deliberately when a catalog profile or a render rule changes.
 #: Every error the deploy profile checker reports for a shipped profile, by the rule
 #: that reports it, with its reason. A shipped profile renders and deploys whatever the
-#: checker finds (#186); the fixtures hold no error the list does not name.
+#: checker finds; the fixtures hold no error the list does not name.
 EXPECTED_SHIPPED_ERRORS: dict[str, set[str]] = {}
 
 
@@ -698,7 +698,7 @@ async def test_every_shipped_deploy_profile_renders_a_plan_or_is_refused_by_name
     The fixtures are imported the way startup does, every profile is loaded from
     the index and the object store, rendered onto the GPU count it is qualified on, and
     stored: every one becomes a stored plan whose compose file names those GPUs, since
-    nothing the checker finds stops a render (#186). The checker's errors are pinned:
+    nothing the checker finds stops a render. The checker's errors are pinned:
     a shipped profile has exactly the errors ``EXPECTED_SHIPPED_ERRORS`` names.
     """
     from control_plane.catalog import DeployProfileError, DeployProfileNotFoundError
@@ -762,7 +762,7 @@ async def test_every_shipped_deploy_profile_renders_a_plan_or_is_refused_by_name
     )
 
 
-# -- the engine's memory share (#101) ----------------------------------------------------
+# -- the engine's memory share ----------------------------------------------------
 
 
 def _engine_command(plan) -> list[str]:

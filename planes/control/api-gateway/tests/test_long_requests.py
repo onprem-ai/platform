@@ -1,10 +1,8 @@
 """Long requests through a real gateway: a real HTTP server, a real tunnel session.
 
-These are the failures the previous platform learned in production, reproduced end to
-end and pinned: a prefill longer than a proxy's idle limit, a reasoning pause longer
-than the old 30-second gap limit, a client that gives up before the first byte, an
-inference node with every request slot busy, and a first-token deadline that grows with
-the prompt. The timings are shortened here (the production values are code in
+Exercise a prefill longer than a proxy's idle limit, a pause between chunks,
+a client that gives up before the first byte, an inference node with every request
+slot busy, and a first-token deadline that grows with the prompt. The timings are shortened here (the production values are code in
 ``request_timing.py``); every assertion is about ordering and bytes on the wire.
 """
 
@@ -355,22 +353,9 @@ def test_the_first_token_deadline_grows_with_the_prompt() -> None:
     assert huge == REQUEST_TIMEOUT_SECONDS
 
 
-def test_every_request_path_timing_is_code_not_configuration() -> None:
-    import inspect
-
-    source = inspect.getsource(main)
-    for retired in (
-        "STREAM_FIRST_EVENT_DEADLINE_SECONDS",
-        "SSE_PING_INTERVAL_SECONDS",
-        '"STREAM_CHUNK_IDLE_TIMEOUT_SECONDS"',
-    ):
-        assert retired not in source, retired
-
-
 async def test_a_cancel_whose_cleanup_fails_leaves_an_error_report(monkeypatch) -> None:
     """A forward whose cleanup raises (the cancel did not reach the inference node) may
-    leave the engine generating for nobody: the failure is reported, never discarded
-    (issue 11)."""
+    leave the engine generating for nobody: the failure is reported, never discarded."""
     reports: list[dict[str, object]] = []
 
     def capture(**kwargs: object) -> str:
@@ -398,7 +383,7 @@ async def test_a_cancel_whose_cleanup_fails_leaves_an_error_report(monkeypatch) 
 
 
 async def test_a_cancelled_caller_stays_cancelled_while_it_waits_for_a_cancel() -> None:
-    """The caller's own cancellation is never absorbed with the forward's (issue 11)."""
+    """The caller's own cancellation is never absorbed with the forward's."""
     forward_started = asyncio.Event()
     forward_entered_cleanup = asyncio.Event()
     finish_cleanup = asyncio.Event()

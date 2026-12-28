@@ -5,11 +5,11 @@ loads the folder again -- and refused with a certificate error while that set la
 the authority, a service of the control plane is never reached through the
 operator's proxy, no caller can supply the two settings the builders own, and
 importing the control plane injects truststore into the ssl module, with the
-operator's authority still trusted through that context (issue #350's backstop for
+operator's authority still trusted through that context (including for
 libraries that build their own SSL context).
 
 The certificate refusal is laid out as one operator message through the parts
-``certificate_failure_layout`` returns (issue #350, decision C7, the message half):
+``certificate_failure_layout`` returns:
 the first line, the Cause lines and the Fix steps for exactly the failures whose
 cause chain holds the SSL verification error, never for a connection refused for
 another reason."""
@@ -286,7 +286,7 @@ async def test_the_operators_authority_stays_trusted_through_the_truststore_cont
 async def test_a_certificate_failure_lays_out_its_cause_and_fix(
     tmp_path, monkeypatch
 ) -> None:
-    """The message half of issue #350's decision C7: a destination whose
+    """A destination whose
     certificate this control plane does not trust is an expected error, and the
     layout parts name the destination, the SSL reason, the folder and the restart
     that applies the file -- rendering the operator layout whole when a caller

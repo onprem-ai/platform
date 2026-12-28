@@ -38,8 +38,8 @@ const UpdateJobLabel = "ai.onprem.update-job"
 // trustedCertificateAuthoritiesBundleVolume is the shared trust bundle's
 // named volume, as the release's compose project names it: the system roots
 // plus the operator's own certificate authorities, which the compose stack's
-// trusted-certificate-authorities-bundle-writer publishes at every start
-// (issue #350). The update job, which no compose file creates, mounts it
+// trusted-certificate-authorities-bundle-writer publishes at every start.
+// The update job, which no compose file creates, mounts it
 // read-only where every control plane container reads it.
 const trustedCertificateAuthoritiesBundleVolume = "onprem-ai-control-plane_trusted-certificate-authorities-bundle"
 

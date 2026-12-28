@@ -946,8 +946,8 @@ func runNode(args []string) error {
 	// control plane: running, not applicable, or failed with the complete
 	// reason and the error report the failure wrote. Its absence on a node
 	// that should run it reads exactly like a node that does not collect
-	// GPU health metrics by design, so the state is a fact of its own
-	// (#105): the Servers page shows it and the GpuHealthMonitoringDown
+	// GPU health metrics by design, so the state is a fact of its own:
+	// the Servers page shows it and the GpuHealthMonitoringDown
 	// alert fires on the failed one.
 	gpuHealthMonitoringStatus := &platformv1.GpuHealthMonitoringStatus{
 		State: platformv1.GpuHealthMonitoringStatus_NOT_APPLICABLE,

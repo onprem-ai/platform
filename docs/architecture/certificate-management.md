@@ -643,3 +643,17 @@ key too (`docs/guides/machine-administration/secrets.md`).
 | Inference node: renewal | `internal/managementstream/certificate_renewal.go` |
 | Contract | `contracts/proto/onprem_ai/platform/v1/inference_management.proto` (`InferenceNodeEnrollmentService`: `EnrollInferenceNode`, `LeaveInferenceNode`) |
 | The outbound trust: the folder's reader, the shared bundle and its writer | `control_plane/trusted_certificate_authorities.py`, `control_plane/trusted_certificate_authorities_bundle.py`, the `trusted-certificate-authorities-bundle-writer` service in `planes/control/deploy/compose.template.yaml` |
+
+## Registry trust
+
+The inference node combines the system roots with the machine's usable
+certificate authorities for its own outbound connections. The control
+plane and the node use the same administrator-managed folder. The reader
+refuses a folder that other users can write.
+
+The container engine makes its own connections when pulling images.
+The control plane installer and the inference node's container admission
+control maintain their own certificate file under each registry's
+`certs.d` directory. They preserve unrelated files and leave the host
+trust store alone. Podman reads `certs.d/docker.io`. Docker uses the
+system roots for Docker Hub, so `doctor` calls out that exception.

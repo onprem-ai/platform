@@ -6,7 +6,7 @@ gateway's prefix-aware routing can help a model at all. vLLM's default for it ha
 changed between versions (hybrid models -- linear attention or Mamba layers mixed with
 full attention -- were left without it before vLLM 0.31), and a profile that leaves it
 to the default silently changes behaviour when its engine image changes. That is how
-Qwen3.8 27B ran without it (#183).
+Qwen3.8 27B ran without it.
 
 So a profile whose engine is vLLM and whose API answers chat or completions requests
 says which it wants, in its compose command: ``--enable-prefix-caching`` or

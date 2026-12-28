@@ -1259,7 +1259,7 @@ async def test_unreadable_checks_leave_the_verdict_to_its_other_gates(
     await engine.dispose()
 
 
-# --- a removed replica stays listed until its node confirms the stop (#240) ---------
+# --- a removed replica stays listed until its node confirms the stop ---------
 
 
 async def _removed(sessions, replica, *, at: datetime) -> None:

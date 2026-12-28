@@ -776,7 +776,7 @@ func TestResourceNameGrammar(t *testing.T) {
 	if match[1] != node || match[2] != report {
 		t.Fatalf("segments = %q, %q", match[1], match[2])
 	}
-	// The grammar this module used to build, before the port, is refused.
+	// Only the canonical object key is valid.
 	for _, wrong := range []string{
 		"error_reports/" + node + "/" + report,
 		"inference-nodes/" + node + "/error-reports/" + report + "/package.tar",
@@ -1803,10 +1803,8 @@ func TestTheStartupSweepIsNotAnErrorWhenNothingWasEverStaged(t *testing.T) {
 
 func TestADeadlineThatPassesBeforeTheFirstAttemptSaysExactlyThat(t *testing.T) {
 	// Zipping a large package can outlast what was left of the deadline, and
-	// then no attempt is ever made. "it gave up on the control plane's
-	// deadline passing; the last attempt ended with no attempt being made" is
-	// what that used to read as; an operator reading it must be told the
-	// plain thing that happened.
+	// then no attempt is ever made. The message must distinguish that from
+	// a transfer that started and failed.
 	h := buildNodeTransfer(t, transferHarnessOptions{withServer: true})
 	archivePath := filepath.Join(t.TempDir(), "package.zip")
 	packageDirectory := t.TempDir()

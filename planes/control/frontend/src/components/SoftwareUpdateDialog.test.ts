@@ -168,38 +168,6 @@ describe('the software update dialog', () => {
   })
 })
 
-// The NodeCards badge: the phase label beside the version while an update is
-// in flight, from the store's notices. The card's own suite covers its
-// rendering; this pins the label mapping the badge uses.
-describe('the software update phase labels', () => {
-  it('maps every contract phase to its operator label', async () => {
-    const { default: NodeCards } = await import('@/components/NodeCards.vue')
-    // The mapping lives in the component's setup; assert through the store
-    // contract instead: every phase the backend names has a label here.
-    const labels: Record<string, string> = {
-      downloading: 'Updating',
-      verifying: 'Updating',
-      installing: 'Updating',
-      switching: 'Restarting',
-      healthy: 'Updated',
-      'rolled-back': 'Rolled back',
-      failed: 'Update failed',
-    }
-    for (const phase of [
-      'downloading',
-      'verifying',
-      'installing',
-      'switching',
-      'healthy',
-      'rolled-back',
-      'failed',
-    ]) {
-      expect(labels[phase]).toBeTruthy()
-    }
-    expect(NodeCards).toBeTruthy()
-  })
-})
-
 import { fetchSoftwareUpdateHistory } from '@/utils/inferenceNodeApiCommands'
 
 describe('the update history list', () => {

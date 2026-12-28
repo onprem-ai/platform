@@ -1,4 +1,4 @@
-"""Selecting part of an answer with an agent's JMESPath expression (issue #455).
+"""Selecting part of an answer with an agent's JMESPath expression.
 
 The search runs in a limited child interpreter; these tests run the real child.
 """
@@ -131,7 +131,7 @@ async def test_a_child_its_cpu_limit_killed_is_reported_as_the_limit(
 async def test_a_child_that_ends_early_once_is_started_again(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Issue #39: a child gone before it read the answer said nothing about the call."""
+    """A child gone before it read the answer said nothing about the call."""
     marker = tmp_path / "started-once"
     monkeypatch.setattr(
         jmespath_selection,

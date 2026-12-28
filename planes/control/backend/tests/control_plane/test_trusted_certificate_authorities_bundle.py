@@ -215,7 +215,7 @@ def test_the_writer_command_help_names_the_inputs_and_publication() -> None:
 async def test_the_writer_trusts_the_machines_trust_store_between_the_image_and_the_folder(
     tmp_path, monkeypatch, caplog
 ) -> None:
-    """Issue #350: the certificate authority an administrator put into the machine's
+    """The certificate authority an administrator put into the machine's
     own trust store is trusted by every container, with no step of the platform's."""
     folder, system_file, bundle_directory = _inputs(tmp_path, monkeypatch)
     machine = OperatorCertificateAuthority()

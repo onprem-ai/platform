@@ -1,6 +1,6 @@
 /**
  * The deploy profile checker's report, as the control plane answers it
- * (`POST /api/v1/model-catalog/deploy-profiles/check`, #186). Information only: nothing
+ * (`POST /api/v1/model-catalog/deploy-profiles/check`). Information only: nothing
  * in it blocks a deploy. The frontend renders it and computes nothing from it.
  */
 

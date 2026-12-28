@@ -2,7 +2,7 @@
 // inference node trusts: this machine's system roots plus the operator's own
 // certificate authorities in the machine's one folder for them,
 // /etc/onprem-ai/trusted-certificate-authorities
-// (docs/proposals/trusted-certificate-authorities-per-machine.md). The folder
+// (docs/architecture/certificate-management.md). The folder
 // is read once per process, at its first use: the service at its start, a
 // command at each run. A change takes effect when the service restarts.
 package machineroots
@@ -48,7 +48,7 @@ func Machine() Roots { return machine() }
 
 // DockerHubOnDocker is why an image from Docker Hub on Docker does not trust
 // the folder: Docker never reads certs.d for Docker Hub, only the machine's
-// trust store (decision D1-c of the design).
+// trust store.
 const DockerHubOnDocker = "Docker does not read certs.d for Docker Hub (docker.io): it trusts only this machine's trust store there"
 
 // DockerHubOnDockerFix are the steps that make Docker trust a certificate

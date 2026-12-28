@@ -415,7 +415,7 @@ func TestInstallingAgainPutsTheInstalledReleaseBack(t *testing.T) {
 }
 
 // TestRemovedInstallAndUpdateFlagsAreRefusedWithTheirReplacement is rule 3 of
-// docs/proposals/cli-names.md: no aliases. A removed flag is refused before
+// docs/architecture/installation.md: no aliases. A removed flag is refused before
 // anything runs, and the refusal names what replaced it.
 func TestRemovedInstallAndUpdateFlagsAreRefusedWithTheirReplacement(t *testing.T) {
 	server := distributionServing(t, "4.5.0")
@@ -637,7 +637,7 @@ func TestAHostUpdateInstallsAndStartsTheUnitThatKeepsTheControlPlaneRunning(t *t
 }
 
 // TestTheOutboundProxyIsTheConfigFilesFromTheNewInstallOn walks the whole
-// life of the two proxy settings (issue #348, E1): a new install takes
+// life of the two proxy settings: a new install takes
 // HTTPS_PROXY and NO_PROXY as variables and writes them into the config
 // file, a later run keeps both, a config file without the HTTPS_PROXY line
 // removes the proxy alone, and a new exceptions list in the file replaces the
@@ -706,8 +706,7 @@ func TestTheOutboundProxyIsTheConfigFilesFromTheNewInstallOn(t *testing.T) {
 		t.Errorf("the exceptions must stay:\n%s", generated())
 	}
 
-	// A new exceptions list replaces the saved one (E1: replaced, never
-	// merged).
+	// A new exceptions list replaces the saved one without merging the two.
 	editConfigFile(t, root, func(content string) string { return strings.Replace(content, pair[1], "NO_PROXY=10.0.0.2\n", 1) })
 	install()
 	if !strings.Contains(generated(), "NO_PROXY=10.0.0.2\n") ||
@@ -755,7 +754,7 @@ func TestAMachineWithoutTheConfigFileKeepsTheProxyInEffect(t *testing.T) {
 }
 
 // TestTheProxyPasswordNeverReachesTheOutputOrAnErrorReport guards decision
-// E3 where it bites: a run that fails with a defect writes an error report,
+// A run that fails with a defect writes an error report,
 // and neither the lines the command printed nor the report's message and
 // stack trace carry the proxy password.
 func TestTheProxyPasswordNeverReachesTheOutputOrAnErrorReport(t *testing.T) {
@@ -1012,7 +1011,7 @@ func operatorTrustFolder(t *testing.T, root string, authority *testpki.Authority
 	return folder
 }
 
-// TestTheInstallProvesANewProxyBeforeItSavesIt walks decision E2 at the
+// TestTheInstallProvesANewProxyBeforeItSavesIt checks the proxy at the
 // command line: a new install given the variable HTTPS_PROXY makes one request
 // to the software release URL through it before it saves anything. A proxy
 // that cannot be reached, one that answers 407, and one that refuses the
@@ -1131,8 +1130,7 @@ func TestTheInstallProvesANewProxyBeforeItSavesIt(t *testing.T) {
 	}
 }
 
-// TestTheInstallSavesAProxyThatCarriedOneRequestToTheSoftwareReleaseURL is
-// decision E2's success at the command line: through a proxy that carries the
+// TestTheInstallSavesAProxyThatCarriedOneRequestToTheSoftwareReleaseURL checks the command line: through a proxy that carries the
 // one request, with the operator's own certificate authority trusted in
 // addition to the machine's system roots, the install completes, saves the
 // pair in the generated file, and never prints the proxy's password. A later
@@ -1238,8 +1236,8 @@ func doctorEnvironment(t *testing.T) (controlPlaneEnvironmentValues, *connectpro
 	return environment, tunnel, authority, &stdout, &stderr
 }
 
-// TestDoctorPrintsTheSavedProxyAndTheTrustedAuthoritiesAsJson walks decision
-// E5 of #348 and C7 of #350 at the command line: after an install that proved
+// TestDoctorPrintsTheSavedProxyAndTheTrustedAuthoritiesAsJson checks the command line:
+// after an install that proved
 // and saved a forward proxy, doctor --json prints the findings with the
 // saved proxy and the trusted certificate authorities as fields of their
 // own, the proxy's password never shown, and the result of the doctor's own

@@ -2846,12 +2846,8 @@ const hardwareDependencyDisplayName = (dependencyName: string): string => {
   return dependencyName
 }
 
-// The responsibility surface (docs/proposals/operator-responsibility-
-// surface.md): the boundary is containerization, and the form is a fact
-// the node's detection determined from what it found, carried on the
-// wire. The panel groups by the field and never re-derives a form from a
-// name; a row whose form is unspecified (a gate that could not run) renders
-// after the groups, without a heading, rather than being guessed into one.
+// The node reports where the dependency runs. An inconclusive probe
+// leaves the row ungrouped because the name alone cannot tell us its form.
 const hardwareDependencyGroup = (dependency: NodeProviderDependencyVersion):
   'host' | 'containerized' | 'unspecified' => {
   return dependency.form ?? 'unspecified'

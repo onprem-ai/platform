@@ -247,3 +247,24 @@ asked for by name.
   prints it; `--yes` confirms for scripts, and a run without a terminal and without
   `--yes` changes nothing. `--dry-run` shows the plan. Neither uninstall touches the
   other plane on the same machine.
+
+## Command names and configuration
+
+`install.sh`, `onprem-ai-ctl` and `onprem-ai-node` use the same flag for the same
+setting. The flag `--api-https-port` writes `API_HTTPS_PORT`. Address flags name
+the party whose address they set. The outbound proxy comes from the environment
+so the installer and the programs it calls agree.
+
+A removed command or flag fails before any change and names its replacement.
+The short forms `-h` and `-y` and the spelling `--version` stay available. The
+installer also understands the gateway and admin address flags when installing
+a release before 5.10.9. An administrator's
+`config.env` survives updates and its old setting names remain readable.
+
+`onprem-ai-ctl config check` previews the whole file, `config show` reports the
+effective settings and `config apply` applies the file. An unknown key produces
+a warning with a suggested spelling. Invalid values prevent the change. An
+unchanged file triggers no restart. On startup the keeper can fall back to the
+last working values. See [the keeper](keep-running.md) for recovery and
+[network settings](control-plane-address.md) for how a web UI port change
+keeps the previous port open until a sign-in succeeds on the new one.

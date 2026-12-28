@@ -90,8 +90,8 @@ _SCHEME = re.compile(r"[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 
 
 def redacted_proxy_address(proxy_url: str) -> str:
-    """The proxy address with its user name and password replaced by [REDACTED]
-    (issue #348, decision E3), as onprem-ai-ctl does it. Bounded in-memory work."""
+    """The proxy address with its user name and password replaced by [REDACTED],
+    as onprem-ai-ctl does it. Bounded in-memory work."""
     scheme, sign_in, host = _parts_of(proxy_url)
     return f"{scheme}{REDACTED}@{host}" if sign_in else redact_text(proxy_url)
 

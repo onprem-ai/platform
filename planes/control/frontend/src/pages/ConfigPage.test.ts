@@ -66,15 +66,6 @@ afterEach(() => {
 })
 
 describe('ConfigPage', () => {
-  it('no longer shows the inference nodes\' data directories (they live on each server card)', () => {
-    const wrapper = mountPage()
-    expect(wrapper.text()).toContain('Configuration')
-    expect(wrapper.text()).not.toContain('Data directories')
-    expect(wrapper.text()).not.toContain('Data directory')
-    expect(wrapper.find('[data-inference-node-directories]').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
   it('groups the settings into tabs and opens General by default', () => {
     const wrapper = mountPage()
     expect(wrapper.findAll('[data-testid^="config-tab-"][role="tab"]').map(tab => tab.text())).toEqual([

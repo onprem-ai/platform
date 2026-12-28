@@ -164,7 +164,7 @@ async def test_the_offer_is_the_release_servers_next_release(api, fake_release_s
 async def test_no_database_transaction_is_open_while_the_release_server_is_asked(
     api, fake_release_server
 ) -> None:
-    """Issue 171: the page that shows the update held the settings table against the
+    """The page that shows the update must not hold the settings table against the
     update's own database step."""
     client, session_factory, _, _ = api
     in_use: list[int] = []
@@ -604,7 +604,7 @@ async def _request_row(session_factory: Any, minutes_ago: float) -> uuid.UUID:
 async def test_an_update_whose_job_exited_without_an_outcome_is_closed_as_failed_once(
     session_factory_only, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#302: a job that exited without its last phase (here, refused by the machine's
+    """A job that exited without its last phase (here, refused by the machine's
     security policy) left the request "Updating" forever. It is closed as failed, with
     the job's exit, the next step, and one error report the row names."""
     session_factory = session_factory_only

@@ -134,7 +134,7 @@
     </div>
 
     <!-- The run's state, always drawn: what the agent does now, or that it is idle. A
-         waiting run reads as waiting, not as crashed (#317). -->
+         waiting run reads as waiting, not as crashed. -->
     <div
       class="flex items-center gap-2 px-2 pb-2 text-xs text-muted-foreground"
       role="status"

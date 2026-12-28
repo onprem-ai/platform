@@ -246,7 +246,7 @@ func TestResetKeepsTheIdentityByDefault(t *testing.T) {
 // directories the node's containers read again with the label containers may
 // read, as the install makes them. Without it the restarted node makes them
 // under the emptied data directory with its var_lib_t, and the GPU health
-// monitoring exporter may not read its counters file (L6).
+// monitoring exporter may not read its counters file.
 func TestResetLabelsTheDirectoriesContainersReadAgain(t *testing.T) {
 	fixture := newMembershipFixture(t)
 	fixture.selinuxEnabled = func() bool { return true }

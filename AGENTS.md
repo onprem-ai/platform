@@ -336,7 +336,7 @@ pip-audit and govulncheck in CI enforce the known-malware half.
 - Control-plane backend to frontend real-time communication MUST use the existing unified Socket.IO/WebSocket layer.
 - Do not introduce Server-Sent Events or a second frontend real-time transport.
 - The MCP endpoint (`/mcp`, `control_plane/mcp_endpoint.py`) serves agent clients, not the frontend: MCP's streamable HTTP transport may use SSE-shaped response streams as part of its own protocol, and that is not a frontend real-time transport. The endpoint runs with JSON responses; the frontend's one real-time transport stays Socket.IO.
-- Socket.IO serves the frontend only. Add no live snapshot to MCP and point no skill at one: an agent gets a read of its own (`docs/proposals/mcp-and-api-reads.md`, R4).
+- Socket.IO serves the frontend only. Add no live snapshot to MCP and point no skill at one: an agent gets a read of its own (`docs/architecture/agent-reads.md`, R4).
 - Control-plane backend to inference-node communication MUST use gRPC over the inference node transport: HTTP/2 framing inside an inner TLS 1.3 connection that authenticates the inference node with its certificate, carried by a WebSocket over TLS on the inference port (`docs/architecture/inference-node-transport.md`).
 - Inference nodes initiate every connection outbound; the control plane does not initiate inbound connections to inference nodes. Inside an established connection either side may open streams.
 - Keep management gRPC, inference API tunneling, metrics transport, and frontend Socket.IO traffic as separate logical connections.
@@ -469,7 +469,7 @@ agents do. The reasons and the practice are in `docs/proposals/agent-first.md`.
 ## Non-negotiable: one core, reads made for their reader
 
 MCP, the API and Socket.IO call the same internal functions; the decisions are in
-`docs/proposals/mcp-and-api-reads.md` (R1 to R7).
+`docs/architecture/agent-reads.md` (R1 to R7).
 
 - Two answers may differ in shape, never in facts.
 - A write is one operation for MCP and the API: one permission, one audit record.
@@ -710,7 +710,7 @@ calling it.
   say what it previews.
 - Name the excerpts tested, the readings, and the verdict in the proposal (a
   `## The cold reads` section) or the change description, so a reviewer can see the
-  test ran. `docs/proposals/catalogs.md` ("The cold reads") is a complete example.
+  test ran. `docs/architecture/ai-deploy-profiles/cold-reads.md` is a complete example.
 
 ## Non-negotiable Python model design
 

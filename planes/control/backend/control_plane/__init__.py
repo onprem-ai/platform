@@ -28,7 +28,7 @@ os.environ["GRPC_ENABLE_FORK_SUPPORT"] = "0"
 # of orjson's names in it and uses Python's json module instead.
 sys.modules["orjson"] = types.ModuleType("orjson")
 
-# Issue #350: a backstop for the libraries that build their own SSL context
+# A backstop for the libraries that build their own SSL context
 # (requests, urllib3, aiohttp, botocore, authlib, openai) and so ignore
 # SSL_CERT_FILE, trusting certifi's bundle or their own default instead: behind
 # a TLS-inspecting proxy they refuse connections whose certificate authority the

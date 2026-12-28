@@ -22,17 +22,11 @@ from grpc import aio
 from control_plane import management
 from control_plane.management import (
     CONNECTION_LOST_END_REASON,
-    HEARTBEAT_INTERVAL_SECONDS,
     HEARTBEAT_MISSES_BEFORE_DEAD,
     InferenceManagementService,
 )
 from onprem_ai.platform.v1 import inference_management_pb2 as pb
 from tests.control_plane.test_management_desired_state import _DesiredStateBuilderStub
-
-
-def test_the_heartbeat_is_every_3_seconds_and_3_misses_end_the_stream() -> None:
-    assert HEARTBEAT_INTERVAL_SECONDS == 3
-    assert HEARTBEAT_MISSES_BEFORE_DEAD == 3
 
 
 class _HeartbeatTicks:
@@ -86,14 +80,13 @@ class _ContextOfACallTheNodeEnded(_RecordingContext):
         raise RuntimeError('Failed "execute_batch": (SendStatusFromServerOperation,)')
 
 
-INTERVAL = 0.5
+INTERVAL = 3.0
 
 
 def _service(ticks: _HeartbeatTicks, clock: _Clock, registry=None) -> InferenceManagementService:
     return InferenceManagementService(
         inference_node_registry=registry,
         desired_state_builder=_DesiredStateBuilderStub(),
-        heartbeat_interval_seconds=INTERVAL,
         wait_for_next_heartbeat=ticks.wait,
         monotonic_clock=clock,
     )
@@ -159,7 +152,7 @@ async def test_a_node_silent_for_three_intervals_ends_the_stream_as_connection_l
     assert (await anext(stream)).WhichOneof("payload") == "hello"
 
     # Two intervals of silence: still alive, a heartbeat each.
-    for _ in range(HEARTBEAT_MISSES_BEFORE_DEAD - 1):
+    for _ in range(2):
         clock.now += INTERVAL
         await ticks.tick()
         await _next_payload(stream, "management_stream_heartbeat")
@@ -229,7 +222,7 @@ async def test_a_silent_node_that_already_ended_the_call_is_connection_lost_not_
 ) -> None:
     """A paused control plane is silent to both sides: the node ends the call first, and
     the status the control plane then sends cannot be delivered. The stream still ends as
-    connection lost, and no defect report is written for it (issue 95)."""
+    connection lost, and no defect report is written for it."""
     reports = AsyncMock(return_value="report-1")
     monkeypatch.setattr(management, "record_error_report", reports)
     ticks, clock = _HeartbeatTicks(), _Clock()

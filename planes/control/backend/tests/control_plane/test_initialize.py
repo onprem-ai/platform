@@ -317,7 +317,7 @@ async def test_a_step_that_fails_after_the_migrations_leaves_the_database_as_it_
     assert await _revision(empty_database) == _script().get_current_head()
 
 
-# -- a database in use while it is migrated (issue 171) --------------------------------
+# -- a database in use while it is migrated --------------------------------
 
 
 async def _migrate_to(engine: AsyncEngine, revision: str) -> None:

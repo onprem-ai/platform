@@ -131,11 +131,8 @@ type CommandHandler struct {
 	running                    map[*runningCommand]bool
 	// connectionAcceptance is the per-connection context Attach mints
 	// and Drain cancels — acceptance IS this context, never a hand-rolled
-	// flag beside it. (A cleared-nowhere draining flag is this handler's
-	// founding case of the quick-fix audit, issue #78: set at connection
-	// end, never re-opened at the next attach, it refused every
-	// GPU-process command after one reconnect while snapshots kept
-	// flowing.) The gate context is deliberately NOT the commands'
+	// flag beside it. A flag that survives a reconnect would refuse every
+	// GPU-process command while snapshots still flow. The gate context is deliberately NOT the commands'
 	// execution context: in-flight commands must COMPLETE during the
 	// drain window — the drain runs while the connection is still up, so
 	// a result that finishes still has a queue to answer on — and only

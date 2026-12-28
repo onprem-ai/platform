@@ -1,4 +1,4 @@
-"""Select part of a JSON answer with a JMESPath expression an agent wrote (issue #455).
+"""Select part of a JSON answer with a JMESPath expression an agent wrote.
 
 An MCP read operation takes an optional ``jmespath`` argument: the expression is
 applied to the route's answer before it becomes the tool result, so only what the
@@ -79,7 +79,7 @@ _CONCURRENT_SEARCHES = asyncio.Semaphore(4)
 #: The child caps its own CPU time and address space as its first act. We do not set
 #: the limits with ``preexec_fn``: that runs Python in the forked copy of the control
 #: plane between fork and exec, where the gRPC threads' state can abort the copy
-#: (exit status -6, issue #86). Ruff's PLW1509 refuses ``preexec_fn``.
+#: (exit status -6). Ruff's PLW1509 refuses ``preexec_fn``.
 _CHILD_PROGRAM = f"""
 import resource
 resource.setrlimit(resource.RLIMIT_CPU, ({_CHILD_CPU_SECONDS}, {_CHILD_CPU_SECONDS}))

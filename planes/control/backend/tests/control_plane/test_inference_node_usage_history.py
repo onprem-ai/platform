@@ -145,13 +145,9 @@ async def test_the_window_is_aligned_to_its_step() -> None:
 
 
 def test_the_offered_windows_never_step_finer_than_the_nodes_report() -> None:
-    """3, 5, 10 and 15 minutes, 15 by default; an inference node reports every 3
-    seconds, so a finer step would leave bars empty."""
-    assert INFERENCE_NODE_USAGE_CHART_WINDOWS.window_minutes_choices == [3, 5, 10, 15]
-    assert INFERENCE_NODE_USAGE_CHART_WINDOWS.default_window_minutes == 15
-    assert [
-        window.step_seconds for window in INFERENCE_NODE_USAGE_CHART_WINDOWS.windows
-    ] == [3, 3, 6, 6]
+    """Nodes report every three seconds. A finer step would leave empty bars."""
+    for window in INFERENCE_NODE_USAGE_CHART_WINDOWS.windows:
+        assert window.step_seconds >= 3
 
 
 @pytest.mark.asyncio

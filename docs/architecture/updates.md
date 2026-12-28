@@ -461,3 +461,26 @@ cannot change. The files stay published, frozen, for them:
 The frozen files are removed from the release server when no installation that matters
 still runs 5.7.0 or older. A machine that still does then finds no update and is
 installed again.
+
+## Inference node update history and rollback evidence
+
+The control plane records the request and its actor with the desired
+revision. The node records the update lifecycle in its audit ledger and
+reports notices with that revision. `GET /api/v1/inference-nodes/software-updates/history`
+joins the requests, persisted notices and observed versions. The join
+belongs in the control plane so the operator's identity need not travel
+to the inference node. See [the audit log](audit-log.md) for the separate
+question of forwarding the node's full ledger.
+
+The node starts a boot record before the normal reporting path is ready.
+It records migration steps and failures there. After a failed switch the
+surviving program can read the attempted boot's record. If the new
+binary never started, that absence matters when diagnosing the failure.
+
+A migration saves a database snapshot before changing the schema. The
+node retains one snapshot, replacing it only after the new one is written.
+`internal/state/migrations.go` checks for a newer release's database
+when starting an older release, restores the applicable snapshot and
+discards stale WAL and shared-memory files. Writes during the failed
+version's health window can be lost on restore. A code rollback without
+a migration needs no database restore.

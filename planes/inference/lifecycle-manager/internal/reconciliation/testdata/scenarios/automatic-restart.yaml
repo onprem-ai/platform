@@ -140,7 +140,7 @@ scenarios:
           container_runtime_calls:
             r1: [start]
 
-  # F1: the engine died while the node's software was down. At the start the
+  # The engine died while the node's software was down. At the start the
   # adoption finds it dead; the watch starts it again without the control
   # plane, which here sends nothing.
   - name: an-engine-that-died-while-the-node-was-down-is-started-again-without-the-control-plane
@@ -170,7 +170,7 @@ scenarios:
           error_reports:
             r1: [inference-service-replica-engine-exited]
 
-  # F2: an automatic start that fails before READY stays in its streak, and
+  # An automatic start that fails before READY stays in its streak, and
   # the message says when the node starts it again. Its cause differs from
   # the streak's first one, so it writes a report of its own: the report the
   # replica names holds the cause the replica shows.
@@ -194,7 +194,7 @@ scenarios:
           error_reports:
             r1: [inference-service-replica-container-exited, inference-service-replica-start-failed]
 
-  # F4: a newer revision that leaves the replica as it is starts it once more
+  # A newer revision that leaves the replica as it is starts it once more
   # and keeps its streak: still one error report.
   - name: a-newer-revision-keeps-the-streak-and-its-one-report
     steps:

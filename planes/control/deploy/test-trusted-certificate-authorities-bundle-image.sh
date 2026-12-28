@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The shared trust bundle in the built backend image (issue #350): the
+# The shared trust bundle in the built backend image: the
 # trusted-certificate-authorities-bundle-writer command, run as the release's
 # compose file runs it, merges a test certificate authority into the bundle
 # volume, and a process started with docker exec in a container that mounts the

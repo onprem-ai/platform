@@ -10,7 +10,7 @@ x-reads-checkout-files: &reads-checkout-files
   security_opt: ["label=disable"]
 
 # The developer's forward proxy, as the release's compose file has it
-# (deploy/compose.template.yaml, issue #348): HTTPS_PROXY and NO_PROXY from the
+# (deploy/compose.template.yaml): HTTPS_PROXY and NO_PROXY from the
 # environment ./dev/run-dev.sh was started with, for the services that connect
 # outside the machine. Unset, no proxy. NO_PROXY is the developer's exceptions
 # plus, always, the loopback addresses, every service of this file and the two
@@ -23,7 +23,7 @@ x-outbound-proxy-environment: &outbound-proxy-environment
   no_proxy: *outbound-no-proxy
 
 # The machine's own certificate authorities folder, the one fixed folder every
-# plane on this machine reads (docs/proposals/trusted-certificate-authorities-per-machine.md),
+# plane on this machine reads (docs/architecture/certificate-management.md),
 # mounted read-only as the release mounts it. sudo dev/setup.sh creates it;
 # ./dev/run-dev.sh refuses to start without it, so Docker never creates it.
 x-machine-trusted-certificate-authorities-mount: &machine-trusted-certificate-authorities-mount /etc/onprem-ai/trusted-certificate-authorities:/var/lib/onprem-ai/trusted-certificate-authorities:ro
@@ -256,7 +256,7 @@ services:
       # Browsers reach the dev stack over HTTPS too (the edge's control plane port).
       SECURE_COOKIES: ${SECURE_COOKIES:-true}
       # The replica benchmark's load generator image, by digest or local image id
-      # (docs/proposals/replica-benchmark-runs.md). Empty: benchmarks are refused
+      # (docs/architecture/replica-benchmarks.md). Empty: benchmarks are refused
       # with the reason.
       # The machine's two published ports, as clients dial them (the edge service
       # publishes them on the same numbers).
@@ -435,7 +435,7 @@ services:
       METRICS_PUSH_INTERVAL_SECONDS: ${METRICS_PUSH_INTERVAL_SECONDS:-15}
       # Messages API translation: auto translates only when the route is not advertised
       # to speak Anthropic itself; always/never force the decision while route
-      # advertisements are claims rather than measurements (issue #7).
+      # advertisements are claims rather than measurements.
       ANTHROPIC_REQUEST_TRANSLATION: ${ANTHROPIC_REQUEST_TRANSLATION:-auto}
       # Browsers may call this gateway directly -- the playground does. The default is
       # on, stated here so the switch is discoverable where the gateway runs; 'false'

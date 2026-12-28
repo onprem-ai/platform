@@ -5,7 +5,7 @@ one line per file, ``<64 lowercase hex>  <path>``, sorted by path -- exactly wha
 ``sha256sum`` writes and ``sha256sum -c SHA256SUMS`` checks, and the format model weight
 directories already carry. A push compares the pusher's list with the current
 revision's to learn which files changed and which it must upload
-(``docs/proposals/catalogs.md``, "Pushing a local directory").
+(``docs/architecture/catalogs.md``, "Pushing a local directory").
 
 The revision id of a pushed or built-in catalog is the tree digest over the same
 values (``control_plane.tree_digest``), so the list and the id can never disagree.

@@ -468,7 +468,7 @@ install_system_packages() {
 
 # The machine's own certificate authorities folder, which the development
 # control plane mounts as an installed one does
-# (docs/proposals/trusted-certificate-authorities-per-machine.md). Owned by
+# (docs/architecture/certificate-management.md). Owned by
 # root and writable by root only: the planes refuse a folder that group or
 # others can write.
 MACHINE_TRUSTED_CERTIFICATE_AUTHORITIES_FOLDER=/etc/onprem-ai/trusted-certificate-authorities

@@ -36,7 +36,7 @@ from control_plane.permissions import Role
 
 
 def _release_option() -> str:
-    """The install command names the control plane's own release (D10)."""
+    """The install command names the control plane's own release."""
     from control_plane.build_version import installed_build_version
     from control_plane.software_updates.compatibility import release_of_build
 

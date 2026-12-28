@@ -10,7 +10,7 @@ quietly rewrite who did what.
 
 What it does not stop: the table's owner can drop the triggers. A separate,
 insert-only database role for the control plane and an off-host copy of the audit
-records are the stronger answers, tracked in issue #98. A migration that must change
+records are the stronger answers. A migration that must change
 existing audit rows (a backfill) disables the triggers for its own statements and
 says so.
 

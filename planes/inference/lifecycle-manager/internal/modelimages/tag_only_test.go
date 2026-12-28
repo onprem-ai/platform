@@ -12,7 +12,7 @@ import (
 
 // A model image the control plane names by tag only: the node resolves the
 // tag at its first pull and keeps the digest it got, apart from what was
-// asked for (#187). Expected and resolved digests are two facts in two
+// asked for. Expected and resolved digests are two facts in two
 // fields, never one overwriting the other.
 
 const tagOnlyImage = "registry.example/___probe___/engine:latest"

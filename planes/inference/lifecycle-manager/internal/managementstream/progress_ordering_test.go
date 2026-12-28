@@ -76,7 +76,7 @@ func TestConcurrentProgressDecisionsEmitAppliedOnce(t *testing.T) {
 
 // TestARevisionIsReportedReconcilingBeforeItIsReportedApplied: while the
 // RECONCILING result's observation is slow, a progress tick that sees every
-// resource READY must not report APPLIED first (#114). The observation for
+// resource READY must not report APPLIED first. The observation for
 // the result is held by the gate across several progress intervals; every
 // tick in between sees an all-READY node. The order the control plane reads
 // is ACCEPTED, RECONCILING, APPLIED.

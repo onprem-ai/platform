@@ -1,4 +1,4 @@
-"""A replica benchmark at chosen concurrency levels (issue #379).
+"""A replica benchmark at chosen concurrency levels.
 
 A start may name ``concurrency_levels`` (and ``requests_per_level``): the load generator
 measures exactly those levels, with no plateau rule, for a quick comparison of engine

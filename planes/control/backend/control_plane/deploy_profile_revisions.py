@@ -10,7 +10,7 @@ A commit is **applied** when it is the catalog's current revision or an ancestor
 and **available** otherwise: the branch has it (the catalog git server follows the
 upstream), the catalog has not been updated to it yet.
 
-Design: docs/proposals/deploy-profile-revisions.md.
+See docs/architecture/catalogs.md.
 """
 
 import asyncio

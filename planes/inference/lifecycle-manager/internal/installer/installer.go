@@ -136,7 +136,7 @@ type Layout struct {
 	// RootProgramsRequestFile is where the inference node asks for its
 	// root-run programs to be brought to one release: a file the service
 	// account writes, in a directory it owns that it creates for the purpose,
-	// so the request stays data root reads and never something root runs (L1).
+	// so the request stays data root reads and never something root runs.
 	// The root program paths and the units of the root updater are empty on a
 	// system with no program that runs as root.
 	RootProgramsRequestFile string
@@ -150,15 +150,15 @@ type Layout struct {
 	// RootProgramsCacheDirectory is the cache the root updater keeps for its
 	// own downloads (Linux): the release manifest and the build it verified
 	// before installing them. It is a cache of root's, beside the service
-	// account's and never inside it (L1): a root process reading or writing
-	// through a directory an account it does not trust owns is the ownership
-	// handover L1 forbids, and the release bytes are only evidence once root
+	// account's and never inside it: a root process reading or writing
+	// through a directory an account it does not trust owns would let that account
+	// redirect root's writes. The release bytes are only evidence once root
 	// has hashed them itself.
 	RootProgramsCacheDirectory string
 	// DirectoryPreparationPathUnitFile watches the request below: writing a
 	// request is what starts directory-preparation, so the service account
 	// asks root to prepare its model weights directory by writing data, never
-	// by asking root to run anything (L1).
+	// by asking root to run anything.
 	DirectoryPreparationPathUnitFile string
 	// DirectoryPreparationUnitFile is the oneshot unit that runs
 	// directory-preparation under its inference-node policy.
@@ -174,7 +174,7 @@ type Layout struct {
 	// directory-preparation before every start of the inference node, for the
 	// directories the node's containers read (ContainerReadDirectories): each
 	// is the service account's and carries the label containers may read when
-	// the node starts, whatever made it since (L6).
+	// the node starts, whatever made it since.
 	ContainerDirectoriesUnitFile string
 	// CrashKernelLogUnitFile is the oneshot unit that copies the end of the
 	// newest kdump kernel log (/var/crash/*/vmcore-dmesg.txt, root's, 0600)
@@ -226,7 +226,7 @@ func LayoutFor(goos string) (Layout, error) {
 			IdentityUnitFile:         "/etc/systemd/system/onprem-ai-machine-identity.service",
 			AdmissionControlUnitFile: "/etc/systemd/system/onprem-ai-container-admission-control.service",
 			// The root updater's units are root's own, beside the root-run
-			// services' and in the directory only root may write (L1): the
+			// services' and in the directory only root may write: the
 			// account that triggers a run cannot edit the unit it triggers.
 			RootProgramsPathUnitFile:     "/etc/systemd/system/onprem-ai-root-programs.path",
 			RootProgramsUnitFile:         "/etc/systemd/system/onprem-ai-root-programs.service",

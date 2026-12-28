@@ -1,7 +1,7 @@
 package nvidia
 
 // How the GPUs are attached to the machine and to each other, read through
-// NVML once with the inventory (issue #343). Every value is a fact the driver
+// NVML once with the inventory. Every value is a fact the driver
 // answers without loading the GPUs; a value the driver does not report stays
 // nil, never a zero.
 //

@@ -12,7 +12,7 @@ a deploy profile. An answer the registry cannot give (unreachable, needs credent
 an unknown manifest shape, slow) is an unknown size, never a refusal: the caller judges
 without the image, as it would with no registry at all, and the reason is logged -- as
 the operator layout when the reason is a certificate this control plane does not
-trust (issue #350, decision C7, ``certificate_failure_layout``).
+trust (``certificate_failure_layout``).
 
 The control plane asks anonymously, as the registry's own token endpoint allows for
 public images; a registry that requires credentials answers 401 and the size is
@@ -239,7 +239,7 @@ async def image_download_bytes(
         else:
             reason = f"{type(exc).__name__}: {exc}"
         # A certificate this control plane does not trust is the one unknown whose
-        # fix the operator can act on (issue #350, decision C7): the log line is
+        # fix the operator can act on: the log line is
         # the operator layout -- the certificate failure's Cause lines and Fix
         # steps under this unknown's first line, the original error text kept as
         # the last Cause line -- and the size stays unknown as before, never a

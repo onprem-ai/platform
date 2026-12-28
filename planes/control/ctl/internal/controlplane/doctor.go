@@ -44,7 +44,7 @@ type Check struct {
 }
 
 // TrustedCertificateAuthority is one file of the operator's own certificate
-// authorities as the doctor reports it (issue #350, C7): the file's name,
+// authorities as the doctor reports it: the file's name,
 // and either the certificate it holds, with its subject and its expiry, or
 // the reason the file cannot be used, by the folder's own rules.
 type TrustedCertificateAuthority struct {
@@ -60,8 +60,8 @@ type TrustedCertificateAuthority struct {
 }
 
 // DoctorReport is everything the doctor found: the checks, with the saved
-// forward proxy (issue #348, E5) and the operator's own certificate
-// authorities (issue #350, C7) beside them, the same facts as fields of
+// forward proxy and the operator's own certificate
+// authorities beside them, the same facts as fields of
 // their own for a script. A field the doctor could not read is nil, and a
 // section it never reached (a machine without the control plane, a container
 // engine that does not answer) is left nil too, never filled with a value it
@@ -106,8 +106,7 @@ const doctorAgainStep = "Run sudo onprem-ai-ctl doctor again."
 
 // trustedFileRestartStep ends the Fix steps of the finding on one file of
 // the operator's own certificate authorities that cannot be used: a change
-// to the folder takes effect at a restart of the control plane (issue #350,
-// C6).
+// to the folder takes effect at a restart of the control plane.
 const trustedFileRestartStep = "Run sudo onprem-ai-ctl restart so the control plane reads the folder again."
 
 // failingCheck is one finding that does not hold, built from the operator
@@ -177,8 +176,8 @@ func Doctor(ctx context.Context, stack engine.Stack, machine Machine, layout Lay
 			portChange = readNodePortChange(ctx, stack, inEffect)
 		}
 		checks = append(checks, doctorRegistryCertificates(machine, engine)...)
-		// The saved forward proxy (issue #348, E5), proved the way the
-		// install proves a new one (E2): one request to the software
+		// The saved forward proxy, proved the way the
+		// install proves a new one: one request to the software
 		// release URL through it.
 		proxy := readDoctorOutboundProxy(ctx, machine, layout, environment, installedRelease)
 		checks = append(checks, proxy.check, proxy.request)
@@ -186,7 +185,7 @@ func Doctor(ctx context.Context, stack engine.Stack, machine Machine, layout Lay
 		report.OutboundProxyURL, report.OutboundProxyExceptions = proxy.url, proxy.exceptions
 		report.OutboundProxyCheck, report.OutboundProxyFailure = &proxy.request, proxy.failure
 	}
-	// The operator's own certificate authorities (issue #350, C7): every
+	// The operator's own certificate authorities: every
 	// file of the folder, whatever the services' state and whatever .env
 	// says, as the folder is the machine's own.
 	trustChecks, trustedFiles := doctorTrustedCertificateAuthorities(machine, layout)
@@ -265,8 +264,8 @@ func nodePortChangeChecks(change *NodePortChange) []Check {
 	return checks
 }
 
-// doctorOutboundProxy is the saved forward proxy as the doctor reports it
-// (issue #348, E5): the address and its exceptions as saved in .env (the
+// doctorOutboundProxy is the saved forward proxy as the doctor reports it:
+// the address and its exceptions as saved in .env (the
 // password never shown), or that none is set; the result of the doctor's one
 // request through it to the software release URL; and that request's
 // failure, which also keeps an error report for support, for the command
@@ -289,10 +288,10 @@ type doctorOutboundProxy struct {
 
 // readDoctorOutboundProxy reads the forward proxy saved in .env, the pair
 // every command resolves the same way, and proves it the way the install
-// proves a new one (issue #348, E2): one request to the software release
+// proves a new one: one request to the software release
 // URL through it, with the operator's own certificate authorities from the
 // machine's trusted-certificate-authorities folder trusted on it
-// the way every control plane container trusts them (issue #350). A saved
+// the way every control plane container trusts them. A saved
 // address that is not valid is refused with the file and the command that
 // sets or removes it, as every command refuses it. A destination the proxy
 // does not carry is not requested at all, as the install's own downloads
@@ -338,7 +337,7 @@ func readDoctorOutboundProxy(ctx context.Context, machine Machine, layout Layout
 // doctorOutboundProxyRequest makes the doctor's one request through the
 // saved proxy: the release manifest of the installed release on the machine
 // distribution service, the request the install itself makes next, with the
-// install's own check and its messages (issue #348, E2), so a proxy the
+// install's own check and its messages, so a proxy the
 // doctor refuses is refused with the install's words, laid out as the
 // project's message under the check line, with the doctor's own step after
 // the install's. It answers the check of the request and the failure it
@@ -369,7 +368,7 @@ func doctorOutboundProxyRequest(ctx context.Context, machine Machine, layout Lay
 }
 
 // doctorTrustedCertificateAuthorities reports the operator's own
-// certificate authorities (issue #350, C7): every file of the machine's
+// certificate authorities: every file of the machine's
 // trusted-certificate-authorities folder, read with the rules every reader
 // of the folder shares (trustedauthorities.Read) -- each file the folder
 // trusts with its certificate's subject and expiry, and each file it cannot
@@ -412,7 +411,7 @@ func doctorTrustedCertificateAuthorities(machine Machine, layout Layout) (checks
 
 // doctorMachineTrustStore reports the machine's own trust store, which the
 // control plane trusts beside the public certificate authorities and the
-// folder (issue #350): its path and how many certificate authorities it holds
+// folder: its path and how many certificate authorities it holds
 // now, or that the machine has none the control plane can read.
 func doctorMachineTrustStore(machine Machine) Check {
 	store := machine.MachineTrustStore()

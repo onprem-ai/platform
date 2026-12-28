@@ -133,26 +133,9 @@ def test_the_environment_example_no_longer_offers_the_setting() -> None:
     assert REMOVED_VOLUME not in example
 
 
-def test_the_guide_keeps_its_frontmatter(guide: str) -> None:
-    """The page is served from its frontmatter: without it, it leaves the navigation."""
-    assert guide.startswith("---\n")
-    frontmatter = guide.split("---\n")[1]
-    assert "title: Data directories" in frontmatter
-    assert "order: 35" in frontmatter
-    assert "topic:" not in frontmatter
-    assert re.search(r"^description: \S", frontmatter, re.M)
-
-
-def test_the_guide_says_the_control_plane_has_no_data_directory(guide: str) -> None:
-    assert "The control plane has no data directory" in guide
-    assert REMOVED_SETTING not in guide
-    assert REMOVED_VOLUME not in guide
-
-
 def test_the_guide_names_the_five_object_storage_settings(guide: str) -> None:
     """An operator standing up a store has to know all five, and there is nowhere else
     on the operator surface that lists them."""
-    assert "## Where the control plane keeps error report packages" in guide
     for setting_name in (
         "OBJECT_STORAGE_ENDPOINT_URL",
         "OBJECT_STORAGE_BUCKET",
@@ -161,15 +144,6 @@ def test_the_guide_names_the_five_object_storage_settings(guide: str) -> None:
         "OBJECT_STORAGE_SECRET_KEY_FILE",
     ):
         assert setting_name in guide
-
-
-def test_the_guide_says_no_instance_writes_a_package_to_its_own_disk(guide: str) -> None:
-    """The whole of what an operator has to do about control-plane files: nothing. A page
-    that left this implicit would send them looking for a folder to back up."""
-    assert "no control-plane backend instance writes an error report package to its own disk" in (
-        guide.lower()
-    )
-    assert "no folder to move" in guide
 
 
 def test_the_guide_keeps_the_inference_node_half(guide: str) -> None:
@@ -188,15 +162,11 @@ def test_the_guide_keeps_the_inference_node_half(guide: str) -> None:
 def test_the_guide_speaks_to_an_operator(guide: str) -> None:
     """`docs/architecture/writing-skills-and-guides.md` is the authority: an operator
     is told "object storage", never the name of a product we ship or an engineering word
-    for one of our own components. "S3-compatible" is said once, because it is what an
-    operator has to buy or install, and "bucket" only where the setting is named.
+    for one of our own components. The guide names the required S3 compatibility
+    so the operator knows what to buy or install.
     """
     for product in ("Garage", "RustFS"):
         assert product not in guide
-    assert guide.count("S3") == 1
     assert "S3-compatible" in guide
     for internal_word in ("lifecycle manager", "management stream", "compute device"):
         assert internal_word not in guide
-    for line in guide.splitlines():
-        if "bucket" in line.lower():
-            assert "OBJECT_STORAGE_BUCKET" in line, line

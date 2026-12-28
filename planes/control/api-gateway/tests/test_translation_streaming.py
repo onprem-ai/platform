@@ -220,8 +220,8 @@ def events_of(stream_text: str) -> list[tuple[str, str]]:
 async def test_a_translated_streaming_request_arrives_as_chat_completions_with_usage(
     translated_client,
 ) -> None:
-    """The engine is asked in its own vocabulary, and asked to report exact usage -- the
-    #411 fix: without `stream_options.include_usage` the engine sends no counts and the
+    """The engine is asked in its own vocabulary, and asked to report exact usage.
+    Without `stream_options.include_usage` the engine sends no counts and the
     Anthropic message_delta carries zeros forever, including for streams that finished."""
     client, registry = translated_client
 
@@ -380,7 +380,7 @@ async def test_an_untranslatable_body_is_refused_with_the_field_that_failed(
 async def test_an_engine_that_dies_mid_stream_says_so_inside_the_stream_exactly_once(
     translated_client,
 ) -> None:
-    """The #407 fix: after a 200 is committed, an error event is the only way a client
+    """After a 200 is committed, an error event is the only way a client
     learns the generation failed -- a silently truncated stream is indistinguishable from
     a finished one. The failure is also counted once, as an answer that broke off, not as
     a served request and not as a refusal."""
@@ -621,7 +621,7 @@ async def test_the_mode_can_be_forced_while_advertisements_are_claims(
     translated_client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`always` and `never` exist because a route's protocols are the node's claim, not a
-    measurement (issue #7): until they are derived from what the engine actually serves,
+    measurement: until they are derived from what the engine actually serves,
     an operator or a test needs to force the decision rather than trust the claim."""
     client, registry = translated_client
     registry.protocols = ("API_PROTOCOL_ANTHROPIC",)

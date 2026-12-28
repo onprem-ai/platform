@@ -68,7 +68,7 @@ def _heavy_inventory() -> pb.NodeHardwareInventory:
 
 def _heavy_detections() -> list[ProviderDetection]:
     """Providers with long probe evidence: the part of a real record that made one node
-    list 83,000 characters for 4 nodes (issue #338)."""
+    list 83,000 characters for 4 nodes."""
     evidence = [
         {"probe": f"___probe___ probe {index}", "output": "x" * 1_500, "error": ""}
         for index in range(6)

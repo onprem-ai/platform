@@ -120,7 +120,7 @@
   kind: explore
   question: >-
     Which settings differ between the revision {model} runs now and the one before?
-  source: docs/proposals/deploy-profile-revisions.md
+  source: docs/architecture/catalogs.md
   todo: >-
     Start: revisions differ in one flag. Check: answer names the flag and both values
 

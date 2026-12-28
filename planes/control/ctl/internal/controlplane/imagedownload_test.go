@@ -52,9 +52,7 @@ func pullAnswerSecretsAreAbsent(t *testing.T, message string) {
 // TestTheFailedImageDownloadAnswersItsClassInCauseAndFixLines: the engine's
 // own answer is classified, not guessed, and each class with the proxy
 // settings the download could have taken answers its own Cause and Fix
-// lines, in the project's message layout (issue #348). The first scenario is
-// the case of the issue, spelled out letter for letter; the others assert
-// the lines each class and proxy state adds.
+// lines, in the project's message layout.
 func TestTheFailedImageDownloadAnswersItsClassInCauseAndFixLines(t *testing.T) {
 	trustedFolder := Layout{}.TrustedCertificateAuthoritiesDirectory()
 	scenarios := []struct {

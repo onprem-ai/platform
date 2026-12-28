@@ -7,9 +7,8 @@ signs a person in there, and follows the redirect back to the callback.
 
 The certificate failures are the exception: they need the real TLS handshake, so their
 identity provider is a TLS server in this process whose certificate comes from an
-authority of the operator's that the loaded set does not trust (issue #350, decision
-C7, the message half: the message is the operator layout -- the destination, the
-SSL reason, the folder and the restart).
+authority of the operator's that the loaded set does not trust. The message must name
+the destination, the SSL reason, the folder and the restart.
 """
 
 import http.server
@@ -522,7 +521,7 @@ async def test_an_unreachable_identity_provider_is_an_expected_error(harness) ->
 async def test_a_certificate_failure_at_sign_in_names_the_folder_and_the_restart(
     tmp_path, monkeypatch
 ) -> None:
-    """The sign-in half of the single sign-on call site (issue #350, decision C7):
+    """The sign-in half of the single sign-on call site:
     a discovery refusal whose cause is a certificate this control plane does not
     trust becomes the provider-unreachable failure whose detail is the operator
     layout -- the certificate failure's Cause lines, with the original error
@@ -796,7 +795,7 @@ async def test_the_connection_test_reports_each_check(harness) -> None:
     failed = (await admin_browser.post("/api/config/single-sign-on/test-connection", json={})).json()
     assert failed["succeeded"] is False
     # The next step is the operator layout, and its Fix steps name the folder and
-    # the restart (issue #350, decision C6).
+    # the restart.
     assert_is_operator_layout(failed["next_step"])
     assert "trusted-certificate-authorities/" in failed["next_step"]
     assert "sudo onprem-ai-ctl restart" in failed["next_step"]
@@ -807,8 +806,7 @@ async def test_the_connection_test_reports_what_is_loaded_and_a_changed_folder(
 ) -> None:
     """The connection test names the certificate authorities the control plane
     loaded at start, and says when the folder holds different files than that loaded
-    set: the next step is the restart that applies the change (issue #350, decision
-    C6)."""
+    set: the next step is the restart that applies the change."""
     admin_browser, _sessions, _application, _identity_provider = harness
     await _configure(admin_browser)
     authority = OperatorCertificateAuthority()
@@ -851,8 +849,7 @@ async def test_the_connection_test_reports_what_is_loaded_and_a_changed_folder(
 async def test_the_connection_test_names_the_folder_when_the_certificate_is_not_trusted(
     harness, tmp_path, monkeypatch
 ) -> None:
-    """The connection-test half of the single sign-on call site (issue #350,
-    decision C7): the identity provider's certificate is not trusted, and the next
+    """The connection-test half of the single sign-on call site: the identity provider's certificate is not trusted, and the next
     step names the destination, the SSL reason, the folder and the restart. The
     check above the next step keeps the reason, with the original exception
     detail. The real TLS handshake, so the exception chain is the one authlib's

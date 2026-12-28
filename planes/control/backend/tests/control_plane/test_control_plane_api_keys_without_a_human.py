@@ -204,7 +204,7 @@ async def test_the_machine_command_refuses_with_the_next_step(harness) -> None:
 async def test_the_machine_command_revokes_a_key_by_name_or_id_and_creation_names_it(
     harness, capsys
 ) -> None:
-    """Issue #44: what the machine makes, the machine removes."""
+    """What the machine makes, the machine removes."""
     _browser, agent, sessions, _application = harness
     key = await _machine_api_key(sessions, "--username", ADMIN_USERNAME, "--name", "ci")
     captured = capsys.readouterr()

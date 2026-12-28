@@ -1,5 +1,5 @@
 // The forward proxy the control plane's machine reaches the internet
-// through (issue #348): the two settings HTTPS_PROXY and NO_PROXY of the
+// through: the two settings HTTPS_PROXY and NO_PROXY of the
 // config file, which onprem-ai-ctl install writes into the generated file.
 // This program's own downloads (the release
 // manifest, the compose file, the program) take it explicitly, through the
@@ -269,8 +269,8 @@ func (p *OutboundProxy) ConfigureTransport(transport *http.Transport) {
 // with the proxy applied, roots trusted (TrustPool: the machine's system roots
 // plus the operator's own certificate authorities), and the given overall
 // timeout (0 for none). The downloads trust what the install's proxy check
-// trusted, so a proxy that inspects TLS and passed the check carries them too
-// (issue #350). With no proxy configured it answers a client whose transport
+// trusted, so a proxy that inspects TLS and passed the check carries them too.
+// With no proxy configured it answers a client whose transport
 // names no proxy at all, so a shell's HTTPS_PROXY cannot reach this program's
 // downloads.
 func (p *OutboundProxy) HTTPClient(timeout time.Duration, roots *x509.CertPool) *http.Client {
@@ -313,8 +313,7 @@ const OutboundProxyCheckTimeout = 30 * time.Second
 // (connectResponseDetailLimit).
 const connectAnswerDetailLimit = 512
 
-// Check proves the proxy before the install saves it (issue #348, decision
-// E2): one HTTPS request to target, the request the install itself makes
+// Check proves the proxy before the install saves it: one HTTPS request to target, the request the install itself makes
 // next (the release manifest's), through the proxy with the exceptions
 // applied, and with roots trusted (TrustPool: the machine's system roots
 // plus the operator's own certificate authorities, whose folder
@@ -397,7 +396,7 @@ func canonicalAddress(target *url.URL) string {
 }
 
 // checkFailure classifies the one check request's failure into the failure
-// the install stops with (issue #348, E2), laid out in the project's message
+// the install stops with, laid out in the project's message
 // layout: the proxy named (its sign-in never shown), what it answered or why
 // it could not be reached as the Cause, and the next steps for the case as
 // the Fix steps. The inference node answers the same cases for its own

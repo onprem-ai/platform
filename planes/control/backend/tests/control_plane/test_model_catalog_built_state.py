@@ -1,7 +1,7 @@
 """The model catalog's built state: built once per key, read without waiting.
 
 A catalog's list, a profile's record and its stored check result come from one build
-per key (``docs/proposals/model-catalog-built-state.md``). These tests import a real
+per key (``docs/architecture/catalogs.md``). These tests import a real
 fixture catalog and check what the build reads, what a list answers while it runs, and
 what a failed build leaves behind.
 """

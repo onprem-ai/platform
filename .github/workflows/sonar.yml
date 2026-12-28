@@ -73,7 +73,7 @@ jobs:
       # The quality gate is awaited (sonar.qualitygate.wait in
       # sonar-project.properties), so a red gate fails the scan step above
       # and the badge below only ever runs after a genuinely passed gate.
-      # Inert until SonarCloud activation lands (issue #32): without
+      # Inert until SonarCloud activation lands: without
       # SONAR_TOKEN both the scan and this badge are skipped.
       - name: Update quality gate badge
         if: env.HAS_SONAR_TOKEN == 'true' && env.HAS_GIST_SECRET == 'true'

@@ -292,8 +292,7 @@ class IdentityProviderClient:
     async def client_for(
         self, issuer_url: str, client_id: str, secret_client_secret: str
     ) -> Any:
-        # The trust is the set this process loaded at start (issue #350, decision
-        # C6): a file the operator copies into the folder is trusted after
+        # The trust is the set this process loaded at start: a file the operator copies into the folder is trusted after
         # `sudo onprem-ai-ctl restart`, never at the next sign-in. The loaded set
         # is part of the cache key, so a reload -- a test simulating that restart
         # -- builds a new client; the trust itself is loaded by ``ssl_context`` in
@@ -474,8 +473,7 @@ def _provider_failure(exc: Exception) -> SingleSignOnFailure:
     if isinstance(exc, (httpx2.HTTPError, ssl.SSLError, OSError)):
         reason = f"{type(exc).__name__}: {redact_text(str(exc))}"
         # A certificate this control plane does not trust is the one connection
-        # failure an operator fixes on the control plane's machine (issue #350,
-        # decision C7): the detail is the operator layout -- the certificate
+        # failure an operator fixes on the control plane's machine: the detail is the operator layout -- the certificate
         # failure's Cause lines and Fix steps under this failure's first line,
         # the original error text kept as the last Cause line -- and every other
         # connection failure keeps the detail it had. The audit refusal and the

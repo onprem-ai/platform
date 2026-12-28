@@ -8,7 +8,6 @@ import uuid
 import httpx
 import pytest
 
-from api_gateway import error_reports
 from api_gateway.error_reports import (
     API_GATEWAY_PLANE,
     SUBMIT_PATH,
@@ -255,7 +254,3 @@ async def test_a_streak_stays_one_report_past_the_coalescing_window() -> None:
         assert streak.failed("picker unreachable", _raised("connection refused")) != first
     finally:
         configure_error_reports(None)
-
-
-def test_the_module_is_importable_without_the_gateways_settings() -> None:
-    assert error_reports.MAXIMUM_WAITING_REPORTS > 0

@@ -1,4 +1,4 @@
-"""The wait-for-change reads (issue #82): one call answers when a state changed or the
+"""The wait-for-change reads: one call answers when a state changed or the
 wait ended, and says in one field whether to wait on, go on or act."""
 
 import uuid

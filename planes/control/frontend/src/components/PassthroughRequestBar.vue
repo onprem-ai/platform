@@ -167,7 +167,6 @@ function barHeight(value: number): string {
   })
 }
 
-// Separator unified to the shared en-dash (was a plain hyphen; issue #416).
 function segmentTimeLabel(segIdx: number): string {
   return sharedSegmentTimeLabel(segIdx, props.segmentMinutes)
 }

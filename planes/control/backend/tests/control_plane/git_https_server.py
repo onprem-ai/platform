@@ -197,7 +197,7 @@ def trust_certificate(monkeypatch, folder: Path, certificate: Path) -> Path:
     """Trust ``certificate`` the way an operator does: copy it into the folder the
     control plane reads its own certificate authorities from, point the control plane
     at that folder, and load the folder as the control plane loads it at start
-    (``load_trusted_certificate_authorities_at_start``, issue #350, decision C6).
+    (``load_trusted_certificate_authorities_at_start``).
     The test's load stands for the operator's ``sudo onprem-ai-ctl restart``: the
     control plane keeps what it loaded until the next start."""
     from control_plane.config import settings

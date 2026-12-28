@@ -4,8 +4,7 @@ import { computed, type ComputedRef, type Ref } from 'vue'
  * Shared math and label helpers for the segment bar-chart family
  * (UptimeBar, LatencyBar, EventsDots, TokenUsageBar, PassthroughRequestBar).
  * Each component keeps its own template and data mapping; the grouping,
- * scaling, and label logic lives here so the variants cannot drift apart
- * (extracted for issue #416).
+ * scaling, and label logic lives here so the variants cannot drift apart.
  */
 
 // En-dash time-range separator (UI text). Escaped so this .ts source stays ASCII-only.

@@ -158,3 +158,42 @@ shutdown. Elsewhere it is never started, and the capability is `not_checked` or
 `not_applicable`, not an error. The node also reads per-GPU counters from NVML directly
 (ECC errors, remapped rows, energy, clocks and throttle reasons) into its telemetry
 sample. Details: [gpu-observability.md](gpu-observability.md).
+
+## Recognizing a reinstalled machine
+
+The installation's node UUID can change on reinstall. On the first
+identity report from a new registration, `control_plane/hardware_fingerprint.py`
+compares its hardware signals with stored registrations. A connected
+registration cannot be adopted. The order of comparison matters.
+
+| Tier | Signal | Comparison |
+|---|---|---|
+| 1 | Public TPM endorsement key | Exact match when available |
+| 2 | SMBIOS product UUID | Normalize equivalent UUID spellings |
+| 3–5 | System, board and chassis serials | Compare each serial separately in that order |
+| 6 | Machine ID | Identifies an OS installation |
+| 7–9 | GPU UUIDs, disk serials and physical MAC addresses | Compare each set separately in that order |
+
+Use the strongest tier both sides can supply. A set matches when the live
+set contains all recorded members, allowing hardware additions. An absent
+signal leaves the next tier available. Multiple candidates at the same
+tier are an ambiguity to show the operator. Never pick one automatically.
+
+The operator can decline the association or confirm adoption of the old
+identity. Confirmation allows the node to reconnect under the original
+registration and retain its history. See [certificate management](certificate-management.md)
+for re-enrollment. Keep the identity signals out of published test snapshots.
+
+## Dependency groups on the Servers page
+
+The node reports whether it found a dependency on the host or in a
+container. The form describes where the component runs. It stays the
+same if responsibility for installing it changes. `NodeCards.vue` groups
+by that field and renders an unspecified form after the groups without
+a heading. Guessing from a component name would hide an inconclusive probe.
+
+The NVIDIA driver determines the CUDA compatibility ceiling. Its NVML
+library and the NVIDIA Container Toolkit run on the host. A host CUDA
+toolkit is optional for engines that bring their own runtime. The DCGM
+exporter belongs to the containerized group because the node runs a
+pinned image. Its version tells the reader which image is running.

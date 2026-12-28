@@ -369,7 +369,7 @@ class RotationProgressView(BaseModel):
 
 
 #: One trusted certificate's state against what this control-plane backend instance
-#: loaded at start (issue #350, decision E11).
+#: loaded at start.
 TrustedCertificateAuthorityState = Literal[
     "loaded", "added_since_start", "removed_since_start"
 ]
@@ -818,7 +818,7 @@ async def trusted_certificate_authorities_view(
     now: datetime,
 ) -> TrustedCertificateAuthoritiesView:
     """The operator's own trusted certificate authorities, as the card's Trusted
-    certificate authorities part shows them (issue #350, decision E11): the folder
+    certificate authorities part shows them: the folder
     as it is now against the set this control-plane backend instance loaded at
     start, compared per certificate, by SHA-256 fingerprint and never by file name,
     so a file that only moved or was renamed keeps its certificate's state, and a
@@ -828,7 +828,7 @@ async def trusted_certificate_authorities_view(
     service that reads the bundle: a missing or unreadable marker requires one.
 
     Reading writes nothing: no error report, no audit entry. The reports the start
-    wrote for the files it could not use (decision E7) are linked here by their id;
+    wrote for the files it could not use are linked here by their id;
     a problem that appeared after the start shows with none, because the next start
     reports it. The folder itself being unreadable is the folder's problem, not a
     file's, so it has no place in this per-file list; the start's report for it is

@@ -688,7 +688,7 @@ async def test_a_retry_of_a_failure_a_retry_cannot_fix_is_refused_with_the_nodes
     api: ApiHarness,
 ) -> None:
     """A permanent failure (retryable false) is not retried: a new revision would only
-    repeat it, and the weight would wait forever (issue #154, item 3)."""
+    repeat it, and the weight would wait forever."""
     await api.client.post(
         f"{COMMAND_PATH}/model-artifacts/request-download",
         json=_download_body(api.inference_node_id, "rtx6k/model-a"),
@@ -777,7 +777,7 @@ async def test_a_retry_of_a_downloaded_weight_is_refused(api: ApiHarness) -> Non
 async def test_a_removal_answers_what_it_removed_the_space_and_the_revision(
     api: ApiHarness,
 ) -> None:
-    """A removal says what it did (issue #154, item 15): the weight, the space the node
+    """A removal says what it did: the weight, the space the node
     frees by deleting it (its last reported size), and the revision that carries it."""
     await api.client.post(
         f"{COMMAND_PATH}/model-artifacts/request-download",
@@ -825,7 +825,7 @@ async def test_a_removal_answers_what_it_removed_the_space_and_the_revision(
 async def test_a_set_that_shares_files_lists_and_frees_only_its_unshared_bytes(
     api: ApiHarness,
 ) -> None:
-    """Two sets with the same files share them on disk (issue #437, C5): the listing
+    """Two sets with the same files share them on disk: the listing
     carries the bytes only this set holds beside its size, and its removal expects to
     free those, not the whole size."""
     await api.client.post(

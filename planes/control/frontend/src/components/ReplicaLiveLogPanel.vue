@@ -28,7 +28,7 @@
 <script setup lang="ts">
 /**
  * One follow of an inference service replica's output, for as long as this
- * component is mounted (docs/proposals/console-log-follow.md).
+ * component is mounted (contracts/management.md).
  *
  * Mounting asks the control plane to follow the replica; the answer is the
  * console log stream the node streams into, which the panel subscribes to

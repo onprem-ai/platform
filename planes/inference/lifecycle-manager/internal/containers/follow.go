@@ -1,6 +1,6 @@
 // The container log follow: a container's recent log lines and then every
 // new line as the container writes it, for a console log follow
-// (docs/proposals/console-log-follow.md). Read-only, like the evidence
+// (contracts/management.md). Read-only, like the evidence
 // reads beside it.
 
 package containers

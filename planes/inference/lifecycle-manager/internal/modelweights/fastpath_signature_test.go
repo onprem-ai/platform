@@ -221,7 +221,7 @@ func TestPullJobFastPathReverifiesTheSignatureAndPromotes(t *testing.T) {
 }
 
 // TestPullJobRepairsATamperedBundleOnDisk: a bundle on disk whose bytes
-// were changed after signing is local damage (E4): the pull fetches the
+// were changed after signing is local damage: the pull fetches the
 // bundle again from the source, verifies it, and swaps in the repaired
 // directory. Nothing is downloaded: every file verifies and is linked.
 func TestPullJobRepairsATamperedBundleOnDisk(t *testing.T) {
@@ -246,7 +246,7 @@ func TestPullJobRepairsATamperedBundleOnDisk(t *testing.T) {
 // TestPullJobStopsWhenTheSourceBundleFails: a bundle from the source that
 // does not verify (tampered, or from a signer the policy does not trust)
 // stops the pull with the complete reason, and the current directory is
-// left exactly as it was (E3).
+// left exactly as it was.
 func TestPullJobStopsWhenTheSourceBundleFails(t *testing.T) {
 	for name, sign := range map[string]func(t *testing.T, sums []byte) []byte{
 		"tampered": func(t *testing.T, sums []byte) []byte {

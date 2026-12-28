@@ -456,7 +456,7 @@ func TestLayoutForRefusesAnUnsupportedOperatingSystem(t *testing.T) {
 }
 
 // TestRootProgramPathsPutEachFileInTheTreeOfItsOwner is the layout rule of
-// docs/architecture/inference-node-root-program-updates.md read against L1: the
+// docs/architecture/inference-node-root-program-updates.md: the
 // request the inference node writes lives in a tree it owns, and the answer and the
 // record root writes live where the service account may not write. The paths are the
 // ones the design names, so they are asserted exactly: the inference node's updater
@@ -490,7 +490,7 @@ func TestRootProgramPathsPutEachFileInTheTreeOfItsOwner(t *testing.T) {
 	}
 	// What the root updater downloads to install from is its own, beside the
 	// inference node's cache and never inside it: a program running as root reads
-	// and writes that tree, and L1 allows it to hand a file to a service account
+	// and writes that tree, and it can hand a file to a service account
 	// only in the one direction of an answer the requester reads back.
 	if filepath.Dir(linux.RootProgramsCacheDirectory) != filepath.Dir(linux.CacheDirectory) {
 		t.Fatalf("the root updater's cache %s is not beside the inference node's %s, in the shared directory the "+
@@ -794,9 +794,8 @@ func TestANewConfigurationGetsEveryAddressInTheGivenOrder(t *testing.T) {
 // TestAnInstallOverAnInstalledNodeAppliesTheOperatorsAddress: an operator
 // who passes --control-plane-addresses over an installed node states where
 // it connects; the address in the file is replaced, every other value
-// stays, and the run says once what changed (#124: the run claimed the
-// address was applied, then kept the stale one, and the node retried a
-// dead address).
+// stays, and the run says once what changed. Keeping a stale address would
+// leave the node retrying a dead endpoint.
 func TestAnInstallOverAnInstalledNodeAppliesTheOperatorsAddress(t *testing.T) {
 	install, layout, root := newTestInstaller(t, "linux", newFakeRunner())
 	path := filepath.Join(root, layout.EnvFile)

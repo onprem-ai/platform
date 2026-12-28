@@ -506,7 +506,7 @@
                   <!-- The deploy profile checker found errors or warnings: a subtle
                        triangle that opens them. Drawn only when there is something to
                        show -- an exception to the always-drawn rule the human asked
-                       for (#186); the full report, passes included, is always one step
+                       for; the full report, passes included, is always one step
                        away under "Check results" in the menu. -->
                   <button
                     v-if="config.check_errors + config.check_warnings > 0"
@@ -1015,7 +1015,7 @@
         : null"
     />
 
-    <!-- The deploy profile checker's report for one profile (#186) -->
+    <!-- The deploy profile checker's report for one profile -->
     <DeployProfileCheckDialog
       v-if="checkDialogConfig !== null"
       v-model:open="checkDialogOpen"

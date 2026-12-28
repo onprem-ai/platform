@@ -686,7 +686,7 @@ async def test_a_program_calling_a_wrong_command_is_told_what_this_control_plane
     harness,
 ) -> None:
     """A script or an agent with a control plane API key: its wrong path or method is
-    its to correct (#184). The answer names the methods the path accepts (and the Allow
+    its to correct. The answer names the methods the path accepts (and the Allow
     header), or the nearest commands, and the OpenAPI document; never "this page is
     newer than the control plane"."""
     main, _browser, sessions = harness

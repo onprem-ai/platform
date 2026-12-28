@@ -3,7 +3,7 @@
 The control plane writes the final configuration (references filled in, the templates
 file beside it) into a directory it shares with the Alertmanager container
 (``ALERTMANAGER_CONFIG_DIRECTORY``) and asks Alertmanager to reload
-(docs/proposals/alert-notifications.md, "Getting the configuration to Alertmanager").
+(docs/architecture/metrics-and-observability.md, "Getting the configuration to Alertmanager").
 The files are derived: every write rebuilds them from PostgreSQL, so a control-plane
 backend instance holds no state of its own.
 

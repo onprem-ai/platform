@@ -744,10 +744,9 @@ export interface InferenceServiceWithPods {
   // Desired replica count from spec.predictor.minReplicas (KServe default 1).
   desired_replicas?: number
   // Per-status count lines for live (non-terminal) pods vs desired_replicas.
-  // Backend-computed (PodStatusSummaryBuilder) so the denominator is never raw
-  // pod count, which also includes terminal eviction corpses (#423).
+  // The raw pod count includes evicted pods and would inflate the denominator.
   pod_status_summary?: PodStatusSummaryLine[]
-  // Terminal pod corpses (evicted/completed/failed) that Kubernetes has not
+  // Terminal pods (evicted/completed/failed) that Kubernetes has not
   // garbage-collected, reported separately from the live readiness fraction.
   terminal_pod_summary?: TerminalPodSummary | null
 }
@@ -760,7 +759,7 @@ export interface PodStatusSummaryLine {
   is_healthy: boolean
 }
 
-/** Summary of terminal pod corpses Kubernetes never garbage-collected (#423). */
+/** Summary of terminal pod corpses Kubernetes never garbage-collected. */
 export interface TerminalPodSummary {
   count: number
   dominant_reason: string

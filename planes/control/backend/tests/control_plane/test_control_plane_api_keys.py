@@ -1445,7 +1445,7 @@ async def test_the_audit_record_of_a_new_key_carries_its_lifetime_and_address_li
     assert "lifetime_hours" not in parameters_by_name["forever"]
 
 
-# A key reads and revokes itself (issues #81 and #44)
+# A key reads and revokes itself
 
 
 async def test_a_key_with_one_scope_reads_what_it_may_do_and_revokes_itself(harness) -> None:

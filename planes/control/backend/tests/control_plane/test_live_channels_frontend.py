@@ -3,9 +3,8 @@ live store declares and listens for are exactly the ones this control plane carr
 
 A channel the control plane retires while the store still declares it leaves a view
 waiting for a snapshot that never comes; a channel the control plane adds that the store
-does not declare is one no page can subscribe to. Both happened (issue #207: five
-channels the store kept for months after the control plane stopped carrying them), so
-the two lists are compared here, where the control plane's registry is the source.
+does not declare is one no page can subscribe to. The two lists are compared here,
+where the control plane's registry is the source.
 """
 
 import re

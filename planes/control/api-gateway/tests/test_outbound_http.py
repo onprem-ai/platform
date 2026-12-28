@@ -1,7 +1,7 @@
 """The API gateway's one outbound client builder: a service of the control
 plane is never reached through the operator's proxy, no caller can supply the
 two settings the builder owns, and every other option reaches the client
-unchanged, a transport a test injects included (issues #350 and #348)."""
+unchanged, a transport a test injects included."""
 
 import asyncio
 import socket

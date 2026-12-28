@@ -2,7 +2,7 @@
 # Decide which component test suites a change needs: read the changed paths (one
 # per line) on stdin and print one "<area>=true|false" line per suite, the form a
 # GitHub Actions step writes to $GITHUB_OUTPUT. The component-tests workflow runs a
-# pull request's suites from these lines (issue #465): a change to one plane waits
+# pull request's suites from these lines: a change to one plane waits
 # for that plane's suites, not for every suite of the repository.
 #
 # Usage: git diff --name-only <base>...<head> | dev/ci-changed-areas.sh

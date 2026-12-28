@@ -35,7 +35,7 @@ def prefix_caching_stated(profile: ProfileFiles, _context: DeployContext) -> lis
     """vLLM's default for prefix caching differs by version and model architecture:
     hybrid models (linear attention or Mamba layers with full attention) run without it
     before vLLM 0.28 unless the command asks for it (vllm-project/vllm#50991). A profile
-    that states neither form changes behaviour unseen when its image changes (#183)."""
+    that states neither form changes behaviour unseen when its image changes."""
     if profile.document is None:
         raise RuleNotApplicable("the marker did not parse")
     if profile.document.runtime.engine != "vllm":

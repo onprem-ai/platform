@@ -19,8 +19,8 @@ const updateHandedOverVariable = "ONPREM_AI_CTL_UPDATE_HANDED_OVER"
 var execProgram = syscall.Exec
 
 // handOverUpdate runs the update with the target release's own onprem-ai-ctl,
-// so the update code of the release being installed carries out its update
-// (issue #331), as the update job does when the update starts from the
+// so the update code of the release being installed carries out its update,
+// as the update job does when the update starts from the
 // control plane's pages. The program is downloaded from the release, checked
 // against the release manifest's digest, kept in the update's folder and run
 // in place of this process. It answers only when nothing was handed over: the

@@ -1325,7 +1325,7 @@ func replicaSpecOf(
 // into the package, under deployment-plans/<digest>/, exactly the bytes the
 // node was told to run: the launch command a failed container ran comes from
 // these files, and a package without them forced the plan to be reconstructed
-// from a catalog checkout that may not match the machine that sent it (#84).
+// from a catalog checkout that may not match the machine that sent it.
 // Each read goes through the plan store's own verification, so a byte that is
 // not what the plan lists never lands in a package. A replica with no
 // deployment plan (a direct-process replica) and a plan the node no longer

@@ -1,6 +1,6 @@
 """A compose service's ``shm_size`` is a size the inference node applies as written.
 
-The node sets the container's ``/dev/shm`` to the plan's ``shm_size`` (platform issue 277),
+The node sets the container's ``/dev/shm`` to the plan's ``shm_size``,
 so a size it cannot read, or zero, is a defect of the profile named when the profile is
 parsed, not a refusal by the node while a deploy is already underway. Docker writes the
 units with and without the trailing ``b`` (``32g``, ``32gb``): the catalog's profiles use

@@ -129,7 +129,7 @@ def _store_with_metadata(request: httpx.Request) -> httpx.Response:
 
 async def test_the_metric_list_holds_the_platforms_metrics_without_their_text() -> None:
     """A list of every name the store holds was 20,000 characters, most of them the
-    store's own (issue #109, D40)."""
+    store's own."""
     path = "/api/v1/time-series/list-names"
 
     listed = (await _get(_application(_store_with_metadata), path, {})).json()

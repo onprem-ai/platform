@@ -1,8 +1,8 @@
 # Node-managed volumes: weights, kernel caches and shared memory
 
-Status: proposal. Brings together #409 (a persistent kernel cache per inference node), the sharing phase of
-`docs/proposals/host-ram-booking.md` (phase 7, decision 10) and its gate #378, and the weights volumes that
-exist today, as one mechanism.
+The proposal combines a persistent kernel cache on each inference node,
+[shared host memory](host-ram-booking.md#sharing) and the existing weights
+volumes.
 
 ## Problem
 
@@ -13,14 +13,14 @@ subset refuses host paths, host namespaces and external volumes, so a profile ca
 
 Two needs do not fit:
 
-- **Kernel caches (#409).** Engines compile GPU kernels at start, up to about 20 minutes for large profiles.
+- **Kernel caches.** Engines compile GPU kernels at start, up to about 20 minutes for large profiles.
   Every start compiles again, so profiles bake caches into their images, and a baked cache is tied to the
   machine it was warmed on: a cache warmed on an AVX-512 CPU killed the engine with SIGILL on an Intel Core node
   (`docs/learnings/261125-baked-kernel-cache-sigill-intel-core.md`).
-- **Tables several replicas could share (host RAM proposal, phase 7; #378).** The one-GPU Qwen3.8 Flash Next
+- **Tables several replicas could share.** The one-GPU Qwen3.8 Flash Next
   replica holds a 26.8 GiB PLE n-gram table in host RAM. Two replicas hold it twice and do not fit a 61.6 GiB
   machine; on 2026-12-01 two of them next to a running replica exhausted the RAM and the kernel and earlyoom
-  killed engines (#473). The engine can keep the table in shared memory and let a second replica attach to it
+  killed engines. The engine can keep the table in shared memory and let a second replica attach to it
   (`VLLM_PLE_TABLE_MEMORY=shared`, `VLLM_PLE_SHARED_TABLE_ROLE=attach`), but each container has its own
   `/dev/shm`: two containers never see each other's.
 
@@ -36,34 +36,34 @@ the RAM ledger. Designed together, a newcomer learns one pattern.
    names a host path, a size on disk or a lifetime.
 2. **The role says the medium, who writes and how long it lives** (table below). Nothing else in the format does.
 3. **One key function.** Which replicas share a volume is decided by a key the node computes: a canonical hash
-   over role-specific inputs (#409, design question 1, decided 261125). Two replicas share a volume only when
+   over role-specific inputs. Two replicas share a volume only when
    their keys are equal, and only on one inference node; nothing is shared between machines.
 4. **Fill once, then use.** A `cache` or `shared-memory` volume is either `empty` or `filled` when a replica
    starts. The first replica of a key fills it; the node starts the next replica of the same key only when the
    filler is ready, and that replica finds it `filled`. The container learns which from one environment
    variable per volume, `AI_DEPLOY_VOLUME_<NAME>=empty|filled`; how an engine acts on it (compile and write,
    build the table, attach to it) is the profile's own wiring in `compose.yaml` and `container-files/`, never a
-   field of the format ("Generic fields only", `docs/architecture/ai-deploy-profiles/format.md`).
+   field of the format (see [the profile format](../architecture/ai-deploy-profiles/README.md)).
 5. **A failed fill is thrown away.** A volume whose filler failed before it was ready is discarded, not reused:
    a half-written kernel cache or table crashes the next start.
 6. **Counted once, where it lives.** A weights or cache volume counts against the disk of the cached file set
    directory and shows in the node's Storage view. A shared-memory volume counts against the machine's host RAM
-   once, in the host RAM ledger (host RAM proposal, decision 10), not once per replica.
+   once, in the host RAM ledger, not once per replica.
 7. **Operators can see and clear every volume** per inference node (UI, API, MCP, node CLI). Clearing a volume
    a running replica uses is refused with the replicas that use it.
 
 ## The three roles
 
-| | `weights: <role>` (exists) | `cache: <name>` (#409) | `shared-memory: <name>` (new) |
+| | `weights: <role>` (exists) | `cache: <name>` | `shared-memory: <name>` (new) |
 |---|---|---|---|
 | Holds | a cached file set: the checkpoint the deploy names | what an engine writes to start faster next time: compiled kernels, autotuning results | what replicas of one model would otherwise each hold in RAM: a lookup table, an embedding table |
 | Medium | disk, in the cached file set directory | disk, in the cached file set directory, `kernel-caches/` | RAM: a tmpfs the node creates with the declared `size` |
 | Who writes | the inference node (download), before the replica starts | the filling replica; then each replica of the key | the filling replica only |
-| Mount | read-only | read-write | read-write for the filler, read-only for the others (if the engine's attach allows it; #378 answers) |
-| Key inputs | the model weights cache key (exists) | schema version, engine image digests, normalised command and environment, `model`, CPU, GPUs, driver branch (#409) | schema version, engine image digests, normalised command and environment, `model`, the volume's name and `size` |
+| Mount | read-only | read-write | read-write for the filler, read-only for the others (if the engine's attach allows it) |
+| Key inputs | the model weights cache key (exists) | schema version, engine image digests, normalised command and environment, `model`, CPU, GPUs, driver branch | schema version, engine image digests, normalised command and environment, `model`, the volume's name and `size` |
 | Survives a container stop | yes | yes | yes, while another replica of the key uses it, then for a grace period (default 10 minutes) so a redeploy reuses it |
 | Survives a reboot of the machine | yes | yes | no: RAM. The next replica finds it `empty` and fills it again |
-| Removed | when no deployment references it (exists) | when no deployment of its key exists on the node, after a grace period, and above a size cap per node (#409 question 4) | after the last replica of its key stopped and the grace period ended |
+| Removed | when no deployment references it (exists) | when no deployment of its key exists on the node, after a grace period, and above a size cap per node | after the last replica of its key stopped and the grace period ended |
 | Counted against | disk (Storage view) | disk (Storage view) | host RAM, once per machine (RAM ledger) |
 | Second, unrelated model that uses it | every model | every engine that compiles (vLLM, SGLang, TensorRT-LLM) | DeepSeek V4 and V4.1 Engram tables, Gemma 3n per-layer embeddings, Qwen3.8 PLE tables |
 
@@ -84,14 +84,14 @@ declared in compose ──> key computed by the node ──> volume exists? ─�
 
 - **Start gate.** While a volume of a key is being filled, the node holds back every other replica of that key
   on that node, with the status "Waiting for <volume> to be filled by replica <id>". This is the same gate the
-  host RAM proposal uses for concurrent starts; it also avoids the start storm of #374. A wait never blocks a
+  host RAM proposal uses to limit concurrent starts. A wait never blocks a
   deploy: the deploy is accepted and the replica waits.
 - **What "ready" is.** The filler is ready when its replica reaches READY. A profile whose engine fills the volume
   later than that is a profile bug, the same as an engine that answers its health check too early.
-- **Kernel caches keep #409's rules** within this lifecycle: the key, the `cache-key.yaml` manifest, seeding from
+- **Kernel caches** need the key, the `cache-key.yaml` manifest, seeding from
   an AVX2-warmed image cache, the size cap and the `kernel-caches/` folder outside the node's data directory.
   After the fill, replicas of the key write new kernels into the cache while they run; whether that needs a
-  per-file lock or a scratch directory promoted by an atomic rename is #409's question 2 and stays open there.
+  per-file lock or a scratch directory promoted by an atomic rename remains open.
 - **Shared memory is written once.** After the fill, the volume is read-only for every replica, so no replica can
   corrupt a table another one reads.
 
@@ -102,7 +102,7 @@ declared in compose ──> key computed by the node ──> volume exists? ─�
   container is removed, the kernel moves the charge to the parent cgroup; the pages stay in RAM and in the
   ledger until the volume is removed.
 - **The ledger counts a shared-memory volume once per machine**, as an entry of its own next to the replicas, with
-  the replicas that use it. Placement (#375) adds the `size` only for the first replica of a key on a machine.
+  the replicas that use it. Placement adds the `size` only for the first replica of a key on a machine.
 - **Swap.** A tmpfs can be swapped out; a table that is swapped makes every lookup a disk read. The volume is
   created without `noswap` today (Linux 6.4 and newer offer it); whether to set it is an open question.
 
@@ -125,7 +125,7 @@ at the replica's start, so the node and the plan agree on which replica fills. B
 
 - Compute the keys (one function, inputs per role) and keep, per volume: key, role, location, state (`empty`,
   `filling` with the filler's replica id, `filled`), size, users, last used.
-- Create a `cache` folder under `<cached file set directory>/kernel-caches/<key>/` (#409) and a `shared-memory`
+- Create a `cache` folder under `<cached file set directory>/kernel-caches/<key>/` and a `shared-memory`
   volume as a Docker volume of the `local` driver with `type=tmpfs` and `o=size=<size>`, named
   `onprem-ai-shared-<first 16 hex of the key>`.
 - Hold the start gate, set `AI_DEPLOY_VOLUME_<NAME>`, mount the volume per role and state, discard a volume whose
@@ -136,7 +136,7 @@ at the replica's start, so the node and the plan agree on which replica fills. B
 
 ## Rollout
 
-0. **Measurement (#378), before anything else of the shared-memory role:** two throwaway replicas of the one-GPU
+0. **Measurement, before anything else of the shared-memory role:** two throwaway replicas of the one-GPU
    Qwen3.8 Flash Next profile on one machine, the table in a tmpfs volume mounted into both by hand, the second
    with `VLLM_PLE_SHARED_TABLE_ROLE=attach`. It shows whether the engine attaches across containers at all,
    whether it can attach read-only, and what the second replica costs in RAM, start time and speed. If it does
@@ -147,25 +147,25 @@ at the replica's start, so the node and the plan agree on which replica fills. B
 1. The key function and the volume registry on the node, with `weights` volumes moved onto it (no behaviour
    change).
 2. The format: `cache` and `shared-memory` roles in the compose subset, validators and conformance.
-3. `cache` volumes (#409): the kernel cache, with its seeding, cap, clearing and Storage view.
+3. `cache` volumes: the kernel cache, with its seeding, cap, clearing and Storage view.
 4. `shared-memory` volumes: the start gate, the fill handshake, read-only after fill, grace period, reboot.
-5. Accounting with the host RAM ledger (host RAM proposal, phase 7): booked once per machine, placement aware.
+5. Accounting with the host RAM ledger: booked once per machine, placement aware.
 
 ## What the first measurements and the 2026-12-01 incident add
 
-Added after the proposal was merged, from the disk card (deployment-catalog #63), the out-of-memory incident of
-2026-12-01 (#473) and the research for #487.
+The disk profile (deployment-catalog #63) and the out-of-memory incident on
+2026-12-01 give two cases for measuring how much memory sharing saves.
 
 **1. What fits on the 61.6 GiB machine.** The incident is the acceptance case: a running two-GPU replica (about
 16 GiB of host RAM) and two one-GPU replicas. Per replica, measured: private table 31.6 GiB resident (33.7 GiB
-while loading, #375); disk table 4.7 to 5.5 GiB at rest, 8.3 GiB at its start peak (#63). Shared table: expected,
+while loading); disk table 4.7 to 5.5 GiB at rest, 8.3 GiB at its start peak (#63). Shared table: expected,
 not measured.
 
 | Three replicas (one two-GPU, two one-GPU) | Host RAM | Fits 61.6 GiB |
 |---|---|---|
 | Private table in RAM (today) | 16 + 2 x 31.6 = 79 GiB | no, not even without the two-GPU replica (63.2 GiB) |
 | Table on disk (#63) | 16 + 2 x 5.5 = 27 GiB, 33 GiB at the starts | yes, per-replica figures; two together are not measured |
-| Shared table in RAM (this proposal) | 16 + 27 + 2 x ~4 = ~51 GiB | expected yes, with 10 GiB left; unmeasured (#378) |
+| Shared table in RAM (this proposal) | 16 + 27 + 2 x ~4 = ~51 GiB | expected yes, with 10 GiB left; unmeasured |
 
 The disk route needs no platform change and already fits. The shared-memory role is worth its cost only where
 the prefill speed of the in-RAM table matters (the disk card's prefill is 22 to 28 % slower). The order of the
@@ -178,7 +178,7 @@ A table that is a file of the checkpoint, read through the page cache (a buffere
 the safer memory class: clean file pages are reclaimable (the kernel drops them under pressure instead of
 killing a replica), tmpfs is not. The disk card reads with `O_DIRECT` (native AIO) because the engine's own reader
 does, so it bypasses the cache. Whether a buffered or `mmap` reader of the same table gives the speed of the
-in-RAM table is not known; it is the cheapest thing #378 can measure and may remove the need for the
+in-RAM table is not known; it is the cheapest measurement to make and may remove the need for the
 `shared-memory` role for tables that are derived from checkpoint files. A table the engine builds at start (not a
 file of the checkpoint) still needs the role.
 
@@ -187,7 +187,7 @@ frees their own memory and never the table, so under pressure the kernel or earl
 while the table stays. This argues for:
 
 - a hard bound: the sum of the `size` of all shared-memory volumes on a machine stays below a fraction of its RAM
-  (a default of one half, to be measured), refused or warned at deploy with the numbers (#375);
+  (a default of one half, to be measured), refused or warned at deploy with the numbers;
 - the ledger counting the volume as unreclaimable and the replicas' bookings separately, so the free-RAM figure the
   start gate uses is the real one;
 - the volume's lifetime following its users (decision 7 and the grace period), so an idle table does not hold
@@ -195,9 +195,9 @@ while the table stays. This argues for:
 
 **4. A failed fill must be observed, not timed out.** Decision 5 discards a volume whose filler failed. The node
 has to learn about the failure deterministically, from the container's exit and its out-of-memory events
-(#487: the cgroup's `oom_kill` counter, Docker `oom` events, `memory.oom.group=1` so a kernel kill ends the whole
+(the cgroup's `oom_kill` counter, Docker `oom` events, `memory.oom.group=1` so a kernel kill ends the whole
 container instead of leaving a hung engine that is still "filling"), not from a health-check timeout. A filler
-killed by a userspace killer (earlyoom) leaves no kernel trace; it is the case the kill hook of #487 covers.
+killed by a userspace killer (earlyoom) leaves no kernel trace and needs a separate kill hook.
 
 **5. The start gate must count load peaks, not resident figures.** A one-GPU replica needs 33.7 GiB while
 loading and 31.6 GiB at rest; the disk card 8.3 GiB at its start and 5.5 GiB at rest. The gate (host RAM proposal,
@@ -207,7 +207,7 @@ before the filler's peak, so the gate adds the volume's `size` to the filler's o
 ## Alternatives considered
 
 - **The table through the page cache** (consideration 2 above): no volume role, reclaimable, shared for free. An
-  alternative for tables that are files of the checkpoint, to be measured with #378 before the `shared-memory`
+  alternative for tables that are files of the checkpoint, to be measured on a pair of replicas before the `shared-memory`
   role is built.
 - **Share `/dev/shm` between containers (`ipc: shareable` / `ipc: container:<name>`).** Couples the two
   containers' lifetimes (the second cannot outlive the first), exposes every other shared segment of the first
@@ -215,7 +215,7 @@ before the filler's peak, so the gate adds the volume's `size` to the filler's o
   shared.
 - **A host path the profile names (`/dev/shm/...`, `/var/cache/...`).** The compose subset refuses host paths so
   that where data lives is the node's decision; a profile could otherwise reach anything on the machine.
-- **Bake caches into images (today).** Tied to the warming machine's CPU, driver and GPU (#409, SIGILL), and the
+- **Bake caches into images (today).** Tied to the warming machine's CPU, driver and GPU (a mismatch can cause SIGILL), and the
   image grows with every cache.
 - **Keep the PLE table on disk instead of sharing it in RAM.** Merged as its own card
   (`qwen38-flash-next-nvidia-fp4-1m-disk`, deployment-catalog #63): about 5 GiB of host RAM per replica, decode as
@@ -226,8 +226,8 @@ before the filler's peak, so the gate adds the volume's `size` to the filler's o
 
 ## Open questions
 
-1. Can a replica attach to the table read-only, or does the engine's attach need write access? (#378)
-2. Kernel cache writes after the fill: per-file lock or scratch directory and atomic promote? (#409, question 2)
+1. Can a replica attach to the table read-only, or does the engine's attach need write access?
+2. Kernel cache writes after the fill: per-file lock or scratch directory and atomic promote?
 3. What does a replica waiting at the start gate show, and how long may it wait before the wait itself is
    reported?
 4. `noswap` for shared-memory volumes, where the kernel offers it? Hugepages (`huge=always` on the tmpfs) for
@@ -237,9 +237,9 @@ before the filler's peak, so the gate adds the volume's `size` to the filler's o
 6. How long does refilling a shared-memory volume take after a reboot, and does a replica waiting at the start gate
    meanwhile show that duration? The measurement of phase 0 records it.
 7. Does the engine have a buffered or `mmap` reader for the PLE table (so the page cache can share it), or only
-   the `O_DIRECT` reader of the disk mode? If it has one, is its speed close to the in-RAM table? (#378)
+   the `O_DIRECT` reader of the disk mode? If it has one, is its speed close to the in-RAM table?
 8. What fraction of a machine's RAM may all shared-memory volumes together take, and is it a default, a node
-   setting or a placement rule (#375)?
+   setting or a placement rule?
 
 ## The cold reads
 

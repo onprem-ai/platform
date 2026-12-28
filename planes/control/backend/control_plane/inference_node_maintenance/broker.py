@@ -2,7 +2,7 @@
 
 The answer is matched by the ``request_id`` this instance minted, with the correlation
 every request/answer command uses (``control_plane.inference_node_requests``). A command
-lands only on the instance that holds the node's management stream (GitHub issue #90).
+lands only on the instance that holds the node's management stream.
 """
 
 import uuid

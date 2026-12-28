@@ -92,7 +92,7 @@ func ExpectedLayout(code string, message OperatorMessage) *Failure {
 
 // ExpectedAndReported is a failure an operator action or a wait resolves whose
 // reason also becomes an error report: the message names the next step, the
-// report what the machine saw (issue #348, E2).
+// report what the machine saw.
 func ExpectedAndReported(code, message string) *Failure {
 	return &Failure{Code: code, Message: message, IsExpected: true, AlsoReported: true}
 }

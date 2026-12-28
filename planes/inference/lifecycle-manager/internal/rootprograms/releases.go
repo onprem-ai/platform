@@ -142,7 +142,7 @@ func releaseRootSet(deps Dependencies, service *updater.Executor, manifest *upda
 // sibling of the inference node's cache and not a directory inside it: the
 // service account's cache holds bytes an account this run assumes is compromised
 // may have written, and systemd repairs the ownership of that tree at every
-// service start, which would be a fight over root's files (L1).
+// service start, which would be a fight over root's files.
 //
 // Its parents are made world-traversable as every system directory is, and
 // anything already sitting at that name that is not a directory is refused

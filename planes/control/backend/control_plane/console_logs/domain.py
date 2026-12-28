@@ -4,7 +4,7 @@ A console log chunk crosses three boundaries as one Pydantic record: the Redis P
 notification every control-plane backend instance delivers to its Socket.IO
 subscribers, the Redis Stream entry a reconnecting browser replays from, and the
 Socket.IO payload itself. One shape beats three shapes that drift apart
-(docs/proposals/console-log-streaming.md).
+(contracts/management.md).
 
 The bounds here are constants with their rationale, not settings: no operator can act
 on them. The node's producer coalesces to the same numbers, and the control plane

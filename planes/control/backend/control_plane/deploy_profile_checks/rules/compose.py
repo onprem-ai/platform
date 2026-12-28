@@ -2,7 +2,7 @@
 
 These are the checks a deploy ran (and refused on) before the checker existed; they now
 run at push, import, listing and deploy alike, as findings. A deploy is never refused
-for them (#186): the plan is rendered and sent, and the inference node's own validator
+for them: the plan is rendered and sent, and the inference node's own validator
 of the Compose subset -- its safety boundary -- says why a replica cannot start.
 """
 
@@ -119,7 +119,7 @@ def no_plan_fields(profile: ProfileFiles, _context: DeployContext) -> list[Probl
 @rule("compose.images-pinned", "Every container image is pinned by digest")
 def images_pinned(profile: ProfileFiles, _context: DeployContext) -> list[Problem]:
     """A tag-only image deploys: each inference node resolves the tag at its first pull
-    and pins what it got (#187), so two nodes may run different images. A warning on a
+    and pins what it got, so two nodes may run different images. A warning on a
     profile that is not stable; an error on a stable one, which pins every image."""
     if profile.compose_document is None:
         raise RuleNotApplicable("the compose file did not parse")

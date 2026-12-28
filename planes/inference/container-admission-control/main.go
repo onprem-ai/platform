@@ -95,7 +95,7 @@ func main() {
 				ExtraHosts:         extraHosts,
 				// The operator's forward proxy, which this service's own
 				// environment carries (the compose stack reads .env's
-				// HTTPS_PROXY and NO_PROXY into it, issue #348), handed on to
+				// HTTPS_PROXY and NO_PROXY into it), handed on to
 				// every update-job this proxy creates. Empty means no proxy.
 				HTTPSProxy: httpsProxy,
 				NoProxy:    noProxy,

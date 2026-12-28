@@ -5,7 +5,7 @@ and ``git_ref`` the branch, tag or commit it follows. A check constraint ties bo
 ``source_type = 'git'`` (they were refused for every other source by the API alone), and
 ``git_ref`` is required for a git catalog.
 
-Every catalog's source is asked for its newest revision (``docs/proposals/catalogs.md``,
+Every catalog's source is asked for its newest revision (``docs/architecture/catalogs.md``,
 "Updates across control-plane backend instances"): ``available_model_catalog_revision_id``
 is that revision, equal to the current one when there is nothing to apply;
 ``available_checked_at`` is when the source was asked; ``last_check_status`` and

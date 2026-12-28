@@ -1202,7 +1202,7 @@ class InferenceNodeRegistry:
         """Cache one transfer reported through ``NodeEvent.transfer``.
 
         Transfer progress is high-frequency and worthless a minute later, so it lives in
-        Redis with a short TTL (spec decision 11). The transfer's existence and its phase
+        Redis with a short TTL. The transfer's existence and its phase
         changes still reach PostgreSQL through the model weight directory and model image
         rows the same node reports.
         """

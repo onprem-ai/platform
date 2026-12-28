@@ -74,7 +74,7 @@ for spec in "${specs[@]}"; do
   rm -f "$log"
   built=$((built + 1))
   # The backend image's trust: docker exec in it trusts the shared bundle the
-  # writer publishes (issue #350).
+  # writer publishes.
   if [[ "$component" == backend ]]; then
     docker buildx build --progress=quiet --provenance=false --platform linux/amd64 --load \
       -f "$dockerfile" -t "onprem-ai-image-check/$component:local" "$context" >/dev/null ||

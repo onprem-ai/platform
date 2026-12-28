@@ -25,7 +25,7 @@ state, marked destructive when any of them takes something away. One more tool,
 complete input schema. A call names its operation and passes its arguments:
 ``inference_services_change {"operation": "undeploy", "arguments": {...}}``.
 
-**Short where an agent looks first** (issue #60). Agents read the start of an answer of
+**Short where an agent looks first**. Agents read the start of an answer of
 unknown length (``head -c 1500``) and the start of each tool's description, so the
 ``initialize`` answer stays within 1500 characters, the skills rule and its task map
 first; every tool's description within 100 characters (what it is, its skill, where
@@ -48,7 +48,7 @@ called, in both views. A wrong or missing argument is answered as a tool error
 (``isError``) naming each problem and carrying the operation's complete input
 schema, so the agent corrects the call in one step instead of guessing.
 
-**A read operation takes an optional ``jmespath`` expression** (issue #455), beside
+**A read operation takes an optional ``jmespath`` expression**, beside
 ``arguments`` in the hierarchical view and as one more argument in the flat view. It
 is applied to the route's answer before it becomes the tool result, so only what the
 agent asked for enters its context; the route and the HTTP API are unchanged. The
@@ -630,7 +630,7 @@ def _how_to_operations(
 ) -> list[McpOperation]:
     """One ``how_to`` operation per area that has a skill: it answers the skill itself,
     through the same route as ``agent_skills_read`` ``get``, so a procedure has one home
-    (its SKILL.md) and the agent finds it in the tool it already uses (issue #60, A4)."""
+    (its SKILL.md) and the agent finds it in the tool it already uses."""
     areas = {operation.area for operation in operations}
     names_by_area: dict[str, list[str]] = {}
     tasks = {skill.name: skill.task for skill in skills}
@@ -1020,7 +1020,7 @@ def _starts_here(operation: McpOperation, catalog: McpCatalog, *, hierarchical: 
     return ""
 
 
-#: The most characters of a tool's description in tools/list (issue #60): what the tool
+#: The most characters of a tool's description in tools/list: what the tool
 #: is, its skill, and where its detail is. An agent that reads only the start of each
 #: description sees all of it; the detail is one ``describe_operation`` call away.
 MAXIMUM_TOOL_DESCRIPTION_CHARACTERS = 100
@@ -1423,7 +1423,7 @@ def _missing_argument_problem(name: str, properties: dict[str, Any]) -> str:
 
 
 def _text_result(payload: Any, *, is_error: bool = False) -> types.CallToolResult:
-    # Compact JSON (issue #338, M2): indentation is a fifth to two fifths of an answer
+    # Compact JSON: indentation is a fifth to two fifths of an answer
     # and tells a model nothing the brackets do not.
     text = (
         payload
@@ -1457,7 +1457,7 @@ def _contents_line(length: int, entries: list[str]) -> str:
 def _json_with_contents(payload: dict[str, Any]) -> str:
     """A JSON object as compact text; longer than ``LONG_ANSWER_CHARACTERS``, it starts
     with a ``table_of_contents``: its length and each top-level key with its number and
-    the character it starts at (issue #60, B1)."""
+    the character it starts at."""
     text = _compact(payload)
     if len(text) <= LONG_ANSWER_CHARACTERS:
         return text
@@ -1526,7 +1526,7 @@ def _procedure(
 ) -> str | None:
     """The skill an operation is part of, to follow before running it: the skill whole
     when there is one, the choice when there are several; None for an operation without
-    a skill (issue #60, A1)."""
+    a skill."""
     skills = catalog.skills_of(operation)
     if not skills:
         return None
@@ -1552,8 +1552,8 @@ def _procedure(
     return f"{head}\n\n{skill.body}"
 
 
-#: The most characters of the whole ``initialize`` answer, JSON-RPC envelope included
-#: (issue #60): an agent that reads only its first 1500 characters reads all of it.
+#: The most characters of the whole ``initialize`` answer, JSON-RPC envelope included:
+#: an agent that reads only its first 1500 characters reads all of it.
 MAXIMUM_INITIALIZE_CHARACTERS = 1500
 
 
@@ -1565,7 +1565,7 @@ def server_instructions(skills: list[SkillPlacement], *, hierarchical: bool) -> 
     """The MCP server's instructions, in the order an agent needs them: the skills rule
     and the task map first, then how to call and read, then where the rest is. The whole
     ``initialize`` answer stays within ``MAXIMUM_INITIALIZE_CHARACTERS``; everything else
-    is one call away (issue #60)."""
+    is one call away."""
     if hierarchical:
         read_skill_call = "agent_skills_read, operation get, argument name"
         search = "docs_read, operation search"
@@ -2100,8 +2100,8 @@ class ControlPlaneMcpServer:
         arguments: dict[str, Any],
     ) -> types.CallToolResult:
         """A successful answer of an operation a skill names a next step for, with that
-        step as a last text block: the skill's own words, where the agent already is
-        (issue #60, A2). A dry run gets the dry run's step when the skill has one."""
+        step as a last text block: the skill's own words, where the agent already is.
+        A dry run gets the dry run's step when the skill has one."""
         if not response.is_success or result.is_error:
             return result
         reference = f"{operation.area}.{operation.operation}"

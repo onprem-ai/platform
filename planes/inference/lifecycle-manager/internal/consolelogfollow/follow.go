@@ -1,6 +1,5 @@
 // Package consolelogfollow serves the control plane's console log follows
-// (docs/proposals/console-log-follow.md; the contract's "Console log
-// streams" section in contracts/management.md): ConsoleLogFollowRequest
+// (contracts/management.md, "Console log streams"): ConsoleLogFollowRequest
 // starts, or renews, one followed console log stream of an inference service
 // replica's output, and ConsoleLogFollowStop ends it.
 //

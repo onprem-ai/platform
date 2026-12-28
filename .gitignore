@@ -56,7 +56,7 @@ planes/inference/container-admission-control/container-admission-control
 planes/inference/lifecycle-manager/onprem-ai-node
 
 # onprem-ai-ctl's record of the revision a catalog directory was last pulled at or
-# pushed as (catalog push and pull, docs/proposals/catalogs.md). dev/run-dev.sh pushes
+# pushed as (catalog push and pull, docs/architecture/catalogs.md). dev/run-dev.sh pushes
 # the committed development catalogs, so the record lands in the checkout; it is this
 # machine's state, never part of the repository.
 .onprem-ai/

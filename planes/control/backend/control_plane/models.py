@@ -558,7 +558,7 @@ class ControlPlaneSettingsRow(Base):
     # the deployment override them (control_plane.edge_tls_policy).
     inference_port_minimum_tls_version: Mapped[str | None] = mapped_column(String(3))
     control_plane_port_minimum_tls_version: Mapped[str | None] = mapped_column(String(3))
-    # Alert notifications (docs/proposals/alert-notifications.md), edited on the
+    # Alert notifications (docs/architecture/metrics-and-observability.md), edited on the
     # Notifications page. ``alertmanager_config``: the operator's Alertmanager
     # configuration as written, secrets as ${NAME} references whose values are the
     # encrypted ``alertmanager_dotenv`` row of ``control_plane_secrets``; NULL runs the
@@ -737,7 +737,7 @@ class InferenceNodeJoinTokenRow(Base):
 
 class MachineLocationColumns:
     """Where a machine is on the map: the same columns on ``inference_nodes`` and
-    ``control_plane_nodes`` (docs/proposals/locations.md).
+    ``control_plane_nodes`` (docs/architecture/data-architecture.md).
 
     The ``ip_location_*`` columns are the license server's IP geolocation of the
     machine's ``observed_public_address``, written by every control-plane backend
@@ -1294,8 +1294,8 @@ class DesiredInferenceNodeModelImageRow(Base):
     image_reference: Mapped[str] = mapped_column(String(512))
     # "sha256:<64 hex>"; the node pulls by this digest and verifies against it.
     # The digest the catalog pins the image to; NULL for an image the profile names by
-    # its tag only, which each inference node resolves at its first pull and reports
-    # (#187). Never a placeholder.
+    # its tag only, which each inference node resolves at its first pull and reports.
+    # Never a placeholder.
     expected_digest: Mapped[str | None] = mapped_column(String(80), nullable=True)
     # Protobuf enum name, for example RETENTION_POLICY_RETAIN.
     retention_policy: Mapped[str] = mapped_column(String(64))
@@ -2481,7 +2481,7 @@ class ControlPlaneAuditLogRow(Base):
     The record is origin-neutral (an API call is one entry point of many).
     The application only ever INSERTs; the CHECK constraints and the closed
     action vocabulary are validated on write. Tamper protection is the
-    database permission and an off-host copy (GitHub issue #98), not a hash
+    database permission and an off-host copy, not a hash
     chain (control_plane/audit.py says why).
     """
 
@@ -2546,7 +2546,7 @@ class ControlPlaneAuditLogRow(Base):
 
 
 class ConsoleLogStreamRow(Base):
-    """One console log stream's authoritative record (docs/proposals/console-log-streaming.md).
+    """One console log stream's authoritative record (contracts/management.md).
 
     The row is lean and durable -- identity, source, timestamps, outcome, final
     sequence, archive reference. The chunk text never enters PostgreSQL: it lives
@@ -2598,7 +2598,7 @@ class ConsoleLogStreamRow(Base):
 
 class ConsoleLogFollowRow(Base):
     """One console log follow: a request to stream a replica's live output
-    (docs/proposals/console-log-follow.md).
+    (contracts/management.md).
 
     The authoritative record the instance holding the node's management stream reads
     before it sends the node ``ConsoleLogFollowRequest`` or ``ConsoleLogFollowStop``.

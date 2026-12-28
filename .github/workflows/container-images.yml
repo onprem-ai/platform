@@ -1,7 +1,7 @@
 name: Container Images
 
-# The control plane images, built, started and scanned outside a release
-# (issue #465), with release/build-image.sh and release/scan-image.sh, the
+# The control plane images, built, started and scanned outside a release,
+# with release/build-image.sh and release/scan-image.sh, the
 # scripts the publish workflow's images-arch jobs run.
 #
 #   pull request: when it changes what an image is made of (a Dockerfile, a

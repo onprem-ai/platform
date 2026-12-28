@@ -49,10 +49,8 @@ describe('fetchModelCatalogDeployProfiles', () => {
   })
 
   /**
-   * The regression this module exists for. `configs` is the key the endpoint used to send; a
-   * response carrying it instead of `deploy_profiles` means one side of the contract moved.
-   * Silently reading `[]` there is what emptied the model catalog page while every request
-   * returned 200, so it must be an error, and the error has to say what it actually got.
+   * A response without `deploy_profiles` must name the missing field. Treating it
+   * as an empty list would silently empty the model catalog page.
    */
   it('refuses to read a response that has no deploy profile list', async () => {
     getMock.mockResolvedValue({ data: { configs: [PROFILE], errors: [] } } as never)

@@ -66,7 +66,7 @@ def test_every_argument_describes_what_it_is(catalog) -> None:
 
 
 def test_no_text_an_agent_reads_holds_unfilled_python(catalog) -> None:
-    """Issue #46: a string that lost its ``f`` shows ``{', '.join(...)}`` to the agent."""
+    """A string that lost its ``f`` shows ``{', '.join(...)}`` to the agent."""
     unfilled = [
         f"{operation.flat_name}: {found}"
         for operation in catalog.operations

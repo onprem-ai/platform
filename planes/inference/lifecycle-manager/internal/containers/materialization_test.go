@@ -272,7 +272,7 @@ func TestSharedMemorySize(t *testing.T) {
 // The plan's shm_size is the container's /dev/shm as written; the node's
 // host-derived size applies only when the plan sets none. A 61.6 GiB host's
 // default is 15.4 GiB, which a plan that needs a 26.8 GiB shared table must be
-// able to raise (platform issue 277).
+// able to raise.
 func TestSharedMemoryIsThePlansWhenItSetsOne(t *testing.T) {
 	const host = 64 << 30
 	for name, test := range map[string]struct {

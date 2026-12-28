@@ -4,7 +4,7 @@ Agents that read an answer of unknown length often look at its first 1500 charac
 only (``| head -c 1500``). An answer longer than that -- a skill, a guide, a
 ``describe_operation`` answer -- starts with its length and a table of contents that
 fits into its first 500 characters, so an agent that cuts it knows what it missed, and
-each section can be read on its own (issue #60, B1).
+each section can be read on its own.
 
 A section is a level-2 markdown heading (``## ...``) and the text up to the next one;
 the text before the first heading is section 0. Headings inside a fenced code block are

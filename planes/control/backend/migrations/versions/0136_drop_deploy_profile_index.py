@@ -6,7 +6,7 @@ digest. Each control-plane backend instance now builds that state from the revis
 files once per revision, code version and hardware catalog, keeps it in memory, and
 stores it as one file beside the revision in object storage
 (``control_plane.model_catalog_built_state``,
-``docs/proposals/model-catalog-built-state.md``). The rows were a cache of that build;
+``docs/architecture/catalogs.md``). The rows were a cache of that build;
 nothing else is lost with them.
 
 The downgrade recreates the table empty, and nothing fills it on its own: the earlier

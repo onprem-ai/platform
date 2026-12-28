@@ -97,7 +97,7 @@ async def test_an_untrusted_certificate_names_the_folder_that_trusts_it(
     server.create_repository("catalog", FILES)
     monkeypatch.setattr(settings, "trusted_certificate_authorities_directory", str(tmp_path / "empty"))
     # The folder changed, so the load of the restart must run for the empty folder
-    # to be what this process trusts: a change never applies without one (C6).
+    # to be what this process trusts: a change never applies without one.
     load_trusted_certificate_authorities_at_start()
     with pytest.raises(GitCatalogError) as refusal:
         await resolve_git_commit(server.url("catalog"), "main", timeout_seconds=30)
@@ -116,7 +116,7 @@ async def test_a_certificate_copied_into_the_folder_is_trusted_after_the_restart
         with pytest.raises(GitCatalogError):
             await resolve_git_commit(running.url("catalog"), "main", timeout_seconds=30)
         # The operator copies the file in. Nothing changes until the restart: the
-        # set this process loaded at start is still the empty folder's (C6).
+        # set this process loaded at start is still the empty folder's.
         (folder / "git-server-authority.pem").write_bytes(running.certificate_path.read_bytes())
         with pytest.raises(GitCatalogError):
             await resolve_git_commit(running.url("catalog"), "main", timeout_seconds=30)
@@ -208,7 +208,7 @@ async def test_git_runs_under_the_address_space_cap(monkeypatch, tmp_path) -> No
 async def test_git_starts_never_abort_while_grpc_streams_in_the_same_process(
     tmp_path,
 ) -> None:
-    """Issue #86: with ``preexec_fn``, about 1 start in 100 aborted with exit status -6
+    """With ``preexec_fn``, about 1 start in 100 aborted with exit status -6
     while a gRPC stream ran in the process. 300 starts make a regression near certain
     to show."""
     import asyncio
@@ -325,7 +325,7 @@ def test_a_refused_sign_in_status_is_a_sign_in_request(status: int) -> None:
     ],
 )
 def test_an_address_holding_401_or_403_is_not_read_as_a_sign_in_request(address: str) -> None:
-    """Issue #179: the digits in an address are not git's status."""
+    """The digits in an address are not git's status."""
     reason = catalog_git._git_failure_reason(
         "looking up 'main' in the repository",
         128,

@@ -233,7 +233,7 @@ async def test_coalescing_inside_the_window_and_a_new_row_outside_it(tmp_path) -
 async def test_a_start_time_repeat_joins_the_newest_report_however_old_and_never_an_evicted_one(
     tmp_path,
 ) -> None:
-    """Decision E7 (issue #350): a problem a start reports at every start joins the
+    """A problem a start reports at every start joins the
     report an earlier start wrote however long ago that report last occurred -- the
     sixty-second window that keeps one report per streak does not apply. An evicted
     report is never joined: the repeat writes a report with a package of its own, and

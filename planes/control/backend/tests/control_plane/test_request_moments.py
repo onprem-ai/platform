@@ -1,4 +1,4 @@
-"""A moment in a request, also relative to now (issue #109, D42)."""
+"""A moment in a request, also relative to now."""
 
 from datetime import UTC, datetime, timedelta
 

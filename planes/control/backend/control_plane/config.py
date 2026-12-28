@@ -78,7 +78,7 @@ class Settings(BaseSettings):
     )
     # The console log chunks' own bus: the chunk itself is the notification, so the
     # channel is separate from the state-change notifications whose shape it does not
-    # share (docs/proposals/console-log-streaming.md).
+    # share (contracts/management.md).
     console_log_notifications_channel: str = Field(
         default="onprem_ai:console_log_notifications",
         alias="CONSOLE_LOG_NOTIFICATIONS_CHANNEL",

@@ -475,7 +475,7 @@ def model_weight_spec_from_row(
 
 def model_image_spec_from_row(model_image: DesiredInferenceNodeModelImageRow) -> pb.ModelImageSpec:
     """One desired model image: its id (the tagged reference) and the digest to pull, or
-    an empty digest for an image named by its tag only (the node resolves it, #187)."""
+    an empty digest for an image named by its tag only (the node resolves it)."""
     return pb.ModelImageSpec(
         model_image_id=model_image.model_image_id,
         image_reference=model_image.image_reference,

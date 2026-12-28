@@ -504,7 +504,7 @@ func (m *Manager) scrapeOnce(ctx context.Context) {
 // noteUnconsumedFamilies logs the families the exporter states that this
 // node does not read, once when the set first appears and again only when
 // it changes: an exporter or counters-file change stays visible, while a
-// healthy node's steady state writes nothing per scrape (#127).
+// healthy node's steady state writes nothing per scrape.
 func (m *Manager) noteUnconsumedFamilies(families map[string]bool) {
 	names := make([]string, 0, len(families))
 	for name := range families {

@@ -1,6 +1,6 @@
 """Alert notifications: the configuration, templates and secrets that reach Alertmanager.
 
-The properties these tests pin (docs/proposals/alert-notifications.md):
+The properties these tests pin (docs/architecture/metrics-and-observability.md):
 
 - A ``${NAME}`` reference is filled with its secret as one quoted YAML string, so no
   character in a secret changes the configuration's structure; ``$$`` writes ``$``.

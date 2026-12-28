@@ -22,7 +22,7 @@ const (
 	// snapTree is the root of every snap's files. A docker command that
 	// resolves under it is Docker installed as a snap: snapd confines it so
 	// its containers may mount only directories under the user's home, and
-	// the model weights under the data directory can never be mounted (L6).
+	// the model weights under the data directory can never be mounted.
 	snapTree = "/snap/"
 	// snapNoInstalledSnaps is how snapd words its own negative to
 	// `snap list docker` ("error: no installed snaps matching ...", and the
@@ -32,7 +32,7 @@ const (
 	snapNoInstalledSnaps   = "no installed snaps matching"
 	snapNoMatchingSnapsOld = "no matching snaps installed"
 	// ostreeBootMarker is what an ostree system creates below /run when it
-	// boots from its deployment (L8).
+	// boots from its deployment.
 	ostreeBootMarker = "/run/ostree-booted"
 	// bootcNotBooted is how bootc words its own negative ("System not
 	// booted via bootc"): the machine has the tool and is not an image
@@ -41,8 +41,8 @@ const (
 )
 
 // RefuseUnsupportedSystem stops the install on the machines this layout
-// cannot work on: Docker installed as a snap (L6) and image-based systems
-// (L8). Call it before anything is changed, so the refusal is a refusal and
+// cannot work on: Docker installed as a snap and image-based systems.
+// Call it before anything is changed, so the refusal is a refusal and
 // not a partial install to undo.
 func (i *Installer) RefuseUnsupportedSystem(ctx context.Context) error {
 	if i.layout.OS != "linux" {
@@ -101,7 +101,7 @@ func (i *Installer) WarnAboutMachineSettings() {
 // its own words: both are genuine negatives. A snap command that is present
 // but does not answer (snapd installed and not running, say) is not a
 // negative: the install stops with snap's own words rather than guess, the
-// same rule that makes an unanswered `docker info` stop the label in L6.
+// same rule that makes an unanswered `docker info` stop labelling.
 func (i *Installer) dockerInstalledAsSnap(ctx context.Context) (bool, error) {
 	if dockerPath, lookErr := i.deps.LookPath("docker"); lookErr == nil && dockerPath != "" {
 		if strings.HasPrefix(dockerPath, snapTree) {
@@ -146,7 +146,7 @@ func snapListNamesDocker(output string) bool {
 }
 
 // imageBasedSystem says whether this machine boots its operating system from
-// an image whose updates would undo the install (L8): an ostree system
+// an image whose updates would undo the install: an ostree system
 // leaves /run/ostree-booted from its boot, and a bootc machine reports the
 // image it booted from. The marker missing and the bootc command missing are
 // genuine negatives — they describe a classic machine. A bootc that is

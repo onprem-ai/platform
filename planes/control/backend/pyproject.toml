@@ -21,7 +21,12 @@ dependencies = [
     "pyyaml>=6,<7",
     "redis>=6.4,<7",
     "sqlalchemy[asyncio]>=2.0,<3",
-    "uvicorn[standard]>=0.34,<1",
+    "uvicorn>=0.34,<1",
+    # Uvicorn selects these HTTP and event loop implementations at startup.
+    "httptools>=0.8,<1",
+    "uvloop>=0.22,<1; sys_platform != 'win32' and sys_platform != 'cygwin' and platform_python_implementation != 'PyPy'",
+    # Socket.IO upgrades the connection to a WebSocket.
+    "websockets>=15,<16",
     "cryptography>=50,<51",
     "uuid6>=2025.0.1,<2026",
     "mcp>=2.2,<3",
@@ -35,6 +40,9 @@ dependencies = [
     "grpcio-status==1.83.1",
     # The DevOps agent's tool-calling loop (control_plane/devops_agent): LangGraph runs
     # the ReAct loop, langchain-openai speaks the API gateway's OpenAI-compatible API.
+    # Importing the local graph requires langsmith (LangChain run context),
+    # langgraph-sdk (BaseUser in langgraph.runtime) and ormsgpack (LangGraph's
+    # checkpoint serializer), even without remote tracing or a graph server.
     "langgraph>=1.2.17,<1.2.18",
     "langchain-openai>=1.7.2,<1.7.3",
     # The model errors the DevOps agent tells apart (openai.APIStatusError, ...);
@@ -44,14 +52,14 @@ dependencies = [
     # limit, so a pattern that backtracks without end is refused instead of holding the
     # event loop's worker. Already locked through tiktoken.
     "regex>=2026.9.29,<2027",
-    # The ssl-module backstop of issue #350, injected at the very start of
+    # The ssl-module backstop, injected at the very start of
     # control_plane/__init__.py: libraries that build their own SSL context (requests,
     # urllib3, aiohttp, botocore, authlib, openai) ignore SSL_CERT_FILE, so every
     # ssl.SSLContext this process makes must verify against OpenSSL's default paths.
     # Already locked through httpx2.
     "truststore>=0.10.4,<0.11",
-    # The optional `jmespath` argument of MCP read operations (issue #455,
-    # control_plane/jmespath_selection.py): the JMESPath reference implementation,
+    # The optional `jmespath` argument of MCP read operations
+    # (control_plane/jmespath_selection.py): the JMESPath reference implementation,
     # pure Python. Already locked through botocore.
     "jmespath>=1.1,<2",
 ]
@@ -59,7 +67,6 @@ dependencies = [
 [dependency-groups]
 dev = [
     "aiosqlite>=0.20,<1",
-    "grpcio-tools>=1.76,<2",
     "httpx>=0.27,<1",
     "pip-audit>=2.10.1,<3",
     "pyright>=1.1.414",
@@ -99,7 +106,7 @@ extend-exclude = ["tests/fixtures"]
 
 [tool.ruff.lint]
 # PLW1509: ``preexec_fn`` runs Python in the forked copy of the control plane, where
-# its gRPC threads can abort the copy before the program starts (issue #86). Set a
+# its gRPC threads can abort the copy before the program starts. Set a
 # child's limits in the child: a shell launcher (catalog_git.py) or the child's
 # own first act (jmespath_selection.py, error_reports/address_space.py). The
 # backend-banned-api gate (dev/gates.sh) checks it.
@@ -107,19 +114,19 @@ extend-select = ["TID251", "PLW1509"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "dataclasses" = { msg = "Use a strict Pydantic BaseModel for structured application data." }
-# Issue #350: one module builds every outbound HTTP client of the control
+# One module builds every outbound HTTP client of the control
 # plane, control_plane/outbound_http.py, so every client trusts the same
 # certificate authorities (the system store plus trusted-certificate-authorities/)
 # and follows the same proxy rule. A client built any other way trusts a
 # different set of authorities than the rest of the control plane.
-"httpx.AsyncClient" = { msg = "Build it with control_plane.outbound_http: external_http_client() for a destination outside the machine, internal_service_http_client() for one of the control plane's own services. Issue #350." }
-"httpx.Client" = { msg = "Build it with control_plane.outbound_http: external_http_client() for a destination outside the machine, internal_service_http_client() for one of the control plane's own services. Issue #350." }
-"ssl.create_default_context" = { msg = "Take the context from control_plane.outbound_http (external_http_client() loads it) or control_plane.trusted_certificate_authorities.ssl_context(), so the operator's trusted-certificate-authorities/ folder is trusted too. Issue #350." }
-"urllib.request.urlopen" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client(). Issue #350." }
-"requests" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client(). Issue #350." }
-"aiohttp" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client(). Issue #350." }
+"httpx.AsyncClient" = { msg = "Build it with control_plane.outbound_http: external_http_client() for a destination outside the machine, internal_service_http_client() for one of the control plane's own services." }
+"httpx.Client" = { msg = "Build it with control_plane.outbound_http: external_http_client() for a destination outside the machine, internal_service_http_client() for one of the control plane's own services." }
+"ssl.create_default_context" = { msg = "Take the context from control_plane.outbound_http (external_http_client() loads it) or control_plane.trusted_certificate_authorities.ssl_context(), so the operator's trusted-certificate-authorities/ folder is trusted too." }
+"urllib.request.urlopen" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client()." }
+"requests" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client()." }
+"aiohttp" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client()." }
 
-# Where a banned API above is legitimate (issue #350). An entry lifts TID251
+# Where a banned API above is legitimate. An entry lifts TID251
 # for the whole file, so it also lifts the dataclasses ban in it; the two
 # control_plane files below construct the client or the context themselves and
 # use no dataclasses, so the dataclasses ban loses nothing it covered, and the

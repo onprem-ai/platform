@@ -184,7 +184,7 @@ def test_the_control_plane_version_is_the_declared_release() -> None:
 def test_an_installed_control_plane_reports_the_exact_release_its_record_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#302: a candidate's package carries its base version (5.1.0), so the record
+    """A candidate's package carries its base version (5.1.0), so the record
     onprem-ai-ctl writes names what runs (5.1.0-rc.2)."""
     from control_plane.build_version import package_version
     from control_plane.config import settings

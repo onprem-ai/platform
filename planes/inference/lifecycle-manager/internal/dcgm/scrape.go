@@ -114,7 +114,7 @@ type deviceSample struct {
 //     default counter set (counters.go), so a healthy exposition always
 //     carries them; they are not a degradation, and counting them as one
 //     made the warning fire on every scrape of a healthy node, hiding the
-//     degradation it exists to show (#127). The set of family names is kept
+//     degradation it exists to show. The set of family names is kept
 //     so a change in it is still visible.
 type expositionDrops struct {
 	count              int

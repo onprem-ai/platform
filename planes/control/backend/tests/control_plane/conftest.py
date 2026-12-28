@@ -84,8 +84,7 @@ def files_are_written_as_an_installer_writes_them() -> Iterator[None]:
     022, so group and others cannot write it.
 
     The trusted-certificate-authorities reader refuses a folder or a file that group
-    or others can write (docs/proposals/trusted-certificate-authorities-per-machine.md,
-    rule 3). A machine whose login umask is 002 would otherwise make every test that
+    or others can write (docs/architecture/certificate-management.md). A machine whose login umask is 002 would otherwise make every test that
     copies a certificate into a folder see it refused."""
     previous = os.umask(0o022)
     yield
@@ -133,7 +132,7 @@ def trusted_certificate_authorities_not_loaded(monkeypatch: pytest.MonkeyPatch) 
     settings point at it, never the set an earlier test in this process loaded.
 
     The control plane loads the folder once at start and keeps that one set for its
-    whole life (issue #350, decision C6). A test process runs many starts, one per
+    whole life. A test process runs many starts, one per
     test: this unloads the set and its load time before each, so a test's first use
     loads the folder as the test configured it. A test that changes the folder
     midway reloads it with ``load_trusted_certificate_authorities_at_start``, which

@@ -245,7 +245,7 @@ func TestRunLoopReconnectsWhenTheStreamBreaks(t *testing.T) {
 	// served connection resets the backoff), and the status the break left
 	// is read while the reconnect waits on the held session. Polling for the
 	// FAILED phase while every session closed at once raced the loop, which
-	// leaves FAILED for CONNECTING within microseconds (#172).
+	// leaves FAILED for CONNECTING within microseconds.
 	fake := startFakeGateway(t, fakegateway.WithCloseAfterWelcome(), fakegateway.WithSessionsHeldFrom(2))
 	client := NewTunnelClient("node-run-4", "v1", func() []ReplicaForRoutes { return nil }, nil, nodeCredentials(t))
 	runTunnel(t, client)

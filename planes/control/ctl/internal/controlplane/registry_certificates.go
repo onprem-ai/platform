@@ -1,7 +1,7 @@
 package controlplane
 
 // The container engine's own trust for the control plane's image downloads
-// (docs/proposals/trusted-certificate-authorities-per-machine.md): before
+// (docs/architecture/certificate-management.md): before
 // every pull onprem-ai-ctl runs on the machine (install, update, start and
 // restart), the usable certificates of the machine's
 // trusted-certificate-authorities folder are written into one file per

@@ -12,8 +12,8 @@
 // restart request stamps restarted_at, which is part of the fingerprint),
 // and ends it: the replica starts again. A desired state that sends the
 // same replica again with the same spec, including a newer revision, keeps
-// it stopped: a newer revision is no request to try this replica again
-// (#374). A replica id the desired state no longer names leaves the node as
+// it stopped: a newer revision is no request to try this replica again.
+// A replica id the desired state no longer names leaves the node as
 // any other.
 
 package reconciliation

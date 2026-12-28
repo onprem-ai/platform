@@ -2,7 +2,7 @@
 # Create the secret files the control-plane compose stack mounts at /run/secrets.
 #
 # A deployment gets its secrets from its orchestrator, and the control plane never writes
-# one (design decision 4). On a developer machine there is no orchestrator, so this script
+# one. On a developer machine there is no orchestrator, so this script
 # is the orchestrator: it writes planes/control/.secrets/<name> once, and the compose file
 # mounts those files. It is idempotent -- a value that exists is never replaced -- so a
 # developer who runs it again after a secret is added keeps the ones they have.

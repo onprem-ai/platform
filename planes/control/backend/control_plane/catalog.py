@@ -90,7 +90,7 @@ class CatalogModelImage(BaseModel):
     identity across the control plane, its ``model_image_id``. With ``expected_digest``
     the inference node pulls by it and verifies the pulled image against it. Without one
     (None: the profile names the image by its tag only) each inference node resolves the
-    tag at its first pull and keeps the digest it got (#187); the deploy profile checker
+    tag at its first pull and keeps the digest it got; the deploy profile checker
     reports such an image.
     """
 

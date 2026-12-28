@@ -506,7 +506,7 @@ async def test_the_thread_routes_list_read_and_delete_the_accounts_threads(
     assert listed.json()["threads"][0]["message_count"] == 2
     assert listed.json()["threads"][0]["running"] is False
 
-    # A run in progress is answered on the list and on the read (#317).
+    # A run in progress is answered on the list and on the read.
     running_threads.add(thread_id)
     assert (await browser.get("/api/v1/devops-agent/threads/list")).json()["threads"][0]["running"] is True
 
@@ -963,7 +963,7 @@ def thread_rooms(monkeypatch: pytest.MonkeyPatch):
 
 async def test_a_page_that_reconnects_follows_the_running_run_on(thread_rooms) -> None:
     """A reconnect is a new connection: following the thread again brings the run's
-    later events to it, and every tab that follows the thread gets them too (#318)."""
+    later events to it, and every tab that follows the thread gets them too."""
     socket_events, server, service, thread_id = thread_rooms
     release = asyncio.Event()
 
@@ -1028,7 +1028,7 @@ def _stream_chunk(delta: dict) -> dict:
 
 def test_the_model_keeps_the_thinking_an_engine_streams_beside_the_answer() -> None:
     """vLLM with a reasoning parser streams the thinking in "reasoning", SGLang in
-    "reasoning_content"; the stock client drops both (#317)."""
+    "reasoning_content"; the stock client drops both."""
     from langchain_core.messages import AIMessageChunk
 
     from control_plane.devops_agent.runner import REASONING_KWARG, ChatOpenAIWithReasoning

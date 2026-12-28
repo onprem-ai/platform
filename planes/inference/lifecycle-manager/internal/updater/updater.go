@@ -421,7 +421,7 @@ func directoryFailure(directory, purpose string, cause, original error) error {
 // target and installs it side by side: the lifecycle manager binary and
 // the vmagent binary both into <root>/<version>/. The version is unpacked
 // into a temporary directory inside the install root and renamed into
-// place there, never moved across trees (L5), so a half-unpacked version
+// place there, never moved across trees, so a half-unpacked version
 // never carries a release's name. Nothing is switched and nothing the
 // running version shares is touched; Switch places the version's vmagent
 // at <root>/vmagent and flips the symlink, so a failed or abandoned install

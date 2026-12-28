@@ -1,4 +1,4 @@
-"""The console log archive (docs/proposals/console-log-follow.md, "The console log archive").
+"""The console log archive (contracts/management.md, "Console log streams").
 
 On a finished stream the instance holding the node's management stream asks for the
 log file, the node uploads it over ByteStream, and the completion is verified, stored in
@@ -712,7 +712,7 @@ async def test_the_forwarder_emits_stream_states_and_chunks(tmp_path, monkeypatc
 
 
 # ======================================================================
-# A deployment stream whose node process died (#349)
+# A deployment stream whose node process died
 # ======================================================================
 
 

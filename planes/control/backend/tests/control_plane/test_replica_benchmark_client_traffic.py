@@ -1,5 +1,5 @@
 """A benchmark is refused on a replica clients use, not on every replica the API gateway
-can route to (issue #132)."""
+can route to."""
 
 from typing import Any
 

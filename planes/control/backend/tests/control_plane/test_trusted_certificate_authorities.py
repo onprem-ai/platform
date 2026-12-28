@@ -1,8 +1,8 @@
 """The operator's own certificate authorities: one folder, every PEM file in it
 trusted, on every outbound connection, loaded once at start and kept for the
-process's life -- a change takes effect at restart (decision C6), which these
+process's life -- a change takes effect at restart, which these
 tests perform by loading the folder again -- with every file it cannot use named
-and given one error report that says the next step (decision E7), coalesced per
+and given one error report that says the next step, coalesced per
 file and reason across starts, and the two retired settings reported instead of
 refusing a start."""
 
@@ -83,8 +83,8 @@ async def error_report_store(
 ) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     """The error report machinery as the lifespan configures it, on this test's own
     SQLite database and with its scratch under the test's temporary directory: the
-    reports the start writes for unusable files land where every other report lands
-    (decision E7), so the tests assert what an operator reads in the report list."""
+    reports the start writes for unusable files land where every other report lands,
+    so the tests assert what an operator reads in the report list."""
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "scratch"))
     engine, sessions = await create_sqlite_sessions(tmp_path / "error-reports.sqlite")
 
@@ -146,7 +146,7 @@ def test_every_pem_file_is_trusted_and_every_other_file_is_named(tmp_path, monke
     # The context trusts both, on top of the system's store. The count is read
     # in a fresh interpreter with the injection undone, because truststore's
     # SSLContext -- every context in this process, from the injection at the
-    # control plane package's start (issue #350's backstop) -- cannot list the
+    # control plane package's start -- cannot list the
     # certificates it verifies with: get_ca_certs raises NotImplementedError.
     # With the original class back for a moment, the count is the difference the
     # folder makes: the system's store alone, and the system's store plus the
@@ -198,7 +198,7 @@ def test_the_loaded_set_is_the_start_s_until_the_next_start(tmp_path, monkeypatc
     assert loaded.trusted_files == ["authority.pem"]
 
     # The operator copies a second file in: the loaded set stays the start's,
-    # never the folder's now, until the next start (decision C6).
+    # never the folder's now, until the next start.
     second, _ = _write_certificate(tmp_path / "b")
     (folder / "proxy-ca.crt").write_bytes(second.read_bytes())
     assert loaded_trusted_certificate_authorities() == loaded
@@ -252,7 +252,7 @@ def test_the_load_logs_every_trusted_file_and_the_count(
     )
 
 
-# -- the reports for the files the folder holds that cannot be used (decision E7) ----
+# -- the reports for the files the folder holds that cannot be used ----
 
 
 async def test_an_unusable_file_at_start_writes_one_report_with_the_next_step(
@@ -288,7 +288,7 @@ async def test_an_unusable_file_at_start_writes_one_report_with_the_next_step(
     )
     assert "only files ending in .pem or .crt are read" in message
     assert "The other files in the folder are still trusted." in message
-    # The Fix steps: one exact command, then the restart that applies it (C6, E7).
+    # The Fix steps: one exact command, then the restart that applies it.
     assert (
         "sudo openssl x509 -inform der -in "
         "/etc/onprem-ai/trusted-certificate-authorities/proxy-ca.der -out "
@@ -347,7 +347,7 @@ async def test_the_report_message_is_logged_with_its_report_id(
 async def test_a_file_with_a_pem_name_that_holds_no_pem_certificate_gets_the_exact_command(
     tmp_path, monkeypatch, error_report_store
 ) -> None:
-    """The next step is one exact command the operator can run (decision E7): a file
+    """The next step is one exact command the operator can run: a file
     whose name already ends in .pem, but that holds no PEM certificate, gets the
     openssl command with its own name and an output name that differs from it,
     then the removal and the restart, each its own numbered step. The message
@@ -373,7 +373,7 @@ async def test_a_file_with_a_pem_name_that_holds_no_pem_certificate_gets_the_exa
     assert "-----BEGIN CERTIFICATE-----" in message
     # The Fix steps: the exact command with this file's name, an output name that
     # differs from it, the removal of the original, then the restart that applies
-    # the change (C6, E7).
+    # the change.
     assert (
         "sudo openssl x509 -inform der -in "
         "/etc/onprem-ai/trusted-certificate-authorities/proxy-ca.pem -out "
@@ -401,7 +401,7 @@ async def test_a_file_with_a_pem_name_that_holds_no_pem_certificate_gets_the_exa
 async def test_the_same_file_at_the_next_start_joins_its_report(
     tmp_path, monkeypatch, error_report_store
 ) -> None:
-    """One report per file and reason, across starts (decision E7): a real restart
+    """One report per file and reason, across starts: a real restart
     comes minutes or days after the start before it, so the repeat joins the report
     the earlier start wrote however long ago that report last occurred -- the
     sixty-second window that coalesces a streak of failures does not apply -- and
@@ -463,7 +463,7 @@ async def test_a_file_whose_problem_changed_gets_a_report_of_its_own(
     # The message is the operator layout: the reader's reason with the original
     # error text kept in the Cause lines, and the next step as one exact command
     # -- the chmod with the file's path in the folder -- then the restart that
-    # applies it (decision E7).
+    # applies it.
     assert len(reports) == 1
     message = reports[0].error.message
     assert_is_operator_layout(message)
@@ -735,7 +735,7 @@ def test_a_folder_that_is_a_file_is_refused(tmp_path, monkeypatch) -> None:
 
 def test_a_linked_folder_is_followed(tmp_path, monkeypatch) -> None:
     """A symbolic link in the folder's place is how an operator keeps the files
-    elsewhere (decision A3): the folder is followed, its files are not."""
+    elsewhere: the folder is followed, its files are not."""
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir(mode=0o755)
     certificate, _ = _write_certificate(tmp_path / "a")
@@ -839,7 +839,7 @@ async def test_the_identity_provider_is_trusted_after_the_restart(
         assert "CERTIFICATE_VERIFY_FAILED" in str(refusal.value)
 
         # The operator copies the file in. Nothing changes until the restart: the
-        # control plane keeps the set it loaded at start (decision C6), and the
+        # control plane keeps the set it loaded at start, and the
         # same client answers the next sign-in.
         (folder / "identity-provider.pem").write_bytes(certificate.read_bytes())
         same = await client_source.client_for(issuer, "___probe___-client", "___probe___-secret")

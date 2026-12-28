@@ -270,7 +270,7 @@ def test_a_profile_its_catalog_no_longer_lists_is_never_judged_downloaded() -> N
 
 def test_a_download_in_flight_carries_its_progress_on_the_artifact() -> None:
     """One read of the artifact answers "how far is it": the bytes done, the throughput
-    and the seconds left, without matching transfers by resource id (issue #154, 18)."""
+    and the seconds left, without matching transfers by resource id."""
     transfer = ArtifactTransferFacts(
         transfer_id="t-1",
         phase=TRANSFER_PHASE_DOWNLOADING,

@@ -1580,7 +1580,7 @@ async def update_api_gateway_retry_settings(
 
 
 # --------------------------------------------------------------------------------------
-# The operator's forward proxy (issue #348, decisions E9 and E10): the two settings
+# The operator's forward proxy: the two settings
 # onprem-ai-ctl install saves in .env, HTTPS_PROXY and NO_PROXY, which the release's
 # compose file passes into the control plane's containers. Read-only here: the value
 # is read at start by several containers and by onprem-ai-ctl outside them, so the
@@ -1591,7 +1591,7 @@ async def update_api_gateway_retry_settings(
 # itself (``cp_backend_instance_id``).
 # --------------------------------------------------------------------------------------
 
-#: The command the page names for changing the proxy settings (decision E10): it
+#: The command the page names for changing the proxy settings: it
 #: applies the config file, where the proxy settings are the lines HTTPS_PROXY (the
 #: proxy address, with user:password@ before the host when the proxy requires
 #: sign-in) and NO_PROXY (the destinations reached without it).
@@ -1618,8 +1618,8 @@ _ALLOW_DESTINATION_STEP = (
     "Ask the network team to allow connections to {host} from the control plane's machine."
 )
 
-#: The error codes of the reports failed destination checks write, one per reason
-#: (issue #348, decision E9). Contract vocabulary, like every error code.
+#: The error codes of the reports failed destination checks write, one per reason.
+#: Contract vocabulary, like every error code.
 _OUTBOUND_DESTINATION_PROXY_AUTHENTICATION_REQUIRED_CODE = (
     "outbound-destination-proxy-authentication-required"
 )
@@ -1628,8 +1628,8 @@ _OUTBOUND_DESTINATION_CERTIFICATE_UNTRUSTED_CODE = (
 )
 _OUTBOUND_DESTINATION_UNREACHABLE_CODE = "outbound-destination-unreachable"
 
-#: Every outside destination the control plane itself reaches (issue #348, decision
-#: E9), each with its operator name and the address the control plane's settings hold
+#: Every outside destination the control plane itself reaches, each with its
+#: operator name and the address the control plane's settings hold
 #: for it. One table, so the route, the check and the messages name the same three.
 OutboundDestinationName = Literal["software-release-server", "license-server", "model-storage"]
 
@@ -1646,14 +1646,13 @@ def _outbound_destinations() -> tuple[tuple[OutboundDestinationName, str, str], 
 
 def _redacted_reason(exception: Exception) -> str:
     """The exception's complete reason as the operator reads it, through the control
-    plane's redactor: a reason that names the proxy never shows its sign-in (decision
-    E3), and everything that is not a secret survives."""
+    plane's redactor: a reason that names the proxy never shows its sign-in, and everything that is not a secret survives."""
     return redact_text(f"{type(exception).__name__}: {exception}")
 
 
 class OutboundProxyView(BaseModel):
     """The operator's forward proxy, as this control-plane backend instance's own
-    environment holds it. Read-only (decisions E9 and E10): the page names the command
+    environment holds it. Read-only: the page names the command
     that changes it."""
 
     model_config = ConfigDict(extra="forbid", strict=True)

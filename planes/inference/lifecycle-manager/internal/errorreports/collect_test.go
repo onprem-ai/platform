@@ -1113,7 +1113,7 @@ func TestNoJournalIsReadWhenTheStartMarkerNamedNoProcess(t *testing.T) {
 	}
 }
 
-// TestThePackageAndTheMessageAgreeOnTheDeadProcesssLogLines (#349 G1): the
+// TestThePackageAndTheMessageAgreeOnTheDeadProcesssLogLines: the
 // start reads the dead process's lines once and its message says whether it
 // did; the collector neither reads them again nor drops what the start read,
 // so the package says what the message says.

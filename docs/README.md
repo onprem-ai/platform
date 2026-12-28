@@ -14,7 +14,7 @@ This directory holds two kinds of documentation, apart by folder.
 - [`proposals/`](proposals/): designs before and while they are built, and the register of flagged gaps.
 - [`learnings/`](learnings/): recorded incidents and what they taught.
 
-What is published is decided by the folder's name, in one list: `PUBLISHED_GROUPS` in `planes/control/backend/control_plane/docs_content.py`, which the backend image's `Dockerfile` and its `Dockerfile.dockerignore` follow. A new folder here is unpublished until it is added there. A developer document becomes user-facing by moving into one of the three folders, rewritten in operator words ([the layout's decisions](proposals/documentation-layout.md)).
+What is published is decided by the folder's name, in one list: `PUBLISHED_GROUPS` in `planes/control/backend/control_plane/docs_content.py`, which the backend image's `Dockerfile` and its `Dockerfile.dockerignore` follow. A new folder here is unpublished until it is added there. A developer document becomes user-facing by moving into one of the three folders, rewritten in operator words. The image is built from the repository root so these folders and the backend can share a build context. Keep each guide with its topic under `guides/` and update the image allowlist together with `PUBLISHED_GROUPS`.
 
 This file is the only file at this folder's first level. Keep component setup instructions next to the component. Use this directory for information that applies to more than one component.
 
@@ -47,6 +47,7 @@ This file is the only file at this folder's first level. Keep component setup in
 - [`architecture/hardware-detection.md`](architecture/hardware-detection.md): how an inference node finds out what its machine can run: GPUs, vendor stacks and host engines as capabilities, the detection chains, what a detection reports, and where the operator sees it.
 - [`architecture/gpu-observability.md`](architecture/gpu-observability.md): what the inference node reads about GPU memory, utilization and health, from which source, and why: the NVML process tables and their join with the host's processes, the `nvidia-smi` fallback, the engines' own metrics, and the DCGM exporter.
 - [`architecture/host-ram-allocation.md`](architecture/host-ram-allocation.md): each replica's host RAM booking, free host RAM per inference node, the overbooking warnings, and the replicas' OOM score.
+- [`architecture/catalogs.md`](architecture/catalogs.md) explains how catalog revisions, drafts, profile reads and deployed files relate.
 - [`architecture/hardware-catalog.md`](architecture/hardware-catalog.md): the hardware catalog that resolves the hardware facts inference nodes report to products, its format with vendor blocks, and its import.
 - [`architecture/ai-deploy-profiles/`](architecture/ai-deploy-profiles/README.md): where the deploy profile format (`ai-deploy.yaml`) is specified (the deployment catalog's `spec/`: the format, the compose subset an inference node runs, ignores and refuses, one example document per section, versioning, the JSON Schemas), the control plane's schema copy and its equality check, and the cold reads behind each shape.
 - [`architecture/deploy-profile-checker.md`](architecture/deploy-profile-checker.md): the one checker for deploy profiles: the check report with errors, warnings, hints, passed and not checked rules, engine knowledge kept in its code, what may refuse a profile, who calls it, and the check route agents use through MCP.
@@ -54,22 +55,49 @@ This file is the only file at this folder's first level. Keep component setup in
 - [`architecture/inference-service-lifecycle.md`](architecture/inference-service-lifecycle.md): container and direct-process inference nodes, model weights, model images, inference service replicas, the safe Compose subset, replacement ordering, and VRAM draining.
 - [`architecture/timeouts-and-liveness.md`](architecture/timeouts-and-liveness.md): every limit on a request's path and on the long-lived gRPC connections, how the limits relate, how each side notices the other is gone, and which alert catches a broken limit.
 - [`architecture/writing-skills-and-guides.md`](architecture/writing-skills-and-guides.md): how a skill and a user-facing guide are written, what goes where, and the terminology table that is the authority for every text an operator reads.
+- [`architecture/agent-reads.md`](architecture/agent-reads.md) explains how MCP and the API share writes and select reads for each audience.
 - [`architecture/devops-agent.md`](architecture/devops-agent.md): the DevOps agent: it acts as the signed-in operator through the control plane's commands, its tools, how a run works, and its knowledge in three levels (the skill list in the prompt, a skill read on demand, the documents a skill points to) with the skill format and its rules.
+- [Design principles](architecture/design-principles.md) describe how to group controls and explain responsibility.
 
 ## Proposals
 
-- [`proposals/documentation-layout.md`](proposals/documentation-layout.md): the user-facing documentation (guides, concepts, reference) moved from the backend's source to the first level of `docs/`, beside the developer documentation; what is published selected by folder name; one folder per guide topic; the backend image built from the repository root to reach it; in two phases.
-- [`proposals/gpu-partitioning-mig.md`](proposals/gpu-partitioning-mig.md): NVIDIA MIG slices in deploy profiles (an `nvidia` section of the GPU block), the hardware catalog's MIG profiles per product, the inference node reporting and changing a GPU's slices, and placement treating a slice as a GPU of its own; a whole-GPU profile on a slice is a warning when its booking fits.
-- [`proposals/mcp-and-api-reads.md`](proposals/mcp-and-api-reads.md): one core for MCP, the API and Socket.IO; the same writes; a read of its own for agents where a page's answer does not suit them; live snapshots for the frontend only; no API read enters MCP by itself; accepted, not built.
-- [`proposals/one-machine-agent-with-roles.md`](proposals/one-machine-agent-with-roles.md): one agent per machine with roles (`inference-node`, `control-plane`), the control plane supervised as a workload beside the model replicas: one update mechanism for the program, two orchestrators over shared Docker and Compose libraries; roles never changed by an update; for discussion, not scheduled.
-- [`proposals/kubernetes-container-executor.md`](proposals/kubernetes-container-executor.md): Kubernetes (k3s, k0s, or a customer's cluster) as a second way for an inference node to run its containers, beside Docker: the lifecycle manager stays the controller and creates single Pods, as GitLab Runner and Airflow do; the familiar Kubernetes patterns it follows (the kubelet as a host service, `argocd cluster add`, `argocd-agent`); GPUs pinned by UUID through the RuntimeClass or DRA; for discussion, not scheduled.
-- [`proposals/catalogs.md`](proposals/catalogs.md): one kind of catalog for deploy profiles, hardware products and engines; sources (built-in, git, object storage, pushed from a local directory), content stored per revision, updates checked automatically and applied by an operator across control-plane backend instances, the hosts a git catalog may come from, `@catalog/path` references and the rule that a published path is never reused.
-- [`proposals/node-managed-volumes.md`](proposals/node-managed-volumes.md): one mechanism for the volumes an inference node creates for replicas: `weights` (exists), `cache` (kernel caches, #409) and `shared-memory` (a table several replicas of one model use once in RAM, host RAM phase 7, #378); one key function, fill once then use, a failed fill discarded, counted once where it lives.
-- [`proposals/software-update-audit-and-reporting.md`](proposals/software-update-audit-and-reporting.md): the software update inside the existing machinery: node ledger rows for the update lifecycle, the control plane's durable update history joined by revision, and explicit error-report coverage.
-- [`proposals/engine-accelerator-runtime-reporting.md`](proposals/engine-accelerator-runtime-reporting.md): what each inference engine's image carries beside the host's ceiling, provider-neutral and extendable across CUDA, Metal, ROCm, and whatever comes next; anchored, not scheduled.
-- [`architecture/design-principles.md`](architecture/design-principles.md): the small set that governs every surface, whatever proposal touches it; first entry: responsibility grouping beats component taxonomy
-- [`proposals/detection-communication.md`](proposals/detection-communication.md): the detection surface audited against the design principles, with the improvements the audit finds: the form rides the wire, every provider reports whatever the machine, and no row ever vanishes
-- [`proposals/operator-responsibility-surface.md`](proposals/operator-responsibility-surface.md): the hardware box organized by who maintains what: host burdens versus containerized components, every row answering what breaks if the operator ignores it, the CUDA row split into the driver's ceiling and the optional host toolkit, and each component's form reported by the inference node rather than derived in the browser.
-- [`proposals/gpu-drain-semantics.md`](proposals/gpu-drain-semantics.md): the study of what a replace's GPU drain should wait for — the scenario catalogue (steady foreign tenants, stacked survivors, moving foreigners, measurement fallbacks) with stable names for the solution evaluation that follows
-- [`proposals/console-log-follow.md`](proposals/console-log-follow.md): following an inference service replica's output on request (a typed follow target, per-chunk output source, lease-bounded), and completing the console log archive so a deployment log stays readable after its live window.
-- [`proposals/ai-deploy-profiles/`](proposals/ai-deploy-profiles/): the research behind the deploy profile format and what is not built yet: evidence and benchmark records, rendering one profile to Kubernetes and KServe, repository scanning from Git, and the specification's own repository.
+The [gap register](proposals/flagged-gaps.md) tracks specific problems and
+their acceptance criteria. The proposals below contain outstanding design
+questions or work in progress.
+
+### Operator workflows and access
+
+- [Agent-first evaluation](proposals/agent-first.md) covers GPU fixtures, held-out tasks and release criteria.
+- [MCP writes](proposals/mcp-and-api-reads.md) asks how usage varies by installation.
+- [Custom roles](proposals/permissions-roles-and-scoped-keys.md) considers user-defined permission sets.
+- [Manual locations](proposals/locations.md) would let an operator override a machine's estimated location.
+- [Moving an inference node](proposals/inference-node-move.md) considers keeping cached models across a move.
+
+### Hardware and placement
+
+- [Provider detail](proposals/detection-communication.md) asks how much an inapplicable provider should report.
+- [Dependency presentation](proposals/operator-responsibility-surface.md) and [engine runtime reporting](proposals/engine-accelerator-runtime-reporting.md) cover runtime versions in images.
+- [Machine identification](proposals/hardware-fingerprint-reidentification.md) covers Windows collection and matching across an OS change.
+- [GPU partitioning](proposals/gpu-partitioning-mig.md) covers detection and placement on MIG slices.
+- [GPU draining](proposals/gpu-drain-semantics.md) considers memory held by unrelated processes.
+- [Engine memory shares](proposals/engine-memory-share-at-start.md) would calculate a share when the engine starts.
+- [Host RAM](proposals/host-ram-booking.md) covers measurement, reserves, start admission and sharing.
+- [Node-managed volumes](proposals/node-managed-volumes.md) would extend weights storage to kernel caches and shared memory.
+
+### Models, measurements and diagnostics
+
+- [Catalog references](proposals/catalogs.md) covers hardware products, path reuse and private upstreams.
+- [Deploy profile research](proposals/ai-deploy-profiles/README.md) covers evidence, alternate deployment targets and tooling.
+- [Embedding workloads](proposals/embedding-benchmark.md) considers image data sets and batching.
+- [Benchmark energy](proposals/benchmark-energy.md) describes GPU energy measurements per level.
+- [Log sources](proposals/gpu-memory-breakdown-and-logs.md) covers previous processes, more journals and service logs.
+- [Abandoned streams](proposals/console-log-streaming.md) asks when to mark a stream interrupted.
+- [Resource alerts](proposals/control-plane-machine-resource-alerts.md) covers CPU, memory and disk on control plane machines.
+
+### Installation and distribution
+
+- [Machine roles](proposals/one-machine-agent-with-roles.md) and [Kubernetes execution](proposals/kubernetes-container-executor.md) explore alternative deployment models.
+- [Build tools](proposals/build-tools-built-once.md) describes reuse across release builds.
+- [Pull-through caches](proposals/pull-through-caches.md) covers model images and files.
+- [Release signatures](proposals/signed-releases.md) covers verification and rollout.
+- [Docker Hub trust](proposals/trusted-certificate-authorities-per-machine.md) considers mirroring images behind a TLS inspection proxy.

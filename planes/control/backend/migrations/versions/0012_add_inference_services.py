@@ -1,6 +1,6 @@
 """Inference services, the desired_/observed_ table scheme, and transfers out of PostgreSQL.
 
-Table names carry their role as a prefix (spec decision 10): ``desired_`` for what an
+Table names carry their role as a prefix: ``desired_`` for what an
 operator asked for and the desired-state builder reads, ``observed_`` for what inference
 nodes report. The slice 1 and slice 2 tables are renamed to the same scheme here, with
 their SQLAlchemy models and tests, and no alias is kept.
@@ -13,7 +13,7 @@ carrying the ``InferenceServiceReplicaSpec`` as protobuf JSON;
 node ships, whose highest ``event_sequence`` per node is the resume cursor sent back in
 ``ControlHello.last_received_event_sequence``.
 
-``inference_node_transfers`` is removed (spec decision 11). It took one upsert per
+``inference_node_transfers`` is removed. It took one upsert per
 transfer every two seconds for values that are worthless a minute later; a transfer's
 existence and phase changes still reach PostgreSQL through the model weight directory and
 model image rows, and its progress lives in Redis with a short TTL.

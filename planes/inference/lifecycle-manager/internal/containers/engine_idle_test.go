@@ -12,8 +12,7 @@ import (
 	"time"
 )
 
-// The streaming-deadline regression tests (the flagged-gaps register's
-// live finding): the streaming Docker calls time out only on IDLE — silence
+// Streaming Docker calls time out only on idle periods of silence
 // between progress events — never on a total deadline; the non-streaming
 // calls keep their total deadline. The short call timeout comes through
 // the client's constructor seam (Dial), so each case runs in milliseconds

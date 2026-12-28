@@ -1,5 +1,5 @@
 // The deployment console log: one console log stream per container replica
-// deployment run (docs/proposals/console-log-streaming.md). The observation
+// deployment run (contracts/management.md). The observation
 // half of a deployment — the containers' own output, from their start until
 // the transition ends — deliberately separate from the startup-marker
 // matcher, which reads the same logs for evidence and may fail the replica

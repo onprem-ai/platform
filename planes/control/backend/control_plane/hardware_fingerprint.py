@@ -1,7 +1,7 @@
 """The hardware fingerprint: the ladder that recognizes a machine.
 
 A node's identity is a UUID minted on first boot, so a machine whose node
-software is removed and reinstalled registers as a brand-new node (issue #48).
+software is removed and reinstalled registers as a brand-new node.
 The hardware fingerprint answers "is this registration the machine that
 registration over there was?": the node reports its machine-identity signals
 with the hardware inventory, the control plane stores them per registration,
@@ -23,7 +23,7 @@ the outcome is stored beside the signals with the tier it answered from. A
 candidate whose registration is currently connected is not offered: its machine
 is demonstrably alive elsewhere, and merging node history onto a live
 registration is not the operator's question. The full design record is
-``docs/proposals/hardware-fingerprint-reidentification.md``.
+``docs/architecture/hardware-detection.md``.
 """
 
 import uuid
@@ -369,10 +369,8 @@ class IdentityAdoptionSender(Protocol):
 class InferenceNodeStreamNotHeldHere(RuntimeError):
     """The node holds no management stream on this control-plane backend
     instance, so the adoption message was not sent. An inference node's stream
-    is held by exactly one instance; until the cross-instance handoff exists
-    (GitHub issue #90, "Hand request/answer commands to the control-plane
-    backend instance that holds the inference node's management stream" --
-    the same interim the compute-device process requests carry), the caller
+    is held by exactly one instance; without a cross-instance handoff,
+    the caller
     tells the operator plainly rather than waiting out a silence."""
 
 

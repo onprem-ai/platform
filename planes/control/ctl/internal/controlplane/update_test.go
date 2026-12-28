@@ -318,7 +318,7 @@ func TestAnUpdateOnPodmanOpensThePortsAnEarlierInstallLeftClosed(t *testing.T) {
 	}
 }
 
-// TestTheReleaseRecordSwitchesWithItsComposeFileAndComesBackWithIt: #302. The
+// TestTheReleaseRecordSwitchesWithItsComposeFileAndComesBackWithIt: the
 // record names the release the compose file runs, from the switch on; a return
 // to the previous release puts the previous record back with its compose
 // file, so the control plane never reports a release it does not run.

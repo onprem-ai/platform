@@ -2,7 +2,7 @@
 
 The node reports running, not applicable, or failed with the complete reason and the
 error report the failure wrote; the control plane stores it so the Servers page shows a
-broken monitor as broken, never as a node without one (#105). The state feeds the
+broken monitor as broken, never as a node without one. The state feeds the
 liveness series the GpuHealthMonitoringDown alert reads
 (control_plane/node_liveness_series.py).
 """

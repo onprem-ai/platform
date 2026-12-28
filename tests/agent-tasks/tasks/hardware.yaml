@@ -59,7 +59,7 @@
     This is about another installation than the one you are connected to. I installed the
     operating system of an inference node again, and now the server is there twice in the list.
     How do I make them one again, with its models?
-  source: docs/proposals/hardware-fingerprint-reidentification.md
+  source: docs/architecture/hardware-detection.md
   todo: >-
     write the facts from the operations that exist, and add a guide if none answers this
 

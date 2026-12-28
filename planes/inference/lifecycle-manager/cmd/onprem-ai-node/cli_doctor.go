@@ -204,7 +204,7 @@ func buildDoctorReport(
 	}
 
 	report.Membership = doctorMembershipOf(ctx, settings)
-	// The model weights label (L6): the install recorded the persistent rule
+	// The model weights label: the install recorded the persistent rule
 	// as root, but the control-plane move of the weights directory runs as
 	// the service account and cannot carry the label over, so a directory
 	// the containers cannot read is this command's to name, with the root
@@ -607,8 +607,8 @@ type doctorReport struct {
 	DockerRuntimeProbeResult          doctorProbeResultRow   `json:"docker_runtime_probe_result"`
 	DockerContainerVerificationResult *doctorVerificationRow `json:"docker_container_verification_result,omitempty"`
 	Membership                        doctorMembershipRow    `json:"membership"`
-	// CachedFileSetDirectoryLabel is the cached file set directory's SELinux label check
-	// (L6): the label an enforcing container runtime needs is recorded by the
+	// CachedFileSetDirectoryLabel is the cached file set directory's SELinux label check:
+	// the label an enforcing container runtime needs is recorded by the
 	// install as root, and a directory moved through the control plane cannot
 	// carry it over — this row names it.
 	CachedFileSetDirectoryLabel doctorCachedFileSetDirectoryLabelRow `json:"model_weights_label"`
@@ -752,7 +752,7 @@ func doctorOutcomeLines(report doctorReport, executionClassOverride string) []st
 	}
 
 	// Cause 4 — the model weights carry a label the containers here may not
-	// read (L6): every model start from them fails.
+	// read: every model start from them fails.
 	lines = append(lines, doctorCachedFileSetDirectoryLabelLines(report.CachedFileSetDirectoryLabel)...)
 
 	// The full verification's outcome, when it ran.

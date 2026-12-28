@@ -91,7 +91,7 @@ Not served: alert rules (`/api/v1/rules`, `/api/v1/alerts`; the control plane ev
 Two compose services on the control plane do the judging and the notifying:
 
 - **vmalert** (`victoriametrics/vmalert`, pinned to the VictoriaMetrics release) evaluates the repo-owned rule files in `planes/control/alert-rules/` against the central VictoriaMetrics every 30 seconds, writes the `ALERTS` series back there (the durable alert history), and sends firing alerts to Alertmanager. Rules are raw-counter expressions over the series that exist, every one named `onprem_ai_` and its writer: the inference nodes' `onprem_ai_gpu_*`, `onprem_ai_inference_node_*` and `onprem_ai_inference_service_replica_*`, the API gateway's `onprem_ai_api_gateway_*`, and the control plane's own `onprem_ai_control_plane_*` (the complete list is [`contracts/metrics.md`](../../contracts/metrics.md)). The DCGM health series (`onprem_ai_gpu_xid_error_code`, `onprem_ai_gpu_pcie_replay_total`, `onprem_ai_gpu_dcgm_reachable`) appear once inference nodes run the lifecycle-manager build that exposes them; until then those rules stay inactive, because absent means not collected, never zero.
-- **Alertmanager** (`prom/alertmanager`) routes notifications, from the configuration operators edit under Notifications (docs/proposals/alert-notifications.md). The control plane stores it (`control_plane_settings.alertmanager_config` and `alertmanager_templates`, secrets as `${NAME}` references into the encrypted `alertmanager_dotenv` row of `control_plane_secrets`), checks every change with `amtool check-config` from the same release, writes the final file into the `alertmanager-config` volume and reloads Alertmanager (`control_plane/alertmanager_delivery.py`). The shipped default, which runs while none is stored, routes everything to the blackhole receiver. A notification that cannot be delivered raises `AlertNotificationDeliveryFailures`.
+- **Alertmanager** (`prom/alertmanager`) routes notifications, from the configuration operators edit under Notifications (see [configuration delivery](#getting-the-configuration-to-alertmanager)). The control plane stores it (`control_plane_settings.alertmanager_config` and `alertmanager_templates`, secrets as `${NAME}` references into the encrypted `alertmanager_dotenv` row of `control_plane_secrets`), checks every change with `amtool check-config` from the same release, writes the final file into the `alertmanager-config` volume and reloads Alertmanager (`control_plane/alertmanager_delivery.py`). The shipped default, which runs while none is stored, routes everything to the blackhole receiver. A notification that cannot be delivered raises `AlertNotificationDeliveryFailures`.
 
 The rule set (`planes/control/alert-rules/`), one file per group, named as the next section says:
 
@@ -152,3 +152,29 @@ The incident evidence behind the whole rule set is recorded in `docs/learnings/`
 - [`inference-mesh-connectivity.md`](inference-mesh-connectivity.md) — outbound-only connectivity and state authority.
 - [`timeouts-and-liveness.md`](timeouts-and-liveness.md) — the connection and request limits the connection alerts watch.
 - `AGENTS.md` — state placement and transport boundaries.
+
+## Getting the configuration to Alertmanager
+
+The Notifications page edits the Alertmanager YAML, templates and named secret
+values. The default sends no notifications. PostgreSQL holds the YAML and
+templates as text and the secret values encrypted in `control_plane_secrets`.
+Revealing or replacing the dotenv values requires the privileged permission
+`alert-notification-secrets:reveal`. Each reveal is audited. Users with
+`settings:read` can see the unexpanded configuration, so any credentials
+written directly into it would be visible to them. Templates are message
+text and receive no secret substitution.
+
+The backend fills in `${NAME}` references and checks the resulting configuration
+with the version of `amtool` that matches Alertmanager. Keep the rendered files
+out of responses and logs because they contain the secrets.
+
+After a change the backend publishes `alert_notifications.config_changed`.
+Only machines that run Alertmanager mount `ALERTMANAGER_CONFIG_DIRECTORY`.
+Their backends rebuild the files from PostgreSQL at startup and on that event,
+then request a reload. This lets a machine catch up after being offline.
+A saved change can still be waiting for delivery or fail to reload.
+
+`control_plane/alertmanager_delivery.py` compares `alertmanager_config_hash`
+with the hash of the exact bytes the backend would write. The status API
+reformats YAML, adds defaults and drops comments, so it cannot establish
+which bytes Alertmanager loaded.

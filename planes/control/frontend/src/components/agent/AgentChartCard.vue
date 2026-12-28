@@ -122,7 +122,7 @@ function seriesLabel(series: MetricLabeledSeries): string {
 }
 
 // Extra G tier for Prometheus-style magnitudes; rounding shared via
-// smartRound (issue #416).
+// smartRound.
 function formatValue(value: number): string {
   const abs = Math.abs(value)
   if (abs >= 1e9) return `${smartRound(value / 1e9)}G`

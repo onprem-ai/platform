@@ -18,7 +18,7 @@ docs/architecture/audit-log.md describes:
   database enforces it: triggers refuse every UPDATE, DELETE and TRUNCATE of
   the table (migration 0090). The table's owner could drop them; an
   insert-only role for the control plane and an off-host copy are the
-  stronger answers, GitHub issue #98. We do not chain record hashes: anyone
+  stronger answers. We do not chain record hashes: anyone
   who can write the table can recompute the chain, and every write would have
   to read the latest hash first, which forks the chain under concurrent
   writers.

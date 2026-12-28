@@ -42,8 +42,7 @@ func (f *reversedFixture) sendTo(t *testing.T, replica, container string, port u
 }
 
 // A replica with two containers the API gateway reaches: each request goes
-// to the container and port its path names, with the engine path as sent
-// (#214).
+// to the container and port its path names, with the engine path as sent.
 func TestEachRequestReachesTheContainerPortItNames(t *testing.T) {
 	client := NewTunnelClient("node-1", "v1", nil, nil, nil)
 	client.mu.Lock()

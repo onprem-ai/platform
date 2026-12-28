@@ -1,4 +1,4 @@
-"""The Status page's facts for agents (docs/proposals/mcp-and-api-reads.md, R3).
+"""The Status page's facts for agents.
 
 ``overview`` answers "is it up, and when was it not": the page's cards without their
 segments, each surface with the periods it was not operational. ``timeline_events`` answers

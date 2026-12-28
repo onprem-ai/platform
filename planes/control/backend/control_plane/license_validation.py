@@ -73,8 +73,7 @@ class LicenseValidationClient:
             )
         except httpx.RequestError as exc:
             # A certificate this control plane does not trust is the one connection
-            # failure an operator fixes on the control plane's machine (issue #350,
-            # decision C7): the message is the operator layout -- the certificate
+            # failure an operator fixes on the control plane's machine: the message is the operator layout -- the certificate
             # failure's Cause lines and Fix steps under this failure's first line,
             # the original error text kept as the last Cause line. Every other
             # connection failure keeps the message it always had.

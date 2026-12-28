@@ -656,7 +656,7 @@ async def record_error_report(
     written. A failure whose coalescing key matches a report from the last sixty seconds
     gets that report's id instead, and writes neither a row nor a package (error-reports.md, "Coalescing").
     A report a start writes for a problem an earlier start already reported -- the
-    unusable files of trusted-certificate-authorities/ (issue #350, decision E7) --
+    unusable files of trusted-certificate-authorities/ --
     passes ``coalesce_across_starts`` and matches however old the earlier report's
     last occurrence is, so the same problem keeps one report across starts instead of
     one per start. Everything else -- including resolving the signed-in user's name --
@@ -794,9 +794,9 @@ async def _coalescing_candidate(
 
     The window is the error code's (``coalescing_window_seconds``): sixty seconds for a
     failure, an hour for a refused request or command, whose repeats a polling client
-    sends about once a minute (issue #474).
+    sends about once a minute.
 
-    ``coalesce_across_starts`` lifts the window (issue #350, decision E7): the report
+    ``coalesce_across_starts`` lifts the window: the report
     this failure joins may come from an earlier start, minutes or days back, so a problem
     a start reports at every start keeps one report. An evicted report is never joined,
     whatever the window.
@@ -1130,8 +1130,8 @@ async def _drain(readers: list[asyncio.Task[None]], error_report_id: str) -> str
 
     Two ways it can be incomplete, and neither may cost the outcome of the child: a
     grandchild still holding a pipe open past the drain deadline, and a failure reading
-    the pipe at all. The second used to leave this whole call raising, which left the row
-    PENDING with the child's outcome nowhere -- the failure this module exists to avoid.
+    the pipe at all. Raising on a read failure would leave the row PENDING and
+    lose the child's outcome.
     """
     try:
         await asyncio.wait_for(

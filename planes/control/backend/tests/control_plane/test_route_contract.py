@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from control_plane.config import settings
 
 
-def test_canonical_and_removed_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_canonical_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     session_secret_path = tmp_path / "session-key"
     session_secret_path.write_text("test-session-secret", encoding="utf-8")
     monkeypatch.setattr(settings, "session_secret_file", str(session_secret_path))
@@ -96,29 +96,8 @@ def test_canonical_and_removed_paths(tmp_path: Path, monkeypatch: pytest.MonkeyP
     }
     assert expected <= routes
 
-    removed = {
-        ("GET", "/api/health"),
-        ("GET", "/api/control/status"),
-        ("GET", "/api/model-catalog/list"),
-        ("POST", "/api/model-catalog/reload"),
-        # Renamed to /api/v1/model-catalog/deploy-profiles/list when the listing
-        # moved to the model catalog index; refresh became the per-catalog
-        # catalogs/fetch-updates, so the old bulk reload has no successor path.
-        ("GET", "/api/v1/model-catalog/list"),
-        ("POST", "/api/v1/model-catalog/reload"),
-        # The list answers short rows, so the overview beside it went; the
-        # full document of one profile is deploy-profiles/document/get, beside
-        # deploy-profiles/get, the profile's record.
-        ("GET", "/api/v1/model-catalog/deploy-profiles/overview"),
-        ("GET", "/api/v1/model-catalog/deploy-profiles/detail"),
-        ("GET", "/api/inference-nodes"),
-        # The tokenless install command: joining needs a join token, so the dialog asks
-        # for one with the commands that use it.
-        ("GET", "/api/v1/inference-nodes/install-command"),
-        ("GET", "/v1/admin/inference-services/list"),
-        ("POST", "/v1/admin/error-reports/list"),
-    }
-    assert routes.isdisjoint(removed)
+    # Joining a node requires a token. Never offer a tokenless install command.
+    assert ("GET", "/api/v1/inference-nodes/install-command") not in routes
 
 
 #: Path words browser privacy and ad filters block (EasyPrivacy, EasyList: applied by

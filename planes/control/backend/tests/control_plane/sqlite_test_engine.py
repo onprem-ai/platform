@@ -3,8 +3,8 @@
 Every test database is built here so that every test database behaves like the
 PostgreSQL it stands in for. SQLite ignores foreign keys unless ``PRAGMA
 foreign_keys=ON`` is issued on each connection, so an engine built without it accepts a
-child row whose parent does not exist -- and the same insert fails in production. That
-was issue #3, and it is the reason no test module builds its own engine.
+child row whose parent does not exist -- and the same insert fails in production. This is
+why test modules share the same engine factory.
 """
 
 from pathlib import Path

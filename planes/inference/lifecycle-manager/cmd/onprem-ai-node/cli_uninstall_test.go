@@ -272,7 +272,7 @@ func (f *uninstallFixture) exists(path string) bool {
 	return err == nil
 }
 
-// L6: the install of a machine whose container runtime enforces SELinux on
+// The install of a machine whose container runtime enforces SELinux on
 // containers recorded a persistent label rule for the weights directory; the
 // uninstall takes it down. The SELinux fact is a seam because these fixtures
 // run on machines that do not have it, and the rule removal only speaks to

@@ -126,8 +126,7 @@ func ValidateRelease(release, manifestSHA256 string) error {
 }
 
 // releaseManifestKey is where a release's manifest is published: the one
-// address both the manifest download and the install's proxy check request
-// (issue #348, E2).
+// address both the manifest download and the install's proxy check request.
 func releaseManifestKey(release string) string {
 	return "platform/releases/v" + release + "/manifest.json"
 }

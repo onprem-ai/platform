@@ -1,5 +1,5 @@
 /**
- * The check results dialog (#186): what the deploy profile checker found, what passed and
+ * The check results dialog: what the deploy profile checker found, what passed and
  * what could not run -- the control plane's words, untouched, and never a reason to stop.
  *
  * It shows the result the control plane stored when it built the catalog, at once, and

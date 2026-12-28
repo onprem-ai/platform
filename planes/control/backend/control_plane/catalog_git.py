@@ -8,7 +8,7 @@ bytes) and fetches exactly that commit without its history into a temporary dire
 (`fetch_git_commit_files`), which it deletes whatever happens. The commit is the catalog
 revision's id.
 
-Why the program and not a library (``docs/proposals/catalogs.md``, "Why the `git`
+Why the program and not a library (``docs/architecture/catalogs.md``, "Why the `git`
 program"): it is the implementation every git server is tested against, it runs as an
 asyncio subprocess under the control plane's async contract, and a hung or hostile fetch
 is a child we kill, never a thread stuck inside the control plane. We considered dulwich
@@ -144,7 +144,7 @@ async def _trusted_certificate_authorities(scratch: Path) -> Path | None:
 
     git's ``http.sslCAInfo`` replaces the system store instead of adding to it, so the
     two are written into one file in the fetch's scratch directory. The set is the one
-    loaded at start (issue #350, decision C6): a file the operator copies into the
+    loaded at start: a file the operator copies into the
     folder is trusted after ``sudo onprem-ai-ctl restart``, never at the next fetch.
     """
     return await asyncio.to_thread(_write_trusted_certificate_authorities, scratch)
@@ -257,7 +257,7 @@ def repository_path(catalog_path: str, git_subdirectory: str | None) -> str:
 #:
 #: We do not set the cap with ``preexec_fn``: that runs Python in the forked copy of
 #: the control plane between fork and exec, where the gRPC threads' state can abort
-#: the copy before git starts (exit status -6 and no output, issue #86). Python's
+#: the copy before git starts (exit status -6 and no output). Python's
 #: documentation calls ``preexec_fn`` unsafe with threads, and its maintainers name
 #: this launcher as the replacement (https://github.com/python/cpython/issues/82616).
 #: Ruff's PLW1509 refuses ``preexec_fn``.

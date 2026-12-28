@@ -3,7 +3,7 @@
 PostgreSQL keeps what an operator still needs after a restart: the phase, the complete
 sanitized error, the GPU and port allocations, and every container's state. Redis keeps
 what is worthless a minute later: the progress percent, the status line whose elapsed
-seconds tick every two seconds, and the measured VRAM (spec decision 11).
+seconds tick every two seconds, and the measured VRAM.
 
 Three inputs reach these functions. A ``NodeSnapshot`` is the node's complete view of the
 replicas it tracks and replaces their rows, keeping the row of a replica still desired

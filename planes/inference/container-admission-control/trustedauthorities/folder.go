@@ -1,7 +1,7 @@
 // Package trustedauthorities reads the operator's own certificate
 // authorities from the machine's one folder for them,
 // /etc/onprem-ai/trusted-certificate-authorities
-// (docs/proposals/trusted-certificate-authorities-per-machine.md), with the
+// (docs/architecture/certificate-management.md), with the
 // rules every Go reader of the folder shares: onprem-ai-ctl on the control
 // plane's machine, the inference node, and the container admission control,
 // which writes the container engine's certs.d files from it. The control

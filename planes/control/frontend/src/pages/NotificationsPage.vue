@@ -285,7 +285,7 @@
  * the secrets the configuration refers to as ${NAME} (shown and replaced only with
  * alert-notification-secrets:reveal, every reveal in the audit log). The control plane
  * checks each change with Alertmanager's own tool and says whether Alertmanager runs
- * it; nothing here checks or derives a fact. docs/proposals/alert-notifications.md.
+ * it; nothing here checks or derives a fact. docs/architecture/metrics-and-observability.md.
  */
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'

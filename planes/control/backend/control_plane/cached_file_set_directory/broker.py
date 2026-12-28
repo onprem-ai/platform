@@ -7,9 +7,7 @@ requests use (``control_plane.inference_node_requests.PendingInferenceNodeAnswer
 Per-instance limitation: each control-plane backend instance holds only the requests it
 issued, and can only send to an inference node whose management stream it holds. A
 request that lands on another instance fails at once with ``InferenceNodeDidNotAccept``
-rather than waiting out the deadline. Handing it to the instance that holds the stream is
-GitHub issue #90 ("Hand request/answer commands to the control-plane backend instance
-that holds the inference node's management stream").
+rather than waiting out the deadline.
 """
 
 import uuid

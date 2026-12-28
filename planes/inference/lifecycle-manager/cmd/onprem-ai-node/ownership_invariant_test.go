@@ -11,7 +11,7 @@ import (
 )
 
 // TestEveryRootCommandLeavesOneOwnerPerTree is the invariant of
-// docs/architecture/inference-node-file-layout.md (L1, L2): after each
+// docs/architecture/inference-node-file-layout.md: after each
 // command that runs as root, every path in every tree the service account
 // owns (the install root, the data directory, the cache directory) belongs
 // to the service account, no ownership was handed over afterwards, and no

@@ -111,12 +111,12 @@ async def test_timezone_defaults_to_utc_and_persists(settings_api) -> None:
 
 
 @pytest.mark.asyncio
-async def test_system_config_rejects_removed_fields(settings_api) -> None:
+async def test_system_config_rejects_unknown_fields(settings_api) -> None:
     client, _session_factory = settings_api
 
     response = await client.put(
         "/api/config/system",
-        json={"timezone": "UTC", "syslog_server": "logs.example.com"},
+        json={"timezone": "UTC", "unknown_setting": "value"},
     )
 
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
@@ -464,7 +464,7 @@ def test_a_loopback_address_in_effect_is_answered_with_a_warning(
 
 @pytest.mark.asyncio
 async def test_two_machines_answer_two_different_addresses(settings_api) -> None:
-    """The defect #208 fixes: each machine announces its own address, so a topology of
+    """Each machine announces its own address, so a topology of
     two machines holds two addresses, never one address twice."""
     client, session_factory = settings_api
     await _register_this_machine(session_factory)

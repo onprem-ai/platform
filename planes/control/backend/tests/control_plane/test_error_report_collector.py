@@ -276,8 +276,7 @@ async def test_a_package_only_half_of_which_reached_the_store_names_what_is_miss
 
     The row must not quietly describe a smaller package than the manifest in it claims:
     its index is what object storage actually holds, and the reason names the files that
-    are missing from it as well as the object storage error that explains them
-    (AGENTS.md error transparency).
+    are missing from it as well as the object storage error that explains them.
     """
     database_path = tmp_path / "half-stored.sqlite"
     engine, sessions = await create_sqlite_sessions(database_path)
@@ -350,7 +349,7 @@ def test_the_names_of_missing_package_files_are_bounded() -> None:
 async def test_a_package_that_cannot_be_stored_is_partial_with_the_object_storage_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, object_storage
 ) -> None:
-    """AGENTS.md: the operator is told the object storage code and message, not a class
+    """The operator is told the object storage code and message, not a class
     name, and never a credential."""
     database_path = tmp_path / "unstorable.sqlite"
     engine, sessions = await create_sqlite_sessions(database_path)

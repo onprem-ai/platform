@@ -106,7 +106,7 @@ def check_file(path: Path) -> list[str]:
                         f"replace this default with a different "
                         f"placeholder word: a new string is the same "
                         f"defect with a spelling this list has not met. "
-                        f"(the no-invented-values rule, AGENTS.md)"
+                        f"(no invented values)"
                     )
         # Shape 2: a .get() call whose default is a sentinel string.
         if (
@@ -139,7 +139,7 @@ def check_file(path: Path) -> list[str]:
                             f"replace this default with a different "
                             f"placeholder word: a new string is the same "
                             f"defect with a spelling this list has not "
-                            f"met. (the no-invented-values rule, AGENTS.md)"
+                            f"met. (no invented values)"
                         )
             # The positional form: .get(key, "sentinel")
             if len(node.args) >= 2:
@@ -164,7 +164,7 @@ def check_file(path: Path) -> list[str]:
                         f"DO NOT replace this default with a "
                         f"different placeholder word: a new string is "
                         f"the same defect with a spelling this list has "
-                        f"not met. (the no-invented-values rule, AGENTS.md)"
+                        f"not met. (no invented values)"
                     )
     return violations
 

@@ -1,7 +1,7 @@
 """The console log window's kept logs: `/api/v1/logs/read-archive` and
 `/api/v1/logs/download-archive`.
 
-Command-oriented HTTP per ``AGENTS.md``. They live in the logs area beside
+Command-oriented HTTP. They live in the logs area beside
 ``logs/list`` and ``logs/read`` (``control_plane.logs``): one area for every log. The
 console log window shows a finished operation's output whole, so ``read-archive``
 answers the end of the kept log as one text, and ``download-archive`` the whole file;

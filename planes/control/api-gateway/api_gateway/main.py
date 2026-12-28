@@ -402,8 +402,8 @@ def _refusal(
     reason reads ``code``.
     """
     if error_report_id is not None:
-        # Unexpected: not the client's error. The reason stays whole (error transparency,
-        # AGENTS.md); the id is promised as a report only when the report can reach the
+        # Unexpected: not the client's error. The reason stays whole;
+        # the id is promised as a report only when the report can reach the
         # operator's list, and otherwise names the gateway's log, where it is under that id.
         where = (
             "an error report has been generated"

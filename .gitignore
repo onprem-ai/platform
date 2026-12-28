@@ -32,7 +32,7 @@ data/
 .data/
 .dev-runtime/
 .secrets/
-# Git worktrees of this repository (AGENTS.md, "commits and worktrees")
+# Git worktrees of this repository
 .worktrees/
 
 # Local scratch directory (manuals, provider notes, experiments; never committed)

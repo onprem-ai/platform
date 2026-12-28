@@ -1,6 +1,6 @@
-"""The operator documentation for secrets exists and says what it must (AGENTS.md
-operator surface -- providing a secret has no control-plane path, so documentation is the
-only operator path for this capability, and this is its regression guard).
+"""The operator documentation for secrets exists and says what it must: providing a
+secret has no control-plane path, so documentation is the only operator path for this
+capability, and this is its regression guard.
 
 These tests read the real documentation tree and the real `README.md`, not a synthetic
 fixture: the value of the assertions is that the shipped page, the one the Documentation

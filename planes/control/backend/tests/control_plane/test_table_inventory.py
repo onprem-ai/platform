@@ -1,6 +1,6 @@
 """Every table in the schema, named with its one purpose.
 
-Every fact has one home (AGENTS.md, "extend existing data structures"). A new table is
+Every fact has one home. A new table is
 the exception and needs a human's explicit approval before it is written; this list
 makes sure one never lands unnoticed. A new table fails this test until it is listed
 here with its purpose, and a removed one fails it until its entry goes, so the list is

@@ -176,7 +176,7 @@ async def remove_orphaned_scratch_directories(*, older_than_seconds: float) -> l
 
     Guarded from end to end, and per directory: a backend instance must start even when
     this cannot be done, and one directory that cannot go must not keep the next one from
-    going. Every failure is logged with its complete reason (AGENTS.md).
+    going. Every failure is logged with its complete reason.
     """
     root = scratch_root()
     try:

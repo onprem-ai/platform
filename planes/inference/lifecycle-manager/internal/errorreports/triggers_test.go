@@ -219,8 +219,7 @@ func TestAFailingWriterNeverBreaksTheWrappedCode(t *testing.T) {
 }
 
 func TestTheSecretInAnExceptionMessageIsRedactedBeforeItIsStored(t *testing.T) {
-	// The reason survives in full; the credential inside it does not
-	// (AGENTS.md error transparency).
+	// The reason survives in full; the credential inside it does not.
 	fixture := installTestWriter(t)
 
 	// The returned error is the seeded one; the stored row is the assertion

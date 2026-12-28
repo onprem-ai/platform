@@ -46,7 +46,7 @@ from control_plane.package_store import MemoryPackageStore
 from onprem_ai.platform.v1 import inference_management_pb2 as pb
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 
-#: Engineering vocabulary that must never reach an operator (AGENTS.md).
+#: Engineering vocabulary that must never reach an operator.
 INTERNAL_VOCABULARY = ("management stream", "lifecycle manager", "alembic", "sqlstate", "column")
 
 

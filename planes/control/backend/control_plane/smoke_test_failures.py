@@ -48,7 +48,7 @@ DEFAULT_ERROR_MESSAGE_MAX_CHARACTERS = 10_000
 DEFAULT_MAX_COUNT = 1_000
 DEFAULT_MAX_COUNT_PER_ROUTING_MODEL = 100
 
-#: The longest operator message a record stores (AGENTS.md, "Message length"); a longer
+#: The longest operator message a record stores; a longer
 #: one is cropped by ``bounded_error_message``, never refused.
 OPERATOR_MESSAGE_MAX_CHARACTERS = 1000
 

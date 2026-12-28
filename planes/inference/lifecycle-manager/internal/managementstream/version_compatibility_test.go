@@ -16,8 +16,7 @@ import (
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/testwait"
 )
 
-// operatorForbiddenWords may never reach an operator (AGENTS.md, naming and
-// error classification).
+// operatorForbiddenWords may never reach an operator.
 var operatorForbiddenWords = []string{"contract", "management stream", "handshake", "quarantine", "lifecycle manager"}
 
 func assertOperatorWords(t *testing.T, text string) {

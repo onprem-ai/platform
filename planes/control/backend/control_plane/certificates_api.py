@@ -835,7 +835,7 @@ async def trusted_certificate_authorities_view(
     in the error report list.
 
     Both reads are blocking file I/O on a mount the deployment owns, so each runs
-    in a thread (AGENTS.md); the loaded set's accessor loads it at this first use
+    in a thread; the loaded set's accessor loads it at this first use
     in a process that never started, as a test's or a script's would.
     """
     loaded = await asyncio.to_thread(loaded_trusted_certificate_authorities)

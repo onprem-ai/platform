@@ -28,8 +28,8 @@ import { STORAGE_KIND_MODEL_REGISTRY, STORAGE_KIND_MODEL_WEIGHTS } from '@/utils
 
 // An operator adds the license key while a download is already running again; the
 // row then shows live progress AND the error of the attempt that failed before the
-// key existed. That error is real and must stay whole (AGENTS.md: errors are never
-// swallowed), so it may only leave the card by the operator's own hand -- the X --
+// key existed. That error is real and must stay whole, so it may only leave
+// the card by the operator's own hand -- the X --
 // and only while the row is not in a state whose meaning IS that error.
 const liveStats = reactive({
   modelArtifactInventory: null as ModelArtifactInventorySnapshot | null,

@@ -844,6 +844,9 @@ established pattern already solves.
   hand-rolled path names the established tool considered and the
   semantic that differs, so the next reader does not re-litigate the
   choice or "fix" it into the wrong semantics.
+- **A comment gives the reason itself.** Never name this file or one of its
+  rules in a comment, a docstring or a test. The reader wants to know why the
+  code is like this, not where its author learned it.
 - **Each language reads like itself.** Go: channels, `select`, context
   propagation, errors as values. Python: the async contract of the API
   rules, Pydantic at boundaries. Never write one language in another's

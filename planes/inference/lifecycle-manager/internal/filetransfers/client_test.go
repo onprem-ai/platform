@@ -1125,7 +1125,7 @@ func TestAnUploadThatNeverSucceedsEndsInOneCompletionWithTheStatus(t *testing.T)
 	if !strings.Contains(errDetail.GetMessage(), fmt.Sprintf("%d attempts", transferAttemptLimit)) {
 		t.Fatalf("message = %q", errDetail.GetMessage())
 	}
-	// The gRPC status and its details, not a class name (AGENTS.md). The
+	// The gRPC status and its details, not a class name. The
 	// status is the code an operator can look up — UNAVAILABLE — not Go's
 	// rendering of the enum member that holds it.
 	if !strings.Contains(errDetail.GetMessage(), "UNAVAILABLE:") {

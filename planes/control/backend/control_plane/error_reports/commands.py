@@ -1,6 +1,6 @@
 """What an operator does with an error report (docs/architecture/error-reports.md, "Commands").
 
-Command-oriented HTTP per AGENTS.md: the path scopes the operation and its last segment is
+Command-oriented HTTP: the path scopes the operation and its last segment is
 the method, one strict Pydantic model in and one out. Every route is administrator-only:
 a package holds a stack trace with the value of every local and the body of the request
 that failed.
@@ -199,7 +199,7 @@ class GetErrorReportResponse(BaseModel):
     error_report: ErrorReportView
     stack_trace: str | None
     # Why the frames are not here, when they are not: an operator is never shown an empty
-    # box without a reason (AGENTS.md error transparency).
+    # box without a reason.
     stack_trace_absent_reason: str | None
     support_text: str = Field(
         description=(

@@ -2,7 +2,7 @@
 
 Secrets never reach a row, a package file, a log line or an operator's screen; everything
 that is not a secret survives in full, because a redacted error that no longer says what
-failed is the failure mode AGENTS.md forbids.
+failed helps nobody.
 """
 
 import pytest
@@ -91,7 +91,7 @@ def test_mapping_values_under_secret_keys_are_replaced_at_every_depth() -> None:
 
 
 def test_a_mapping_key_is_matched_by_the_same_whole_word_rule_as_is_secret_key() -> None:
-    """One secret-name matcher (AGENTS.md naming consistency): no second copy of the list."""
+    """One secret-name matcher: no second copy of the list."""
     redacted = redact_mapping({"db_credential": "abc", "X-API-KEY": "xyz", "tokenizer": "q"})
     assert redacted["db_credential"] == REDACTED
     assert redacted["X-API-KEY"] == REDACTED

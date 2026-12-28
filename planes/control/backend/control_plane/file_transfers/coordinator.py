@@ -130,7 +130,7 @@ def _package_files_of(unpacked: UnpackedPackage) -> list[dict]:
             "path": relative_path,
             "byte_size": (unpacked.package_path / relative_path).stat().st_size,
             # The manifest is the inference node's own text and can carry a secret exactly
-            # as its error messages can (AGENTS.md error transparency): redact before it
+            # as its error messages can: redact before it
             # reaches the row, keeping every character that is not the secret.
             "description": (
                 redact_text(description)

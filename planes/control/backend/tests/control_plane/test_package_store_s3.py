@@ -7,7 +7,7 @@ object storage the developer started with the compose stack -- RustFS -- reached
 `OBJECT_STORAGE_ENDPOINT_URL`, which proves the credentials, the signing and the store's
 real behaviour. The gate is the same shape as the GPU-host gate.
 
-The failure tests are the ones AGENTS.md requires: every boundary surfaces the object
+The failure tests check that every boundary surfaces the object
 storage error code and its message, and no message anywhere carries a credential.
 """
 
@@ -105,7 +105,7 @@ async def test_a_package_file_over_the_threshold_is_stored_in_parts(
 
 @pytest.mark.asyncio
 async def test_one_client_serves_every_call(object_storage) -> None:
-    """AGENTS.md: one reusable connection pool, not one per request."""
+    """One reusable connection pool, not one per request."""
     endpoint_url, _fake = object_storage
     store = _store(endpoint_url)
     error_report_id = str(uuid.uuid4())
@@ -176,7 +176,7 @@ async def test_an_unusable_bucket_fails_the_reachability_check_with_the_reason(
 async def test_every_boundary_surfaces_the_object_storage_code_and_message(
     object_storage, provoke
 ) -> None:
-    """AGENTS.md: a failure is never reduced to a class name, and never leaks a credential."""
+    """A failure is never reduced to a class name, and never leaks a credential."""
     endpoint_url, fake = object_storage
     fake.storage.refuse_every_request(
         status=507, code="InsufficientStorage", message="The cluster is out of space."

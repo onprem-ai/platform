@@ -34,7 +34,7 @@ from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 LICENSE_KEY = "ONPRM-AAAAA-BBBBB-CCCCC-DDDDD-EEEEE"
 BASE_URL = "https://license.example.test"
 
-#: Words an operator never reads (AGENTS.md, error classification).
+#: Words an operator never reads.
 INTERNAL_WORDS = ("reconciler", "lifespan", "httpx", "backend instance", "management stream")
 
 

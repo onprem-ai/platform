@@ -487,7 +487,7 @@ async def lifespan(application: FastAPI):
     # the folder held at start (issue #350, decision C6): a file the operator
     # copies in later is trusted after `sudo onprem-ai-ctl restart`, never at the
     # next connection. Reading the folder is real disk I/O on a mount the
-    # deployment owns, so it is offloaded (AGENTS.md), as the secrets reads below
+    # deployment owns, so it is offloaded, as the secrets reads below
     # are.
     await asyncio.to_thread(load_trusted_certificate_authorities_at_start)
     # The distribution service (the license server's download service) is a
@@ -587,7 +587,7 @@ async def lifespan(application: FastAPI):
         # cannot serve a session and cannot read the stored license key, and the operator
         # who mounted them wrongly must learn that now rather than at the first request
         # that needed one. Reading these small files is real disk I/O on an unknown
-        # mount, so it is offloaded (AGENTS.md).
+        # mount, so it is offloaded.
         await asyncio.to_thread(verify_required_secrets, settings)
         # The same for the single sign-on settings the deployment manages: an
         # OIDC_ISSUER_URL without its client id, or a secret file that cannot be read,

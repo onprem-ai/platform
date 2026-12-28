@@ -10,7 +10,7 @@
 // replica spec.
 //
 // Non-secret detail is retained in full. An operator has to be able to act on
-// what is left (AGENTS.md error transparency), so nothing here shortens a
+// what is left, so nothing here shortens a
 // message except the explicit caps, and nothing replaces a reason with a class
 // name.
 //

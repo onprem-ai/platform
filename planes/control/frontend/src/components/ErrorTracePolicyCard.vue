@@ -390,7 +390,7 @@
  * Everything shown is the control plane's answer: the order, which rules are shipped
  * defaults, the warnings. The editor submits what the administrator typed and renders
  * the control plane's refusal beside the rule it names; it validates nothing and
- * computes no warning itself (AGENTS.md, logic placement). The values a new rule starts
+ * computes no warning itself. The values a new rule starts
  * with are form defaults the administrator sees and can change before saving.
  */
 import { computed, onMounted, ref } from 'vue'

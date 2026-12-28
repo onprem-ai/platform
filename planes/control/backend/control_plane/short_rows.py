@@ -1,5 +1,4 @@
-"""The declaration that a list route answers short rows (AGENTS.md, "a list answers
-short rows, one record is its own read").
+"""The declaration that a list route answers short rows: one record is its own read.
 
 A list that answers one short row per record carries ``short_rows()`` in its route
 metadata, combined with ``admin_ui``: ``@router.get("/list", **admin_ui(short_rows()))``.

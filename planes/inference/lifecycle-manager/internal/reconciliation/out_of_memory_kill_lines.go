@@ -1,5 +1,5 @@
-// The out-of-memory killer's own account of a replica the kernel killed for
-// lack of RAM. Docker says only that the container was OOM killed; the
+// The out-of-memory killer's own account of a replica whose engine ended,
+// read whatever is suspected. Docker's mark misses kills; the
 // kernel's log says which process it killed, from which control group, and
 // with what memory, and an out-of-memory daemon (earlyoom, systemd-oomd)
 // logs what it killed before the kernel had to. The lines that name the
@@ -67,8 +67,10 @@ type replicaProcessesAndContainers struct {
 
 // failedReplicaProcessesLocked is the failed replica's process ids (its
 // containers' own processes, a direct-process engine, the processes the
-// last observation joined) and container ids. Callers hold r.mu.
-func failedReplicaProcessesLocked(tracked *trackedReplica) replicaProcessesAndContainers {
+// last observation joined) and container ids. containerID is the container
+// the failure names: a start that failed has no runtime record to find it
+// in. Callers hold r.mu.
+func failedReplicaProcessesLocked(tracked *trackedReplica, containerID string) replicaProcessesAndContainers {
 	processIDs := map[int]bool{}
 	for _, processID := range tracked.containerProcessIDs {
 		if processID > 0 {
@@ -84,9 +86,12 @@ func failedReplicaProcessesLocked(tracked *trackedReplica) replicaProcessesAndCo
 		}
 	}
 	var containerIDs []string
+	if containerID != "" {
+		containerIDs = append(containerIDs, containerID)
+	}
 	if tracked.runtime != nil {
 		for _, container := range tracked.runtime.Containers {
-			if container.ContainerID != "" {
+			if container.ContainerID != "" && container.ContainerID != containerID {
 				containerIDs = append(containerIDs, container.ContainerID)
 			}
 		}
@@ -152,6 +157,9 @@ func outOfMemoryKillSection(
 		}
 		if lineNamesReplica(line, replica) {
 			matched = append(matched, cutToCharacters(strings.TrimRight(line, " \t"), outOfMemoryKillLineMaxCharacters))
+			// The kernel names the container on one line, and what the
+			// killed process held on the next, by its process id only.
+			replica.processIDs = slices.Concat(replica.processIDs, processIDsInLine(line))
 		}
 	}
 	if len(matched) == 0 {
@@ -166,20 +174,49 @@ func outOfMemoryKillSection(
 }
 
 // lineNamesReplica says whether a log line names one of the replica's
-// process ids or container ids.
+// process ids or container ids. The kernel's oom-kill line names two tasks:
+// the one that asked for memory, then the one it killed, from task_memcg on.
+// Only the killed one counts.
 func lineNamesReplica(line string, replica replicaProcessesAndContainers) bool {
+	if _, killed, found := strings.Cut(line, "task_memcg="); found {
+		line = killed
+	}
 	for _, containerID := range replica.containerIDs {
 		if strings.Contains(line, containerID) {
 			return true
 		}
 	}
+	return slices.ContainsFunc(processIDsInLine(line), func(processID int) bool {
+		return slices.Contains(replica.processIDs, processID)
+	})
+}
+
+// processIDsInLine is the process ids a log line names.
+func processIDsInLine(line string) []int {
+	var processIDs []int
 	for _, match := range processIDInLinePattern.FindAllStringSubmatch(line, -1) {
-		processID, err := strconv.Atoi(match[1])
-		if err == nil && slices.Contains(replica.processIDs, processID) {
-			return true
+		if processID, err := strconv.Atoi(match[1]); err == nil {
+			processIDs = append(processIDs, processID)
 		}
 	}
-	return false
+	return processIDs
+}
+
+// controlGroupKillText is the memory kills the control groups of the
+// replica's containers counted since each container started, one line each.
+// A container that ended has no control group left to read, so it is left
+// out: the kernel's log is what remains of it.
+func controlGroupKillText(containerRoots map[string]int) string {
+	text := ""
+	for _, name := range slices.Sorted(maps.Keys(containerRoots)) {
+		if containerRoots[name] <= 0 {
+			continue
+		}
+		if sample, err := hostMemoryReads.containerMemory(containerRoots[name]); err == nil && sample.OOMKills != nil {
+			text += fmt.Sprintf("\ncontrol group of container %s: counted %d memory kills since the container started", name, *sample.OOMKills)
+		}
+	}
+	return text
 }
 
 // replicaNames is the process and container ids a line was matched against.

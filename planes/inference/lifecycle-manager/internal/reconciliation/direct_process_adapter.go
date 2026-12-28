@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"time"
 
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/containers"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/engines/discovery"
@@ -287,6 +288,12 @@ func (a *directProcessExecutorAdapter) ReadContainerLogs(ctx context.Context, co
 // workload has no containers.
 func (a *directProcessExecutorAdapter) ReadContainerLogTail(ctx context.Context, containerID string, lineCount int) ([]containers.LogLine, error) {
 	return a.ReadContainerLogs(ctx, containerID, 0)
+}
+
+// ContainerEvents returns nothing: a direct-process workload has no
+// containers.
+func (a *directProcessExecutorAdapter) ContainerEvents(ctx context.Context, containerID string, since, until time.Time) ([]containers.RuntimeEvent, error) {
+	return nil, nil
 }
 
 // ListOwnedContainers returns nothing: a direct-process workload owns no

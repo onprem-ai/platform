@@ -36,8 +36,18 @@ What each replica stage and availability means is in docs:guides/models-and-depl
   `search`, then `error_reports_read`, operation `detail` for one report.
 - When its replicas started, failed or stopped, removed ones included:
   `inference_services_read`, operation `replica_events_search`.
-- What changed just before it broke (a deploy, a restart, a settings change):
-  `audit_log_read`, operation `search`.
+- What changed just before it broke, and who did it: the deploys and redeploys in
+  `service_uptime_read`, operation `timeline_events`; everything else in `audit_log_read`,
+  operation `search`.
+- After a deploy or redeploy, what is different in its files: `inference_services_read`,
+  operation `deployed_profiles_get`, of a replica that failed, compared with one that
+  worked. Replicas that are removed count too.
+
+The cause in an error report is the platform's conclusion. Start with it, and act on it when
+the evidence beside it fits. Look further only when something contradicts it, evidence is
+missing or was not read, its fix did not help, or a mistake would be costly. Then read the
+evidence itself (the engine's log, the kernel's lines, the events), not a second place that
+repeats the conclusion. Stop when the next safe step is clear.
 
 ## 3. The replica itself
 
@@ -49,7 +59,9 @@ What each replica stage and availability means is in docs:guides/models-and-depl
   with the log named by the replica's id: its last lines, or those around the time of the
   failure.
 - Its containers: `inference_nodes_containers_read`, operation `inspect`: state, exit
-  code, out of memory, restarts.
+  code, Docker's memory kill mark (Docker misses kills), restarts. Exit code 137 = killed:
+  for lack of RAM, or from outside. The failure's error report says which, from what it
+  was concluded, and what could not be read.
 - What runs on its GPUs: `inference_nodes_compute_devices_read`, operation
   `inspect_processes`. A process that is not the replica's may hold the GPU memory.
 - Its load: `time_series_read`, operation `query`. Look the series names up first:
@@ -90,6 +102,8 @@ template tokens in the text):
 
 - What fails, where (by the control plane's ids), since when, and the evidence.
 - The likely cause, how sure you are, and what would confirm it.
+- When the platform named a wrong cause: say so, with the evidence against it, and offer to
+  report it as a defect of the platform.
 - The next step. A step in the control plane (retry or restart a replica, redeploy,
   move the model to other GPUs) runs only after the operator confirms. A step on the
   machine itself is the operator's: say so.

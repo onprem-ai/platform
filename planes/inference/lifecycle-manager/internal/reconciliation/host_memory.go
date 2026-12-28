@@ -1,9 +1,8 @@
-// The host_memory_at_failure evidence and the facts an OOMKilled Cause line
-// carries: the machine's RAM and swap read at the failure, and the host RAM
-// each replica of this inference node held then. An engine the kernel killed
-// for lack of memory has already released its own memory when the failure is
-// evidenced; the other replicas' figures and the machine's state still show
-// the pressure that killed it.
+// The host_memory_at_failure evidence: the machine's RAM and swap read at the
+// failure, and the host RAM each replica of this inference node held then. An
+// engine the kernel killed for lack of memory has already released its own
+// memory when the failure is evidenced; the other replicas' figures and the
+// machine's state still show the pressure that killed it.
 
 package reconciliation
 
@@ -45,8 +44,7 @@ var hostMemoryReads = struct {
 }
 
 // machineMemoryReading is one read of the machine's RAM and swap, and of its
-// memory pressure, or why each failed. The Cause line, the classification
-// and the evidence share one reading, so their figures agree.
+// memory pressure, or why each failed.
 type machineMemoryReading struct {
 	memory hardware.MachineMemory
 	err    error
@@ -87,30 +85,6 @@ func readMemoryPressure(path string) (float64, error) {
 		}
 	}
 	return 0, fmt.Errorf("%s names no \"some ... avg60=\" line", path)
-}
-
-// exhaustedAvailableShare and exhaustedPressurePercent are where the
-// machine's memory counts as exhausted: less than a tenth of its RAM
-// available (earlyoom acts at a tenth by default), or tasks waiting for
-// memory in at least a tenth of the last minute.
-const (
-	exhaustedAvailableShare  = 0.10
-	exhaustedPressurePercent = 10.0
-)
-
-// machineMemoryExhausted reports whether the reading shows the machine out
-// of memory, and the fact that says so. A reading that failed decides
-// nothing: it is never taken as exhaustion.
-func machineMemoryExhausted(machine machineMemoryReading) (string, bool) {
-	if machine.err == nil && machine.memory.TotalBytes > 0 &&
-		float64(machine.memory.AvailableBytes) < exhaustedAvailableShare*float64(machine.memory.TotalBytes) {
-		return fmt.Sprintf("only %s of %s GiB RAM available",
-			gibibytes(machine.memory.AvailableBytes), gibibytes(machine.memory.TotalBytes)), true
-	}
-	if machine.pressureErr == nil && machine.pressure >= exhaustedPressurePercent {
-		return fmt.Sprintf("tasks waited for memory %.0f%% of the last minute", machine.pressure), true
-	}
-	return "", false
 }
 
 // processResidentMemory is one process's resident set as /proc/<pid>/status
@@ -219,9 +193,14 @@ func machineMemoryText(machine machineMemoryReading) string {
 	memory := machine.memory
 	text := fmt.Sprintf("%s of %s GiB available", gibibytes(memory.AvailableBytes), gibibytes(memory.TotalBytes))
 	if memory.SwapTotalBytes == 0 {
-		return text + ", no swap configured"
+		text += ", no swap configured"
+	} else {
+		text += fmt.Sprintf(", swap %s of %s GiB free", gibibytes(memory.SwapFreeBytes), gibibytes(memory.SwapTotalBytes))
 	}
-	return text + fmt.Sprintf(", swap %s of %s GiB free", gibibytes(memory.SwapFreeBytes), gibibytes(memory.SwapTotalBytes))
+	if machine.pressureErr == nil && machine.pressure >= 1 {
+		text += fmt.Sprintf(", tasks waited for memory %.0f%% of the last minute", machine.pressure)
+	}
+	return text
 }
 
 // replicaHostMemoryLine is one replica's host RAM.
@@ -336,85 +315,4 @@ func containerMemoryLimit(spec *ReplicaSpec, containerName string) (limitBytes u
 		return container.Resources.MemoryLimitBytes, true
 	}
 	return 0, false
-}
-
-// cgroupOOMKillCause is the Cause line of a replica whose container's
-// control group counted an out-of-memory kill: the kernel killed one of its
-// processes (an engine worker, say) while the container itself kept
-// running, so Docker's OOMKilled flag stays false.
-const cgroupOOMKillCause = "the kernel stopped a process of the container for lack of memory (its control group counted the kill)"
-
-// killedWhileMemoryExhaustedCause is the Cause line of an engine process that
-// ended without an error of its own while the machine's memory was
-// exhausted: an out-of-memory killer stopped it. A userspace one (earlyoom,
-// systemd-oomd) kills with SIGKILL and leaves no trace in Docker's state or
-// the container's control group.
-const killedWhileMemoryExhaustedCause = "an engine process ended without an error of its own while the machine's memory was exhausted, so an out-of-memory killer (the kernel's, or a service such as earlyoom) stopped it"
-
-// outOfMemoryCauses are the bare Cause lines of an engine killed for lack of
-// host memory, each completed by withOOMKilledFacts and each classified as
-// hostOutOfMemoryCode.
-var outOfMemoryCauses = []string{containers.OOMKilledCause, cgroupOOMKillCause, killedWhileMemoryExhaustedCause}
-
-// hasOutOfMemoryCause reports whether the message's Cause line is one of the
-// out-of-memory causes, bare or completed.
-func hasOutOfMemoryCause(message string) bool {
-	for _, cause := range outOfMemoryCauses {
-		if strings.Contains(message, "\nCause: "+cause) {
-			return true
-		}
-	}
-	return false
-}
-
-// withOOMKilledFacts completes an out-of-memory Cause line (outOfMemoryCauses)
-// with the facts that say which memory ran out: the container's memory
-// limit (none means the memory that ran out was the machine's) and the
-// machine's RAM and swap read after the kill. A fact that could not be read
-// is left out; the host_memory_at_failure evidence says why. A message
-// without a bare out-of-memory Cause line passes unchanged, so completing
-// twice is a no-op.
-func withOOMKilledFacts(message string, limitBytes uint64, limitKnown bool, machine machineMemoryReading) string {
-	end := -1
-	for _, cause := range outOfMemoryCauses {
-		bare := "\nCause: " + cause
-		index := strings.Index(message, bare)
-		if index < 0 {
-			continue
-		}
-		candidate := index + len(bare)
-		if candidate == len(message) || message[candidate] == '\n' {
-			end = candidate
-			break
-		}
-	}
-	if end < 0 {
-		return message
-	}
-	var facts []string
-	if limitKnown {
-		if limitBytes == 0 {
-			facts = append(facts, "the container has no memory limit, so the machine's memory ran out")
-		} else {
-			facts = append(facts, fmt.Sprintf("the container's memory limit is %s GiB", gibibytes(limitBytes)))
-		}
-	}
-	if machine.err == nil {
-		memory := machine.memory
-		fact := fmt.Sprintf("after the kill the machine had %s of %s GiB RAM available",
-			gibibytes(memory.AvailableBytes), gibibytes(memory.TotalBytes))
-		if memory.SwapTotalBytes == 0 {
-			fact += " and no swap"
-		} else {
-			fact += fmt.Sprintf(" and %s of %s GiB swap free", gibibytes(memory.SwapFreeBytes), gibibytes(memory.SwapTotalBytes))
-		}
-		facts = append(facts, fact)
-	}
-	if machine.pressureErr == nil && machine.pressure >= exhaustedPressurePercent {
-		facts = append(facts, fmt.Sprintf("tasks waited for memory %.0f%% of the last minute", machine.pressure))
-	}
-	if len(facts) == 0 {
-		return message
-	}
-	return message[:end] + "; " + strings.Join(facts, "; ") + message[end:]
 }

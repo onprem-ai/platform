@@ -132,6 +132,10 @@ func (c *verificationDockerClient) ContainerLogLines(ctx context.Context, contai
 	}
 	return DecodeDockerLogLines(payload), nil
 }
+func (c *verificationDockerClient) DaemonEvents(context.Context, int64, int64) ([]RuntimeEvent, error) {
+	return nil, nil
+}
+
 func (c *verificationDockerClient) ContainerLogLinesTail(ctx context.Context, containerID string, lineCount int) ([]LogLine, error) {
 	lines, err := c.ContainerLogLines(ctx, containerID, 0)
 	if err != nil {

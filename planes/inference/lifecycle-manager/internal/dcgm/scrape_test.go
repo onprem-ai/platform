@@ -338,6 +338,10 @@ func (c *fakeDialClient) ContainerLogLines(context.Context, string, int64) ([]co
 	return nil, nil
 }
 
+func (c *fakeDialClient) DaemonEvents(context.Context, int64, int64) ([]containers.RuntimeEvent, error) {
+	return nil, nil
+}
+
 func (c *fakeDialClient) ContainerLogLinesTail(context.Context, string, int) ([]containers.LogLine, error) {
 	return nil, nil
 }

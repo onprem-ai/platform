@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/onprem-ai/platform/planes/inference/container-admission-control/enginesetup"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/containers"
@@ -286,6 +287,11 @@ func (a *ContainerExecutorAdapter) ReadContainerLogs(ctx context.Context, contai
 // each tagged with the stream it arrived on.
 func (a *ContainerExecutorAdapter) ReadContainerLogTail(ctx context.Context, containerID string, lineCount int) ([]containers.LogLine, error) {
 	return a.executor.ReadContainerLogTail(ctx, containerID, lineCount)
+}
+
+// ContainerEvents returns Docker's own events for one container.
+func (a *ContainerExecutorAdapter) ContainerEvents(ctx context.Context, containerID string, since, until time.Time) ([]containers.RuntimeEvent, error) {
+	return a.executor.ContainerEvents(ctx, containerID, since, until)
 }
 
 // ListOwnedContainers returns every container carrying this node's label.

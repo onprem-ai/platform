@@ -12,11 +12,13 @@
 #   code              The stable code, contract vocabulary. A minor release only adds codes;
 #                     a code is never renamed or removed.
 #   headline          Two to four words the UI and the support text show.
-#   class             expected (an operator action or a wait resolves it) or unexpected (a
-#                     defect: nothing the operator does fixes it). It changes the wording
-#                     only: every failure writes its error report, whatever its class.
+#   class             expected (an operator action or a wait resolves it) or unexpected (no
+#                     operator action is known to fix it). It changes the wording only: every failure writes its error report, whatever its class.
 #   evidence          The context keys the inference node collects at the failure and sends
-#                     with the report, so the report holds the cause (see "Evidence keys").
+#                     with the report (see "Evidence keys"). They are read before the cause
+#                     is concluded, by the code the failure arrives with. Every code an
+#                     engine's end arrives or is reported with names one list, engine_ended:
+#                     the suspected cause never decides what is collected.
 #   engine_log_lines  Optional. RE2 patterns (Go regexp), grouped by the engine that prints
 #                     them. When a replica fails while it starts and its engine's log matches
 #                     one of them, whatever the engine, the failure reports this code.
@@ -58,7 +60,12 @@
 #   gpu_memory_holders                 each process that held GPU memory: GPU id, PID,
 #                                      process name, its container or replica, and GiB
 #   container_state                    Docker's own state of the failed container: exit code,
-#                                      OOMKilled, its error text and when it finished
+#                                      whether Docker reports a memory kill (Docker's
+#                                      conclusion, it misses some), its error text and when it
+#                                      finished
+#   container_events                   Docker's own events for the failed container in the
+#                                      window (a signal somebody sent through Docker, its
+#                                      end), or why there are none
 #   last_status                        the replica's last status line before the failure:
 #                                      what it was waiting for
 #   host_memory_at_failure             the machine's RAM and swap at the failure (available and
@@ -73,7 +80,8 @@
 #                                      their phase, and the replicas the inference node stopped
 #   out_of_memory_kill_lines           the kernel's and the out-of-memory daemons' log lines of
 #                                      the window that name the replica's processes or
-#                                      containers, newest kept, or why there are none
+#                                      containers, newest kept, or why there are none, and the
+#                                      memory kills the containers' control groups counted
 #   vm_panic_on_oom                    the machine's vm.panic_on_oom when the restart was
 #                                      reported and every sysctl line that sets it, or why it
 #                                      could not be read
@@ -81,13 +89,15 @@
 #                                      not be read at the next start, when they could not (the
 #                                      package then has no log_tail.txt)
 #
-# Every report the inference node writes also carries inference_node_release.
+# Every report the inference node writes also carries inference_node_release. The report of
+# an engine that ended also carries concluded_from: the evidence its cause rests on, and what
+# was looked at when there is no conclusion.
 
 errors:
   - code: inference-service-replica-gpu-out-of-memory
     headline: Not enough VRAM
     class: expected
-    evidence: [engine_error_line, log_output, gpu_memory_at_failure, other_replicas_on_gpus_at_failure, engine_command, image_reference, host_memory_at_failure]
+    evidence: &engine_ended [engine_error_line, log_output, container_state, container_events, out_of_memory_kill_lines, host_memory_at_failure, gpu_memory_at_failure, other_replicas_on_gpus_at_failure, engine_command, image_reference, last_status]
     engine_log_lines:
       vllm:
         - 'Free memory on device \(.*\) on startup is less than desired GPU memory utilization'
@@ -107,16 +117,22 @@ errors:
         - 'cudaErrorMemoryAllocation'
 
   # An engine killed for lack of host memory: the machine's RAM or the container's memory
-  # limit ran out. Recognized from Docker's OOMKilled flag, from the out-of-memory kills
-  # the container's cgroup counted (a kernel kill of one process inside a container that
-  # keeps running), and from an engine process that ended without an error of its own
-  # while the machine's memory was exhausted (a kill by a userspace out-of-memory daemon
-  # such as earlyoom, which neither Docker nor the cgroup sees). Not a defect: fewer
-  # replicas loading at once, more RAM or a higher limit resolve it.
+  # limit ran out. Concluded from the kernel's or an out-of-memory daemon's log line about
+  # the replica, else from a kill Docker reports or the container's control group counted.
+  # Never from a machine that is merely short of memory. Not a defect: fewer replicas
+  # loading at once, more RAM or a higher limit resolve it.
   - code: inference-service-replica-host-out-of-memory
     headline: Not enough RAM
     class: expected
-    evidence: [host_memory_at_failure, out_of_memory_kill_lines, container_state, engine_error_line, log_output, other_replicas_on_gpus_at_failure, engine_command, image_reference]
+    evidence: *engine_ended
+
+  # An engine that was killed or told to stop from outside. Concluded from the signal in
+  # Docker's events, or from the exit code of SIGKILL or SIGTERM when the engine printed no
+  # error of its own and the kernel's log, which was read, shows no memory kill of it.
+  - code: inference-service-replica-stopped-from-outside
+    headline: Stopped from outside
+    class: expected
+    evidence: *engine_ended
 
   - code: gpu-vram-drain-timeout
     headline: VRAM not freed
@@ -149,14 +165,14 @@ errors:
     evidence: []
 
   - code: inference-service-replica-container-exited
-    headline: Engine crashed
+    headline: Engine ended
     class: unexpected
-    evidence: [engine_error_line, log_output, gpu_memory_at_failure, other_replicas_on_gpus_at_failure, engine_command, image_reference, container_state, host_memory_at_failure]
+    evidence: *engine_ended
 
   - code: inference-service-replica-container-start-failed
     headline: Container did not start
     class: expected
-    evidence: [engine_command, image_reference, gpu_memory_at_failure, engine_error_line, log_output, container_state, host_memory_at_failure]
+    evidence: *engine_ended
 
   - code: inference-service-replica-docker-call-failed
     headline: Docker error
@@ -181,7 +197,7 @@ errors:
   - code: inference-service-replica-engine-log-declared-failure
     headline: Engine reported failure
     class: unexpected
-    evidence: [engine_error_line, log_output, gpu_memory_at_failure, other_replicas_on_gpus_at_failure, engine_command, image_reference, host_memory_at_failure, container_state]
+    evidence: *engine_ended
 
   - code: inference-service-replica-engine-launch-failed
     headline: Engine did not start
@@ -189,9 +205,9 @@ errors:
     evidence: [engine_error_line, log_output, engine_command]
 
   - code: inference-service-replica-engine-exited
-    headline: Engine crashed
+    headline: Engine ended
     class: unexpected
-    evidence: [engine_error_line, log_output, gpu_memory_at_failure, engine_command, host_memory_at_failure]
+    evidence: [engine_error_line, log_output, out_of_memory_kill_lines, gpu_memory_at_failure, engine_command, host_memory_at_failure]
 
   - code: inference-service-replica-engine-stop-failed
     headline: Engine did not stop
@@ -211,7 +227,7 @@ errors:
   - code: inference-service-replica-health-check-timeout
     headline: Health check failed
     class: expected
-    evidence: [engine_error_line, log_output, gpu_memory_at_failure, other_replicas_on_gpus_at_failure, engine_command, image_reference, last_status, host_memory_at_failure, container_state]
+    evidence: *engine_ended
 
   - code: inference-service-replica-port-not-published
     headline: Port not reachable

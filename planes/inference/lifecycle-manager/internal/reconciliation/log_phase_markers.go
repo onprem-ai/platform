@@ -252,11 +252,10 @@ func engineLogDeclaredFailureError(
 	}
 	// The line that names the cause, when the log has one: the matched line
 	// is often the engine's generic last line ("EngineCore failed to
-	// start."), which names none. An engine process that ended without an
-	// error of its own was stopped from outside: the Cause says so rather
-	// than quote a traceback that only reports the loss (the failure's
-	// classification names the out-of-memory kill when the evidence shows it).
-	cause := quoted
+	// start."), which names none. For an engine process that ended without an
+	// error of its own the Cause says that, rather than quote a traceback
+	// that only reports the loss.
+	cause := engineSays + quoted
 	if errorLine := failureContext[knownerrors.EngineErrorLine]; errorLine != "" {
 		cause = cutToCharacters(causeSentence(errorLine), reportedLogLineMaxCharacters)
 	} else if engineDiedWithoutOwnError(logText) {
@@ -313,9 +312,9 @@ func withWholeLogEvidence(
 		// the rebuild only replaces what the whole log decides.
 		rebuilt := containerExitedWhileStartingError(replicaID,
 			ContainerStatusObservation{
-				Name:      containerName,
-				ExitCode:  int32(exitCode),
-				OOMKilled: strings.Contains(failure.Message, containers.OOMKilledCause),
+				Name:               containerName,
+				ExitCode:           int32(exitCode),
+				RuntimeContainerID: failure.Context["container_id"],
 			},
 			exitedContainerLog{text: logLinesText(lines)})
 		if state := failure.Context[knownerrors.ContainerState]; state != "" {

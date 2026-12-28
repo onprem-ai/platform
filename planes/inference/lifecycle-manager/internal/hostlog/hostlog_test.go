@@ -86,6 +86,18 @@ func TestKernelLogReadsEveryBootInTheWindowAndFormatsLines(t *testing.T) {
 	}
 }
 
+// journalctl takes whole seconds: the end is rounded up, or the kill of this very second is missed.
+func TestAWindowThatEndsWithinASecondHoldsThatSecond(t *testing.T) {
+	journal := &fakeJournal{}
+	_, err := linuxReader(journal, true).readJournal(context.Background(), JournalQuery{Until: now.Add(200 * time.Millisecond)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if argv := strings.Join(journal.ran[0], " "); !strings.Contains(argv, fmt.Sprintf("--until=@%d", now.Unix()+1)) {
+		t.Fatalf("argv = %s, want the window up to the next second", argv)
+	}
+}
+
 func TestServiceLogReadsTheUnitAndRedactsEveryLine(t *testing.T) {
 	journal := &fakeJournal{stdout: map[string][]string{"journalctl": {
 		entry(1, "onprem-ai-node", "4242", "joining with --join-token sekrit-join-token-value"),

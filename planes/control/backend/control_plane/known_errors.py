@@ -2,8 +2,8 @@
 
 Every failure code an inference service replica can report, with its headline (the few
 bold words the UI shows), its class (expected: an operator action or a wait resolves it;
-unexpected: a defect) and the evidence keys its error report carries. The inference node
-reads the same file; ``contracts/gen/generate.sh known-errors`` writes both copies, and a
+unexpected: no operator action is known to fix it) and the evidence keys its error report
+carries. The inference node reads the same file; ``contracts/gen/generate.sh known-errors`` writes both copies, and a
 test fails when this copy differs from the contract.
 
 The file is part of this package, read once at import: it is built in, so a copy that does
@@ -41,6 +41,7 @@ DOCKER_DISK_SPACE = "docker_disk_space"
 REGISTRY_SIGN_IN = "registry_sign_in"
 GPU_MEMORY_HOLDERS = "gpu_memory_holders"
 CONTAINER_STATE = "container_state"
+CONTAINER_EVENTS = "container_events"
 LAST_STATUS = "last_status"
 HOST_MEMORY_AT_FAILURE = "host_memory_at_failure"
 PREVIOUS_BOOT_KERNEL_LINES = "previous_boot_kernel_lines"
@@ -67,6 +68,7 @@ EVIDENCE_KEYS = (
     REGISTRY_SIGN_IN,
     GPU_MEMORY_HOLDERS,
     CONTAINER_STATE,
+    CONTAINER_EVENTS,
     LAST_STATUS,
     HOST_MEMORY_AT_FAILURE,
     PREVIOUS_BOOT_KERNEL_LINES,

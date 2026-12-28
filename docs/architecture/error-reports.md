@@ -157,7 +157,7 @@ answer support from one report. An entry:
 | `code` | The stable code, contract vocabulary. A minor release only adds codes; a code is never renamed or removed. |
 | `headline` | The two to four words the UI and the support text show. |
 | `class` | `expected` or `unexpected`: the operator message's wording only. Every failure writes its report, whatever its class. |
-| `evidence` | The context keys the inference node collects at the failure, so the report holds the cause. |
+| `evidence` | The context keys the inference node collects at the failure, before it concludes a cause, by the code the failure arrives with. |
 | `engine_log_lines` | RE2 patterns (Go's `regexp`), grouped by the engine that prints them. When a replica fails while it starts and its engine's log matches one, whatever the engine, the failure reports this code (`failureCodeFromLog` in the reconciler). Entries are tried in file order and patterns in list order; the first match wins. Each pattern has a test with a real engine line. |
 
 - **One source, two copies.** `contracts/gen/generate.sh known-errors` copies the file byte
@@ -184,7 +184,35 @@ the failure, redacted and cropped there (ids are never shortened):
 | `other_replicas_on_gpus_at_failure` | The other replicas on those GPUs at the failure, with full ids and phase |
 | `engine_command` | The engine's command line as the container ran it, redacted |
 | `image_reference` | The image with its digest |
+| `container_state` | Docker's own state of the failed container: exit code, error text, when it finished, and whether Docker reports a memory kill. That mark is Docker's conclusion, and Docker misses kills, so the text says "Docker reports no memory kill (it misses some)" |
+| `container_events` | Docker's own events for the failed container in the capture window: a signal somebody sent through Docker, its end and exit code. Docker answers for a removed container too, and keeps only its newest events |
+| `out_of_memory_kill_lines` | The lines of the kernel's log and of the out-of-memory daemons' logs that name the replica's containers or processes, or why there are none, and the memory kills the containers' control groups counted |
+| `host_memory_at_failure` | The machine's RAM, swap and memory pressure at the failure, and the host RAM each replica held |
 | `inference_node_release` | The node's release, added by the node's error report writer to every report |
+
+### An engine that ended: evidence, then the conclusion
+
+An engine's end reaches the node in five ways: its container failed to start, exited while
+starting, exited after READY, its log declared the failure, or its health check failed. All
+of them, and the codes they are reported with, name one evidence list (`engine_ended` in the
+known errors file). `classifyFailure` reads it first; `concludeEngineEnd`
+(`internal/reconciliation/engine_end.go`) then concludes from that evidence and nothing
+else. A failed start's container is already removed and has no runtime record, so the
+failure carries its `container_id`: the kernel's log and Docker's events are matched by it.
+
+| Conclusion | Rests on | Code |
+|---|---|---|
+| Not enough RAM, naming the container's limit or the machine's RAM | A line of the kernel or of an out-of-memory daemon about the replica; else Docker's mark, or a kill its control group counted. The kernel's line says which memory ran out (`CONSTRAINT_MEMCG` is a limit) | `inference-service-replica-host-out-of-memory` |
+| Stopped from outside | An ending signal in Docker's events; else exit code 137 or 143 of an engine whose log names no error, when the kernel's log was read and shows no memory kill | `inference-service-replica-stopped-from-outside` |
+| No conclusion | Everything else without an error line of the engine. The Cause says what was looked at and what could not be read | the code the failure arrived with |
+
+An error line in the engine's log is the engine's own conclusion: the Cause gives it as "the
+engine says: …", unless the evidence shows a memory kill or a signal sent through Docker. A
+machine that is short of memory is evidence only: nothing is concluded from it alone.
+
+`concluded_from` in the report's context lists what the conclusion rests on, one item per
+line: the exit code, the kill line or what the logs answered, Docker's mark, Docker's events
+and the engine's error line, also where they contradict the conclusion.
 
 ## Coalescing
 

@@ -1,7 +1,6 @@
 package reconciliation
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,28 +53,6 @@ func TestAnErrorLineTheProcessLoggedPastIsNotTheCause(t *testing.T) {
 	}
 }
 
-// The machine's memory counts as exhausted below a tenth of its RAM
-// available, or with tasks waiting for memory a tenth of the last minute; a
-// read that failed decides nothing.
-func TestMachineMemoryExhausted(t *testing.T) {
-	cases := []struct {
-		name    string
-		machine machineMemoryReading
-		want    bool
-	}{
-		{"little RAM left", machineMemoryReading{memory: hardware.MachineMemory{AvailableBytes: 1 * gibByte, TotalBytes: 616 * gibByte / 10}}, true},
-		{"plenty of RAM", machineMemoryReading{memory: hardware.MachineMemory{AvailableBytes: 40 * gibByte, TotalBytes: 616 * gibByte / 10}}, false},
-		{"RAM freed after the kill, pressure still high", machineMemoryReading{
-			memory: hardware.MachineMemory{AvailableBytes: 30 * gibByte, TotalBytes: 616 * gibByte / 10}, pressure: 37}, true},
-		{"unreadable", machineMemoryReading{err: errors.New("no meminfo"), pressureErr: errors.New("no PSI")}, false},
-	}
-	for _, tc := range cases {
-		if _, got := machineMemoryExhausted(tc.machine); got != tc.want {
-			t.Fatalf("%s: exhausted = %t, want %t", tc.name, got, tc.want)
-		}
-	}
-}
-
 // The memory pressure is the "some avg60" figure of the kernel's PSI file;
 // a file without it is an error, never zero.
 func TestReadMemoryPressure(t *testing.T) {
@@ -113,61 +90,34 @@ func reconcilerRecording(tracked *trackedReplica, report *recordedReport) *Repli
 }
 
 // The incident end to end: the engine's log declared the failure, the engine
-// core had ended without an error of its own, and the machine's memory was
-// exhausted. The report is "Not enough RAM" with the out-of-memory killer as
-// the Cause and the machine's figures, not the harmless [ERROR] line, and it
-// carries host_memory_at_failure.
-func TestAnEngineKilledByAnOutOfMemoryDaemonIsReportedAsNotEnoughRAM(t *testing.T) {
+// core had ended without an error of its own, and earlyoom's log names it. The
+// report is "Not enough RAM" with the daemon as the Cause and the machine's
+// figures, not the harmless [ERROR] line. Without the daemon's line the same
+// log on the same exhausted machine is no memory kill: a machine short of
+// memory is evidence, never the conclusion.
+func TestAnEngineCoreThatEndedIsAMemoryKillOnlyWhenALogNamesIt(t *testing.T) {
 	(&fakeKernel{machine: hardware.MachineMemory{
 		AvailableBytes: 9 * gibByte / 10, TotalBytes: 616 * gibByte / 10, SwapFreeBytes: gibByte / 4, SwapTotalBytes: 10 * gibByte,
 	}, pressure: 63}).install(t)
-	var report recordedReport
-	tracked := &trackedReplica{
-		spec: &ReplicaSpec{InferenceServiceReplicaID: "replica-1", Containers: &containerExecution{Containers: []ContainerSpec{
-			{Name: "inference", Resources: &containerResources{MemoryLimitBytes: 40 * gibByte}},
-		}}},
-		phase: phaseModelLoading,
-	}
-	reconciler := reconcilerRecording(tracked, &report)
-	failure := engineLogDeclaredFailureError("replica-1", "inference", "(APIServer pid=1) Traceback (most recent call last):", incidentEngineLog)
-	if !strings.Contains(failure.Message, "\nCause: "+engineEndedWithoutOwnErrorCause) {
-		t.Fatalf("failure message = %q, want the engine ended without an error of its own", failure.Message)
-	}
-	reconciler.failReplica(tracked, failure.Code, failure.Message, failure.Context)
-
-	if report.code != hostOutOfMemoryCode {
-		t.Fatalf("report code = %q, want %q", report.code, hostOutOfMemoryCode)
-	}
-	wantCause := "\nCause: " + killedWhileMemoryExhaustedCause +
-		"; the container's memory limit is 40.00 GiB" +
-		"; after the kill the machine had 0.90 of 61.60 GiB RAM available and 0.25 of 10.00 GiB swap free" +
-		"; tasks waited for memory 63% of the last minute"
-	if !strings.Contains(report.message, wantCause) {
-		t.Fatalf("report message = %q, want the Cause %q", report.message, wantCause)
-	}
-	if strings.Contains(report.message, "max_frames") {
-		t.Fatalf("report message = %q quotes the harmless [ERROR] line", report.message)
-	}
-	if !strings.HasPrefix(report.context[knownerrors.HostMemoryAtFailure], "machine: 0.90 of 61.60 GiB available") {
-		t.Fatalf("host_memory_at_failure = %q", report.context[knownerrors.HostMemoryAtFailure])
-	}
-}
-
-// The same log with plenty of memory is no out-of-memory kill: nothing is
-// guessed from the log alone. The report keeps the engine's own code and
-// says the process was stopped from outside.
-func TestAnEngineEndedFromOutsideWithMemoryToSpareKeepsItsCode(t *testing.T) {
-	(&fakeKernel{machine: hardware.MachineMemory{AvailableBytes: 40 * gibByte, TotalBytes: 616 * gibByte / 10}}).install(t)
-	var report recordedReport
-	tracked := &trackedReplica{spec: &ReplicaSpec{InferenceServiceReplicaID: "replica-1"}, phase: phaseModelLoading}
-	reconciler := reconcilerRecording(tracked, &report)
-	failure := engineLogDeclaredFailureError("replica-1", "inference", "(APIServer pid=1) Traceback (most recent call last):", incidentEngineLog)
-	reconciler.failReplica(tracked, failure.Code, failure.Message, failure.Context)
-	if report.code != engineLogDeclaredFailureCode {
-		t.Fatalf("report code = %q, want %q", report.code, engineLogDeclaredFailureCode)
-	}
-	if !strings.Contains(report.message, "\nCause: "+engineEndedWithoutOwnErrorCause) {
-		t.Fatalf("report message = %q", report.message)
+	for daemonLog, want := range map[string]struct{ code, cause string }{
+		incidentDaemonJournal: {hostOutOfMemoryCode, "an out-of-memory daemon of the machine killed an engine process because the machine's RAM ran low " +
+			"(after the kill: 0.90 of 61.60 GiB available, swap 0.25 of 10.00 GiB free, tasks waited for memory 63% of the last minute)"},
+		"": {engineLogDeclaredFailureCode, engineEndedWithoutOwnErrorCause},
+	} {
+		stubOutOfMemoryJournal(t, journalAnswer{}, journalAnswer{text: daemonLog})
+		var report recordedReport
+		tracked := &trackedReplica{
+			spec: &ReplicaSpec{InferenceServiceReplicaID: "replica-1"}, phase: phaseModelLoading,
+			gpuAttributionProcessIDs: map[int]bool{3515806: true},
+		}
+		failure := engineLogDeclaredFailureError("replica-1", "inference", "(APIServer pid=1) Traceback (most recent call last):", incidentEngineLog)
+		reconcilerRecording(tracked, &report).failReplica(tracked, failure.Code, failure.Message, failure.Context)
+		if report.code != want.code || !strings.Contains(report.message, "\nCause: "+want.cause) {
+			t.Fatalf("report = %s %q, want %s with the Cause %q", report.code, report.message, want.code, want.cause)
+		}
+		if !strings.HasPrefix(report.context[knownerrors.HostMemoryAtFailure], "machine: 0.90 of 61.60 GiB available") {
+			t.Fatalf("host_memory_at_failure = %q", report.context[knownerrors.HostMemoryAtFailure])
+		}
 	}
 }
 
@@ -198,7 +148,8 @@ func TestAHealthCheckTimeoutAfterAKernelOutOfMemoryKillIsNotEnoughRAM(t *testing
 	if report.code != hostOutOfMemoryCode {
 		t.Fatalf("report code = %q, want %q", report.code, hostOutOfMemoryCode)
 	}
-	if !strings.Contains(report.message, "\nCause: "+cgroupOOMKillCause+"; the container's memory limit is 48.00 GiB") {
+	if !strings.Contains(report.message, "\nCause: the container's control group counted a process killed for lack of RAM "+
+		"(the container's memory limit is 48.00 GiB; after the kill: 2.00 of 61.60 GiB available") {
 		t.Fatalf("report message = %q", report.message)
 	}
 	if _, present := report.context[knownerrors.HostMemoryAtFailure]; !present {

@@ -35,8 +35,10 @@ from control_plane.known_errors import (
     DOCKER_DISK_SPACE,
     REGISTRY_SIGN_IN,
     GPU_MEMORY_HOLDERS,
+    CONTAINER_EVENTS,
     CONTAINER_STATE,
     LAST_STATUS,
+    OUT_OF_MEMORY_KILL_LINES,
     ENGINE_COMMAND,
     ENGINE_ERROR_LINE,
     GPU_MEMORY_AT_FAILURE,
@@ -52,6 +54,8 @@ DEPLOYED_PROFILE = "deployed_profile"
 CONTROL_PLANE_RELEASE = "control_plane_release"
 # The inference node writes this one on every report it sends.
 INFERENCE_NODE_RELEASE = "inference_node_release"
+# And this one on the report of an engine that ended: what its cause rests on.
+CONCLUDED_FROM = "concluded_from"
 
 SUPPORT_TEXT_MAX_CHARACTERS = 15000
 MESSAGE_MAX_CHARACTERS = 1000
@@ -93,7 +97,10 @@ _SECTION_KEYS = frozenset(
         DOCKER_DISK_SPACE,
         REGISTRY_SIGN_IN,
         GPU_MEMORY_HOLDERS,
+        CONCLUDED_FROM,
+        CONTAINER_EVENTS,
         CONTAINER_STATE,
+        OUT_OF_MEMORY_KILL_LINES,
         LAST_STATUS,
         HOST_MEMORY_AT_FAILURE,
         PREVIOUS_BOOT_KERNEL_LINES,
@@ -229,7 +236,11 @@ def context_labels(context: dict[str, str]) -> dict[str, str]:
         DOCKER_DISK_SPACE: "Free space on Docker's disk",
         REGISTRY_SIGN_IN: "Registry sign-in",
         GPU_MEMORY_HOLDERS: "Processes holding GPU memory at the failure",
+        CONCLUDED_FROM: "What the cause was concluded from",
+        CONTAINER_EVENTS: f"Docker's events for {of_container}",
         CONTAINER_STATE: f"Docker's state of {of_container}",
+        "container_id": f"Id of {of_container}",
+        OUT_OF_MEMORY_KILL_LINES: "Memory kills in the logs of the kernel and the out-of-memory daemons",
         LAST_STATUS: "Last status before the failure: what it was waiting for",
         HOST_MEMORY_AT_FAILURE: "Host RAM and swap at the failure, and each replica's share",
         PREVIOUS_BOOT_KERNEL_LINES: "The kernel's out-of-memory lines of the boot that ended",
@@ -305,7 +316,7 @@ def build_support_text(
     header: list[str] = [f"# Error report {report.error_report_id}"]
     class_words: dict[Literal["expected", "unexpected"], str] = {
         "expected": "expected: an operator action or a wait resolves it",
-        "unexpected": "unexpected: a defect, not the operator's error",
+        "unexpected": "unexpected: no operator action is known to fix it",
     }
     if known is not None:
         header.append(f"**{known.headline}** ({class_words[known.error_class]})")
@@ -314,6 +325,8 @@ def build_support_text(
     message, was_cropped = crop_text(_what_failed(report.error.message), MESSAGE_MAX_CHARACTERS)
     cropped |= was_cropped
     what_failed = "## What failed\n\n" + message
+    if context.get(CONCLUDED_FROM):
+        what_failed += f"\n\n{labels[CONCLUDED_FROM]}:\n\n" + _fence(value_of(CONCLUDED_FROM))
 
     engine_error_line = ""
     if context.get(ENGINE_ERROR_LINE):
@@ -321,7 +334,8 @@ def build_support_text(
             labels[ENGINE_ERROR_LINE] + ":\n\n" + _fence(value_of(ENGINE_ERROR_LINE))
         )
     engine_rest: list[str] = []
-    for key in (PREVIOUS_BOOT_KERNEL_LINES, HOST_MEMORY_AT_FAILURE, CONTAINER_STATE, LAST_STATUS, LATEST_CAUSE):
+    for key in (PREVIOUS_BOOT_KERNEL_LINES, OUT_OF_MEMORY_KILL_LINES, HOST_MEMORY_AT_FAILURE,
+                CONTAINER_STATE, CONTAINER_EVENTS, LAST_STATUS, LATEST_CAUSE):
         if context.get(key):
             engine_rest.append(f"{labels[key]}:\n\n" + _fence(value_of(key)))
     log_text = context.get(LOG_OUTPUT) or ""

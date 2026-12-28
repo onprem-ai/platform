@@ -1335,6 +1335,9 @@ type ContainerRuntimeExecutor interface {
 	// window: the end of the log, however long the container ran, which is
 	// what a failure's evidence quotes.
 	ReadContainerLogTail(ctx context.Context, containerID string, lineCount int) ([]containers.LogLine, error)
+	// ContainerEvents returns the container runtime's own events for one
+	// container in a closed window, also after the container was removed.
+	ContainerEvents(ctx context.Context, containerID string, since, until time.Time) ([]containers.RuntimeEvent, error)
 	// ListOwnedContainers returns every container (running or not) carrying
 	// this inference node's ownership label.
 	ListOwnedContainers(ctx context.Context) ([]containers.OwnedContainer, error)

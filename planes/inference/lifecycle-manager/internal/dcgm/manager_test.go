@@ -142,6 +142,10 @@ func (c *managerFakeClient) ContainerLogLines(context.Context, string, int64) ([
 	return nil, nil
 }
 
+func (c *managerFakeClient) DaemonEvents(context.Context, int64, int64) ([]containers.RuntimeEvent, error) {
+	return nil, nil
+}
+
 func (c *managerFakeClient) ContainerLogLinesTail(context.Context, string, int) ([]containers.LogLine, error) {
 	return nil, nil
 }

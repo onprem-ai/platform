@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	platformv1 "github.com/onprem-ai/platform/contracts/gen/go/onprem_ai/platform/v1"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/audit"
@@ -166,6 +167,10 @@ func (f *recoveryFakeExecutor) InspectPortAllocations(ctx context.Context, runti
 }
 
 func (f *recoveryFakeExecutor) ReadContainerLogs(ctx context.Context, containerID string, sinceUnixNanoseconds int64) ([]containers.LogLine, error) {
+	return nil, nil
+}
+
+func (f *recoveryFakeExecutor) ContainerEvents(context.Context, string, time.Time, time.Time) ([]containers.RuntimeEvent, error) {
 	return nil, nil
 }
 

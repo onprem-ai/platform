@@ -28,6 +28,8 @@ type fakeDockerClient struct {
 	// startedAt is the State.StartedAt each container's inspect reports,
 	// Docker's RFC 3339 spelling; absent means Docker reports none.
 	startedAt map[string]string
+	// daemonEvents is what the daemon answers for any window.
+	daemonEvents []RuntimeEvent
 	// oomKilled is the State.OOMKilled each container's inspect reports.
 	oomKilled map[string]bool
 	// finishedAt and stateError are the State.FinishedAt and State.Error
@@ -245,6 +247,10 @@ func (c *fakeDockerClient) ContainerLogLines(ctx context.Context, containerID st
 		return nil, err
 	}
 	return DecodeDockerLogLines(payload), nil
+}
+
+func (c *fakeDockerClient) DaemonEvents(context.Context, int64, int64) ([]RuntimeEvent, error) {
+	return c.daemonEvents, nil
 }
 
 func (c *fakeDockerClient) ContainerLogLinesTail(ctx context.Context, containerID string, lineCount int) ([]LogLine, error) {
@@ -928,8 +934,9 @@ func TestExecutorInspectReportsWhatDockerCallsTheContainer(t *testing.T) {
 
 // TestExecutorStartFailureCarriesDockersStateOfTheContainer: a container
 // that exited while starting carries Docker's own state of it
-// (container_state: exit code, OOMKilled, its error text, when it finished),
-// and a kernel out-of-memory kill is the message's Cause line.
+// (container_state: exit code, Docker's memory kill mark, its error text, when
+// it finished) and the container's id, and names no cause: the evidence is
+// not complete yet.
 func TestExecutorStartFailureCarriesDockersStateOfTheContainer(t *testing.T) {
 	client := newFakeDockerClient()
 	client.createHook = func(containerID string) {
@@ -944,12 +951,15 @@ func TestExecutorStartFailureCarriesDockersStateOfTheContainer(t *testing.T) {
 	if !errors.As(err, &executorErr) {
 		t.Fatalf("error = %v, want an executor error", err)
 	}
-	want := `state exited, exit code 137, OOMKilled true, error "container killed: out of memory", finished at 2026-11-30T10:15:00.5Z`
+	want := `state exited, exit code 137, Docker reports a memory kill, error "container killed: out of memory", finished at 2026-11-30T10:15:00.5Z`
 	if got := executorErr.Context[knownerrors.ContainerState]; got != want {
 		t.Fatalf("container_state = %q, want %q", got, want)
 	}
-	if executorErr.Message != "The engine's container \"engine\" exited with code 137 while starting.\nCause: "+OOMKilledCause {
-		t.Fatalf("message = %q, want the headline and the OOMKilled cause", executorErr.Message)
+	if executorErr.Message != "The engine's container \"engine\" exited with code 137 while starting." {
+		t.Fatalf("message = %q, want the headline alone", executorErr.Message)
+	}
+	if client.exitedCode[executorErr.Context["container_id"]] != 137 {
+		t.Fatalf("container_id = %q, want the failed container's", executorErr.Context["container_id"])
 	}
 }
 
@@ -993,5 +1003,21 @@ func TestExecutorTornStartKeepsTheFailuresContext(t *testing.T) {
 	if executorErr.Context["container_name"] != "engine" || executorErr.Context[knownerrors.ContainerState] == "" ||
 		!strings.Contains(executorErr.LogText, "engine log line") {
 		t.Fatalf("failure = %#v, want its context and log kept", executorErr)
+	}
+}
+
+// Docker's events of one container: another container's and the exec events of
+// a health check are left out.
+func TestContainerEventsAreTheContainersOwn(t *testing.T) {
+	client := newFakeDockerClient()
+	client.daemonEvents = []RuntimeEvent{
+		{Action: "kill", ActorID: "container-1", Signal: "15"},
+		{Action: "exec_die", ActorID: "container-1", ExitCode: "0"},
+		{Action: "die", ActorID: "container-2", ExitCode: "1"},
+		{Action: "die", ActorID: "container-1", ExitCode: "143"},
+	}
+	events, err := NewExecutor(client).ContainerEvents(context.Background(), "container-1", time.Unix(0, 0), time.Unix(60, 0))
+	if err != nil || len(events) != 2 || events[0].Signal != "15" || events[1].ExitCode != "143" {
+		t.Fatalf("events = %+v, %v; want the container's kill and die", events, err)
 	}
 }

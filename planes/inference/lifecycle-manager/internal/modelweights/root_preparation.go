@@ -34,11 +34,15 @@ type RootPreparer interface {
 
 // The wait for root's answer: the same bound and pace as the root updater's
 // answer (internal/updater), because the same service manager starts both.
-// The unit stops a run after 90 seconds (TimeoutStartSec), well inside this
-// wait, so root never acts after the node has answered "nothing changed".
+// An unanswered request is written a second time after 10 seconds, because
+// systemd does not see a file that changes while it reloads its units. The unit
+// stops a run after 90 seconds (TimeoutStartSec), so a run that the second
+// request starts ends inside this wait too, and root never acts after the node
+// has answered "nothing changed".
 const (
 	rootPreparationAnswerTimeout      = 2 * time.Minute
 	rootPreparationAnswerPollInterval = time.Second
+	rootPreparationRequestRepeatAfter = 10 * time.Second
 )
 
 // RequestedRootPreparation asks directory-preparation, a program that runs as
@@ -103,10 +107,16 @@ func (p RequestedRootPreparation) Prepare(ctx context.Context, directory string)
 	if err := os.MkdirAll(filepath.Dir(p.RequestFile), 0o750); err != nil {
 		return defectChange(directory, fmt.Sprintf("could not create the request directory %s: %v", filepath.Dir(p.RequestFile), err))
 	}
-	if err := writeAtomically(p.RequestFile, append(body, '\n'), 0o640); err != nil {
-		return defectChange(directory, fmt.Sprintf("could not write the request %s: %v", p.RequestFile, err))
+	request := func() error {
+		if err := writeAtomically(p.RequestFile, append(body, '\n'), 0o640); err != nil {
+			return defectChange(directory, fmt.Sprintf("could not write the request %s: %v", p.RequestFile, err))
+		}
+		return nil
 	}
-	answer, err := p.await(ctx, requestID, directory)
+	if err := request(); err != nil {
+		return err
+	}
+	answer, err := p.await(ctx, requestID, directory, request)
 	if err != nil {
 		return err
 	}
@@ -124,8 +134,9 @@ func (p RequestedRootPreparation) Prepare(ctx context.Context, directory string)
 	}
 }
 
-func (p RequestedRootPreparation) await(ctx context.Context, requestID, directory string) (directorypreparation.CachedFileSetDirectoryResult, error) {
-	deadline := p.now().Add(rootPreparationAnswerTimeout)
+func (p RequestedRootPreparation) await(ctx context.Context, requestID, directory string, request func() error) (directorypreparation.CachedFileSetDirectoryResult, error) {
+	started, repeated := p.now(), false
+	deadline := started.Add(rootPreparationAnswerTimeout)
 	for {
 		answer, found, err := p.readAnswer(directory)
 		if err != nil {
@@ -142,6 +153,12 @@ func (p RequestedRootPreparation) await(ctx context.Context, requestID, director
 					"Fix:\n  1. On the inference node, run: sudo journalctl -u %s\n  2. Change the directory again.",
 					directory, int(rootPreparationAnswerTimeout/time.Minute), p.ServiceName),
 				Context: map[string]string{"requested_cached_file_set_directory": directory},
+			}
+		}
+		if !repeated && p.now().Sub(started) >= rootPreparationRequestRepeatAfter {
+			repeated = true
+			if err := request(); err != nil {
+				return directorypreparation.CachedFileSetDirectoryResult{}, err
 			}
 		}
 		if err := p.sleep(ctx, rootPreparationAnswerPollInterval); err != nil {

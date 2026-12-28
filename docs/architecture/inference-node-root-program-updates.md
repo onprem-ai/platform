@@ -144,8 +144,15 @@ never something root executes, so L1 holds.
 
 `onprem-ai-root-programs.path` (root, `PathChanged=` on that file) starts
 `onprem-ai-root-programs.service` (root, `Type=oneshot`), which runs the root updater.
-systemd serializes the runs: one at a time, and a request written during a run starts
-one more run afterwards.
+systemd serializes the runs: one at a time.
+
+systemd does not see every write. While it reloads its units (each `systemctl
+daemon-reload` on the machine, about 0.1 s and more) and while a run goes on, a changed
+file starts nothing (measured with systemd 255). So the node writes a request that has no
+answer after 10 seconds a second time (`rootProgramsRequestRepeatAfter`). A run whose
+request has its answer already installs nothing, so the kept previous version stays the
+previous one. The request to `directory-preparation` is written a second time too;
+preparing a directory twice changes nothing.
 
 Considered and not chosen: a socket unit (a request/answer channel the service could
 hold open; more moving parts for one request per update), and a timer polling the

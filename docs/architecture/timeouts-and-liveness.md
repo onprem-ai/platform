@@ -253,7 +253,10 @@ writes its request to the machine's root updater after the release is installed 
 before it switches, and waits for the answer naming that request
 ([inference-node-root-program-updates.md](inference-node-root-program-updates.md)).
 The wait is bounded by 2 minutes (`internal/updater/root_programs.go`
-`rootProgramsAnswerTimeout`), read once a second (`rootProgramsAnswerPollInterval`):
+`rootProgramsAnswerTimeout`), read once a second (`rootProgramsAnswerPollInterval`), and
+an unanswered request is written a second time after 10 seconds
+(`rootProgramsRequestRepeatAfter`), because systemd misses a write while it reloads its
+units:
 
 - **Long enough for the run.** The root updater fetches and verifies the build the node
   has just fetched itself, so the download service is reachable and the bytes are tens

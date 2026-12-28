@@ -11,7 +11,7 @@
 # alone, and it is removed in the change that takes the fixed version
 # (SECURITY.md, supply-chain policy; the same rules as .trivyignore.yaml).
 #
-# orjson 3.13.0, accepted until 2026-12-27:
+# orjson 3.13.0, accepted until 2027-01-11:
 #   PYSEC-2026-4403 (CVE-2026-111182) hash collisions in orjson.loads() substitute
 #                   one object key for another
 #   PYSEC-2026-4404 (CVE-2026-111186) heap buffer overflow in orjson.dumps(),
@@ -29,13 +29,15 @@
 #   client of a remote LangGraph server, which the DevOps agent does not use (it
 #   runs its graph in process, with no checkpointer); langsmith calls orjson only
 #   to send traces, which happens only when an operator sets LANGSMITH_TRACING
-#   or LANGCHAIN_TRACING_V2, and the deployment sets neither. Accepted on the
-#   human's instruction of 2026-12-13 to fix the scans' findings as before and
-#   release; the released 5.10.4 carries the same orjson.
+#   or LANGCHAIN_TRACING_V2, and the deployment sets neither. Accepted by a
+#   maintainer on 2026-12-28 for two more weeks: there is still no fixed version,
+#   the libraries that require orjson are the same versions as on 2026-12-13, and
+#   nothing in the deployment switches the tracing on
+#   (https://github.com/onprem-ai/platform/issues/72).
 set -euo pipefail
 cd "$(dirname "$0")"
 
-ACCEPTED_UNTIL="2026-12-27"
+ACCEPTED_UNTIL="2027-01-11"
 ACCEPTED_FINDINGS=(PYSEC-2026-4403 PYSEC-2026-4404 PYSEC-2026-4405 PYSEC-2026-4406)
 
 arguments=()

@@ -242,7 +242,7 @@ for `orjson` 3.13.0 (PYSEC-2026-4403 to PYSEC-2026-4406: memory corruption in
 collisions), which no orjson release fixes yet. The control plane backend holds
 orjson because the DevOps agent's libraries require it, and no control plane code
 calls it unless an operator switches on LangSmith tracing. The backend's scan
-accepts the four until 2026-12-27 and fails on them again after that day
+accepts the four until 2027-01-11 and fails on them again after that day
 (`planes/control/backend/pip-audit-gate.sh`, with the complete reason).
 
 A fix a dependency's own release does not carry yet is taken with an npm

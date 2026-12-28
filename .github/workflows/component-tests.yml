@@ -181,8 +181,10 @@ jobs:
     defaults:
       run:
         working-directory: planes/control/backend
-    env:
-      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    permissions:
+      contents: read
+      # The OIDC token the release server checks before it stores a badge value.
+      id-token: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -213,17 +215,11 @@ jobs:
           percentage=$(uv run --frozen --no-sync python -c 'import json; print(round(json.load(open("coverage.json"))["totals"]["percent_covered"]))')
           echo "percentage=$percentage" >> "$GITHUB_OUTPUT"
       - name: Update coverage badge
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_GIST_SECRET == 'true'
-        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: ./.github/actions/write-badges
         with:
-          auth: ${{ secrets.GIST_SECRET }}
-          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
-          filename: platform-control-plane-backend-coverage.json
-          label: Control plane backend coverage
-          message: ${{ steps.coverage.outputs.percentage }}%
-          valColorRange: ${{ steps.coverage.outputs.percentage }}
-          minColorRange: 50
-          maxColorRange: 100
+          badges: |
+            [{"name": "control-plane-backend-coverage", "label": "Control plane backend coverage", "coverage": ${{ steps.coverage.outputs.percentage }}}]
 
   api-gateway:
     name: API gateway
@@ -233,8 +229,10 @@ jobs:
     defaults:
       run:
         working-directory: planes/control/api-gateway
-    env:
-      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    permissions:
+      contents: read
+      # The OIDC token the release server checks before it stores a badge value.
+      id-token: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -258,17 +256,11 @@ jobs:
           percentage=$(uv run --frozen --no-sync python -c 'import json; print(round(json.load(open("coverage.json"))["totals"]["percent_covered"]))')
           echo "percentage=$percentage" >> "$GITHUB_OUTPUT"
       - name: Update coverage badge
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_GIST_SECRET == 'true'
-        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: ./.github/actions/write-badges
         with:
-          auth: ${{ secrets.GIST_SECRET }}
-          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
-          filename: platform-api-gateway-coverage.json
-          label: API gateway coverage
-          message: ${{ steps.coverage.outputs.percentage }}%
-          valColorRange: ${{ steps.coverage.outputs.percentage }}
-          minColorRange: 50
-          maxColorRange: 100
+          badges: |
+            [{"name": "api-gateway-coverage", "label": "API gateway coverage", "coverage": ${{ steps.coverage.outputs.percentage }}}]
       - run: uv run --frozen --no-sync ruff check api_gateway tests
       - name: Vulnerability scan (pip-audit)
         run: uv run --frozen --no-sync pip-audit
@@ -299,8 +291,10 @@ jobs:
     defaults:
       run:
         working-directory: planes/control/frontend
-    env:
-      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    permissions:
+      contents: read
+      # The OIDC token the release server checks before it stores a badge value.
+      id-token: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -339,15 +333,11 @@ jobs:
             echo "message=$count moderate or low" >> "$GITHUB_OUTPUT"; echo "color=orange" >> "$GITHUB_OUTPUT"
           fi
       - name: Update frontend vulnerabilities badge
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_GIST_SECRET == 'true'
-        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: ./.github/actions/write-badges
         with:
-          auth: ${{ secrets.GIST_SECRET }}
-          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
-          filename: platform-frontend-vulnerabilities.json
-          label: Frontend vulnerabilities
-          message: ${{ steps.npm_findings.outputs.message }}
-          color: ${{ steps.npm_findings.outputs.color }}
+          badges: |
+            [{"name": "frontend-vulnerabilities", "label": "Frontend vulnerabilities", "message": "${{ steps.npm_findings.outputs.message }}", "color": "${{ steps.npm_findings.outputs.color }}"}]
       - run: npm run lint
       - name: Typecheck against the ratchet baseline
         run: bash vtsc-gate.sh
@@ -367,15 +357,11 @@ jobs:
             echo "color=orange" >> "$GITHUB_OUTPUT"
           fi
       - name: Update typecheck ratchet badge
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_GIST_SECRET == 'true'
-        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: ./.github/actions/write-badges
         with:
-          auth: ${{ secrets.GIST_SECRET }}
-          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
-          filename: platform-control-plane-frontend-typecheck.json
-          label: Control plane frontend typecheck
-          message: ${{ steps.typecheck_baseline.outputs.message }}
-          color: ${{ steps.typecheck_baseline.outputs.color }}
+          badges: |
+            [{"name": "control-plane-frontend-typecheck", "label": "Control plane frontend typecheck", "message": "${{ steps.typecheck_baseline.outputs.message }}", "color": "${{ steps.typecheck_baseline.outputs.color }}"}]
       - name: Run tests with component coverage
         run: npm run test:coverage
       - name: Read coverage percentage
@@ -384,17 +370,11 @@ jobs:
           percentage=$(node -e 'const report = require("./coverage/coverage-summary.json"); console.log(Math.round(report.total.lines.pct))')
           echo "percentage=$percentage" >> "$GITHUB_OUTPUT"
       - name: Update coverage badge
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_GIST_SECRET == 'true'
-        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: ./.github/actions/write-badges
         with:
-          auth: ${{ secrets.GIST_SECRET }}
-          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
-          filename: platform-control-plane-frontend-coverage.json
-          label: Control plane frontend coverage
-          message: ${{ steps.coverage.outputs.percentage }}%
-          valColorRange: ${{ steps.coverage.outputs.percentage }}
-          minColorRange: 50
-          maxColorRange: 100
+          badges: |
+            [{"name": "control-plane-frontend-coverage", "label": "Control plane frontend coverage", "coverage": ${{ steps.coverage.outputs.percentage }}}]
 
   # Run the race suite and quality scanners in parallel. Both must pass.
   inference-node-lifecycle-manager:
@@ -447,8 +427,10 @@ jobs:
     defaults:
       run:
         working-directory: planes/inference/lifecycle-manager
-    env:
-      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    permissions:
+      contents: read
+      # The OIDC token the release server checks before it stores a badge value.
+      id-token: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -479,17 +461,11 @@ jobs:
           percentage=$(go tool cover -func=coverage.out | awk '/^total:/ {printf "%.0f", substr($3, 1, length($3)-1)}')
           echo "percentage=$percentage" >> "$GITHUB_OUTPUT"
       - name: Update coverage badge
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_GIST_SECRET == 'true'
-        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: ./.github/actions/write-badges
         with:
-          auth: ${{ secrets.GIST_SECRET }}
-          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
-          filename: platform-inference-node-coverage.json
-          label: Inference node coverage
-          message: ${{ steps.coverage.outputs.percentage }}%
-          valColorRange: ${{ steps.coverage.outputs.percentage }}
-          minColorRange: 50
-          maxColorRange: 100
+          badges: |
+            [{"name": "inference-node-coverage", "label": "Inference node coverage", "coverage": ${{ steps.coverage.outputs.percentage }}}]
 
   inference-node-quality:
     name: Inference node quality
@@ -499,8 +475,10 @@ jobs:
     defaults:
       run:
         working-directory: planes/inference/lifecycle-manager
-    env:
-      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    permissions:
+      contents: read
+      # The OIDC token the release server checks before it stores a badge value.
+      id-token: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -587,15 +565,11 @@ jobs:
           fi
           "$(go env GOPATH)/bin/govulncheck" ./...
       - name: Update vulnerability badge
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_GIST_SECRET == 'true'
-        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: ./.github/actions/write-badges
         with:
-          auth: ${{ secrets.GIST_SECRET }}
-          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
-          filename: platform-go-vulnerabilities.json
-          label: Go vulnerabilities
-          message: 0 known
-          color: green
+          badges: |
+            [{"name": "go-vulnerabilities", "label": "Go vulnerabilities", "message": "0 known", "color": "green"}]
 
   # The inference node transport is the wire protocol both planes run: the
   # lifecycle manager dials with it (contracts/transport/go), the control
@@ -720,8 +694,10 @@ jobs:
     defaults:
       run:
         working-directory: planes/inference/container-admission-control
-    env:
-      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    permissions:
+      contents: read
+      # The OIDC token the release server checks before it stores a badge value.
+      id-token: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -739,17 +715,11 @@ jobs:
           percentage=$(go tool cover -func=coverage.out | awk '/^total:/ {printf "%.0f", substr($3, 1, length($3)-1)}')
           echo "percentage=$percentage" >> "$GITHUB_OUTPUT"
       - name: Update coverage badge
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_GIST_SECRET == 'true'
-        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: ./.github/actions/write-badges
         with:
-          auth: ${{ secrets.GIST_SECRET }}
-          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
-          filename: platform-container-admission-control-coverage.json
-          label: Container admission control coverage
-          message: ${{ steps.coverage.outputs.percentage }}%
-          valColorRange: ${{ steps.coverage.outputs.percentage }}
-          minColorRange: 50
-          maxColorRange: 100
+          badges: |
+            [{"name": "container-admission-control-coverage", "label": "Container admission control coverage", "coverage": ${{ steps.coverage.outputs.percentage }}}]
       - name: Vet
         run: go vet ./...
       - name: Check Go formatting
@@ -897,16 +867,18 @@ jobs:
     needs: [control-plane-backend-checks, api-gateway]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    env:
-      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    permissions:
+      contents: read
+      # The OIDC token the release server checks before it stores a badge value.
+      id-token: write
     steps:
-      - name: Update vulnerabilities badge
-        if: env.HAS_GIST_SECRET == 'true'
-        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+      # Only the badge action: this job reads no other file.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          auth: ${{ secrets.GIST_SECRET }}
-          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
-          filename: platform-python-vulnerabilities.json
-          label: Python vulnerabilities
-          message: 0 known
-          color: green
+          persist-credentials: false
+          sparse-checkout: .github/actions/write-badges
+      - name: Update vulnerabilities badge
+        uses: ./.github/actions/write-badges
+        with:
+          badges: |
+            [{"name": "python-vulnerabilities", "label": "Python vulnerabilities", "message": "0 known", "color": "green"}]

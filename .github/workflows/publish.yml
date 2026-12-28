@@ -1465,7 +1465,6 @@ jobs:
       deployment: false
     env:
       IMAGE_TAG: v${{ needs.context.outputs.release }}
-      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
     steps:
       # The steps below run scripts from release/ and read the image lists: this
       # job checks out exactly those, and the Dockerfiles the built-once images'
@@ -1480,6 +1479,7 @@ jobs:
             .trivyignore.yaml
             planes/control/catalog-git
             planes/inference/load-generator
+            .github/actions/write-badges
           sparse-checkout-cone-mode: false
       - name: Join each component's architectures into one image
         shell: bash
@@ -1582,15 +1582,10 @@ jobs:
             echo "badge_message=0 open, $accepted accepted" >>"$GITHUB_OUTPUT"
           fi
       - name: Update image vulnerabilities badge
-        if: env.HAS_GIST_SECRET == 'true'
-        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        uses: ./.github/actions/write-badges
         with:
-          auth: ${{ secrets.GIST_SECRET }}
-          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
-          filename: platform-image-vulnerabilities.json
-          label: Image vulnerabilities
-          message: ${{ steps.image_scan.outputs.badge_message }}
-          color: green
+          badges: |
+            [{"name": "image-vulnerabilities", "label": "Image vulnerabilities", "message": "${{ steps.image_scan.outputs.badge_message }}", "color": "green"}]
       # The software bill of materials tool, pinned by version and by the digest
       # its publisher lists for the archive (published 2026-07-16, past the
       # 72-hour rule; SECURITY.md, supply-chain policy).
@@ -1707,7 +1702,6 @@ jobs:
       RC_RELEASE_KEY: platform/releases/v${{ needs.context.outputs.release }}
       REVISION: ${{ needs.context.outputs.revision }}
       RELEASE_NOTES: ${{ github.workspace }}/release-tooling/release/release-notes.sh
-      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -2172,16 +2166,6 @@ jobs:
       # The stable version is public and the pointers moved, so the README's
       # release badge follows here: the promote mode is the only writer of
       # stable releases, so the badge names exactly what it published.
-      - name: Update release badge
-        if: env.HAS_GIST_SECRET == 'true'
-        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
-        with:
-          auth: ${{ secrets.GIST_SECRET }}
-          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
-          filename: platform-release.json
-          label: Latest release
-          message: v${{ needs.context.outputs.version }}
-          color: blue
 
   # The repository's Deployments page lists stable releases only: this job runs
   # after a successful promote and writes the one deployment record of the

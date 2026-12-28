@@ -11,11 +11,25 @@ permissions:
 
 jobs:
   update-badge:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_branch == 'main'
+    # A push to this repository's main only: head_branch is the branch's name
+    # alone, so a pull request from a fork whose branch is also named main
+    # would otherwise set the badge.
+    if: >-
+      github.event_name == 'workflow_dispatch' || (
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
-    env:
-      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    permissions:
+      contents: read
+      # The OIDC token the release server checks before it stores a badge value.
+      id-token: write
     steps:
+      # Only the badge action: this job reads no other file.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/write-badges
       - name: Determine status
         id: status
         run: |
@@ -27,12 +41,7 @@ jobs:
             echo "color=red" >> "$GITHUB_OUTPUT"
           fi
       - name: Update tests badge
-        if: env.HAS_GIST_SECRET == 'true'
-        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        uses: ./.github/actions/write-badges
         with:
-          auth: ${{ secrets.GIST_SECRET }}
-          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
-          filename: platform-component-tests-status.json
-          label: Component tests
-          message: ${{ steps.status.outputs.message }}
-          color: ${{ steps.status.outputs.color }}
+          badges: |
+            [{"name": "component-tests-status", "label": "Component tests", "message": "${{ steps.status.outputs.message }}", "color": "${{ steps.status.outputs.color }}"}]

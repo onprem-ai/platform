@@ -21,16 +21,18 @@ jobs:
     # A cancelled run says nothing about the software: the next run decides.
     if: github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-latest
-    env:
-      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    permissions:
+      contents: read
+      # The OIDC token the release server checks before it stores a badge value.
+      id-token: write
     steps:
-      - name: Update machine end-to-end badge
-        if: env.HAS_GIST_SECRET == 'true'
-        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+      # Only the badge action: this job reads no other file.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          auth: ${{ secrets.GIST_SECRET }}
-          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
-          filename: platform-machine-e2e-status.json
-          label: Machine end-to-end
-          message: ${{ github.event.workflow_run.conclusion == 'success' && 'passing' || 'failing' }}
-          color: ${{ github.event.workflow_run.conclusion == 'success' && 'green' || 'red' }}
+          persist-credentials: false
+          sparse-checkout: .github/actions/write-badges
+      - name: Update machine end-to-end badge
+        uses: ./.github/actions/write-badges
+        with:
+          badges: |
+            [{"name": "machine-e2e-status", "label": "Machine end-to-end", "message": "${{ github.event.workflow_run.conclusion == 'success' && 'passing' || 'failing' }}", "color": "${{ github.event.workflow_run.conclusion == 'success' && 'green' || 'red' }}"}]

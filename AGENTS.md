@@ -758,6 +758,17 @@ later; it always does.
 
 - Never introduce a synonym for an existing concept. The control plane is the
   control plane; do not also call it the backend, the server, or management.
+- An established technology we build on keeps its own vocabulary wherever we
+  expose it: git (commit, branch, HEAD, remote, upstream, fetch, pull, merge,
+  fast-forward, rebase), S3 (bucket, object, key, prefix, version), OCI and
+  Docker (registry, repository, image, tag, digest, pull, container, volume),
+  Prometheus (series, label, sample, scrape), Hugging Face (repository,
+  revision, gated). We chose it for what it does; agents and operators already
+  know its words. Never invent a word for one of its concepts, and never use
+  one of its words for something else: a call named `fetch` that merges
+  misleads everyone who knows git. Our own name is right only for a concept
+  the technology does not have, and its description then says which of the
+  technology's operations it performs.
 - The Protobuf contract is the source of truth for any concept that crosses the
   wire. Python and TypeScript names follow the contract, not the reverse. A class
   implementing `InferenceManagementService` is an `InferenceManagementClient`,

@@ -129,7 +129,8 @@ the download fails.
 5. Test the new version: send the same request to an old and a new replica on their debug paths
    ([Requests to one service or replica](../inference-api/one-service-or-replica.md)); the
    model name `<name>-base` gives the base without the adapter. They need an API gateway key:
-   the secret is in the answer only once; revoke the key after. Capability tests check the
+   create one with `store_secret_value`, so a lost secret can be revealed again, and revoke it
+   after the test. Capability tests check the
    engine, not the adapter: they send the base's name.
 6. Old adapter unused: remove only its row under **Downloads**
    (`POST /api/v1/inference-nodes/cached-file-sets/remove`; refused while a replica uses it).

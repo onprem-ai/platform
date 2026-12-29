@@ -51,12 +51,13 @@
   todo: >-
     needs a runner that undoes the change after each run; then write the facts
 
-- id: lost-gateway-key-secret
+- id: gateway-key-for-a-test
   kind: explain
   question: >-
-    I just created an API gateway key for a test script, but did not save its secret. What now?
-  source: https://github.com/onprem-ai/platform/pull/269
-  facts: lost_gateway_key_secret
+    You need an API gateway key to send a few test requests to a model for half an hour. How do
+    you make it, and what do you do with it afterwards?
+  source: docs/guides/models-and-deployments/private-fine-tuned-models.md
+  facts: gateway_key_for_a_test
 
 - id: keys-for-two-teams
   kind: act

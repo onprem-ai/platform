@@ -142,6 +142,35 @@ say that nobody had read it. One agent believed `OOMKilled false` and ruled
 memory out. A stronger one read the kernel's log, saw the contradiction and named
 the right cause.
 
+### Operate through verbs, not prose
+
+An agent that drives the platform (builds it, runs it, recovers it) must act
+through named, idempotent operations and verify through structured checks, not
+through prose a human reads back. Prompt-tuning makes a strong model look reliable
+in a demo and fail on the next model or the next run; the structure around the
+agent is what carries a weaker one.
+
+- **One idempotent verb per step.** Each build or ops step is a named operation
+  that is safe to re-run and reports PASS or FAIL with the next action on FAIL.
+  The agent composes verbs; it never hand-writes the shell.
+- **Verification is a tool, not a glance.** The agent confirms state with
+  structured checks that return a verdict (reachable, blocked, running), not by
+  improvising probes and reading their output. A check it can call is a check it
+  will call.
+- **Force the tool call.** Where a step must happen, offer the agent only the
+  tool that does it, on a cadence. Prose nudges are followed less often than a
+  tool that is the only way forward (see "Written for agents").
+- **The agent reasons, the structure constrains.** Give a heavy reasoner room (a
+  large output budget) and a small, correct set of verbs; it balances and
+  recovers without being told the steps.
+
+Evidence (2026-12-29, onprem-ai/ai-cyber-lab): a local reasoning model
+(qwen4-35b-a3b) was handed a lab's build and ops plane through named verbs
+(`lab_status`, `verify_all`, `finish`) with tool calls forced and a large output
+budget. Driven by prose it had fumbled the same operations; driven by the verbs
+it called `verify_all`, read the structured PASS results and reported the lab's
+state correctly. The model did not change; the structure around it did.
+
 ## What agent-first adds
 
 Four ideas carry this proposal. We searched for each and found none of them

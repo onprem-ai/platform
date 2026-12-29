@@ -253,13 +253,15 @@ describe('the console_log_stream channel', () => {
     store.subscribeConsoleLogStream(STREAM_ID)
     store.subscribeConsoleLogStream(STREAM_ID)
     store.unsubscribeConsoleLogStream(STREAM_ID)
-    for (const id of ['a', 'b', 'c', 'd']) closeAfterReading(id)
+    closeAfterReading('a')
+    closeAfterReading('b')
+    for (let index = 0; index < 62; index++) closeAfterReading(String(index))
     store.subscribeConsoleLogStream('a')
     expect(store.consoleLogStreamViews.get('a')?.chunks[0].lines).toEqual(['a'])
     store.unsubscribeConsoleLogStream('a')
-    closeAfterReading('e')
+    closeAfterReading('newest')
 
-    expect(store.consoleLogStreamViews.size).toBe(5)
+    expect(store.consoleLogStreamViews.size).toBe(65)
     expect(store.consoleLogStreamViews.has('b')).toBe(false)
     expect(store.consoleLogStreamViews.has('a')).toBe(true)
     socketHandlers.get('console_log_stream')?.(chunkPayload(1, ['still live']))
@@ -277,6 +279,40 @@ describe('the console_log_stream channel', () => {
     store.subscribeConsoleLogStream('b')
     socketHandlers.get('console_log_stream')?.(replay)
     expect(store.consoleLogStreamViews.get('b')?.chunks[0].lines).toEqual(['replay'])
+  })
+
+  it('enforces 64 MiB across closed views, including late chunks, without charging active viewers', async () => {
+    const store = await freshStore()
+    // 96,000 UTF-8 bytes of text per chunk, within the 64 lines of 500 characters limit.
+    const lines = Array<string>(64).fill('界'.repeat(500))
+    function append(id: string, start: number, end: number) {
+      for (let sequence = start; sequence <= end; sequence++) {
+        socketHandlers.get('console_log_stream')?.(chunkPayload(sequence, lines, { console_log_stream_id: id }))
+      }
+    }
+    for (const id of ['first', 'second']) {
+      store.subscribeConsoleLogStream(id)
+      append(id, 1, 40)
+      store.unsubscribeConsoleLogStream(id)
+    }
+    store.subscribeConsoleLogStream('large')
+    append('large', 1, 680)
+    expect(store.consoleLogStreamViews.size).toBe(3)
+    // 680 chunks fit, but even one older 40-chunk view would put the total over budget.
+    store.unsubscribeConsoleLogStream('large')
+    expect([...store.consoleLogStreamViews.keys()]).toEqual(['large'])
+
+    store.subscribeConsoleLogStream('large')
+    store.subscribeConsoleLogStream('recent')
+    append('recent', 1, 40)
+    store.unsubscribeConsoleLogStream('recent')
+    expect(store.consoleLogStreamViews.size).toBe(2)
+    store.unsubscribeConsoleLogStream('large')
+    store.subscribeConsoleLogStream('small')
+    store.unsubscribeConsoleLogStream('small')
+    // A late delivery makes this stream too big to cache even on its own.
+    append('large', 681, 700)
+    expect([...store.consoleLogStreamViews.keys()]).toEqual(['small'])
   })
 
   it('records the state and the chunks, and skips replayed duplicates by sequence', async () => {
@@ -332,6 +368,14 @@ describe('the console_log_stream channel', () => {
     expect(view?.chunks.length).toBe(2000)
     expect(view?.chunks[0].sequence).toBe(6)
     expect(view?.lastSequence).toBe(2005)
+    const state = statePayload(true)
+    consoleLogStream?.(statePayload(false))
+    consoleLogStream?.(state)
+    consoleLogStream?.(chunkPayload(2005, ['ignored duplicate']))
+    const encoder = new TextEncoder()
+    const retained = [state, ...view!.chunks]
+    const bytes = retained.reduce((total, record) => total + encoder.encode(JSON.stringify(record)).byteLength, 0)
+    expect(view?.payloadBytes).toBe(bytes)
   })
 })
 

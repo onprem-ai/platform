@@ -131,6 +131,12 @@ func releaseManifestKey(release string) string {
 	return "platform/releases/v" + release + "/manifest.json"
 }
 
+// PublishedDigestURL is where the release server publishes the digest beside
+// a release's manifest: the address a refusal names when it is not there.
+func (d Distribution) PublishedDigestURL(release string) string {
+	return d.url(releaseManifestKey(release) + ".sha256")
+}
+
 // PublishedManifestDigest is the digest the release server publishes beside
 // a release's manifest (manifest.json.sha256). published is false when the
 // release server has no such release.

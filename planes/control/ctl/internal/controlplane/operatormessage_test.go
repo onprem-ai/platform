@@ -43,6 +43,7 @@ func TestOperatorMessageRenderLaysTheMessageOutInKeywordLines(t *testing.T) {
 					"/root/.local/state/onprem-ai/error-reports/error-report-er-7f3a21.zip",
 					"send this file to support",
 				},
+				Context: "proxy-not-reachable, 2026-12-29 09:00:12 UTC, onprem-ai-ctl 5.10.9-rc.2, Rocky Linux 10.1 x86_64, podman 5.4.0, SELinux enforcing, as root",
 			},
 			"The control plane could not reach its proxy server at http://[REDACTED]@10.0.0.9:3128 on the way to get.onprem.ai.\n" +
 				"Cause:   dial tcp 10.0.0.9:3128: connect: connection refused\n" +
@@ -50,7 +51,8 @@ func TestOperatorMessageRenderLaysTheMessageOutInKeywordLines(t *testing.T) {
 				"Fix:     1. Check that the setting HTTPS_PROXY names the proxy this network uses and that the proxy is running\n" +
 				"         2. Run sudo onprem-ai-ctl install again\n" +
 				"Report:  /root/.local/state/onprem-ai/error-reports/error-report-er-7f3a21.zip\n" +
-				"         send this file to support",
+				"         send this file to support\n" +
+				"Context: proxy-not-reachable, 2026-12-29 09:00:12 UTC, onprem-ai-ctl 5.10.9-rc.2, Rocky Linux 10.1 x86_64, podman 5.4.0, SELinux enforcing, as root",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -88,6 +88,17 @@ type controlPlaneEnvironmentValues struct {
 	errorReports func() (errorreports.Store, error)
 	// machine is what the commands acting on this machine's control plane use.
 	machine machineEnvironment
+	// machineFacts replaces the machine's facts of a failure's Context line
+	// in tests; nil reads this machine.
+	machineFacts func() []machineFact
+}
+
+// facts are the machine's facts of a failure's Context line.
+func (e controlPlaneEnvironmentValues) facts() []machineFact {
+	if e.machineFacts != nil {
+		return e.machineFacts()
+	}
+	return machineFacts()
 }
 
 // httpClient is the client for the distribution service: the run's forward

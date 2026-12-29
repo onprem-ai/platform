@@ -181,6 +181,6 @@ func shownSetting(value, fallback string) *string {
 	if value == "" {
 		return nil
 	}
-	value = redactProxySetting(value)
+	value = RedactProxySetting(value)
 	return &value
 }

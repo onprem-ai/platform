@@ -68,7 +68,10 @@ Every failure `onprem-ai-ctl` prints writes an error report: the error and what 
 ```text
 Report:  /root/.local/state/onprem-ai/error-reports/error-report-<id>.zip
          send this file to support
+Context: semanage-missing, 2026-12-29 09:00:12 UTC, onprem-ai-ctl 5.10.9, Rocky Linux 10.1 amd64, podman 5.4.0, docker 28.1.1, SELinux enforcing, as root
 ```
+
+The `Context:` line names the failure's code, when it happened, and the machine: the program's build, the operating system, the container engine commands with their versions, the SELinux mode and the user. If you copy the error into a message to support, copy it down to that line.
 
 When you are signed in, the report is also sent to that control plane and listed there under **Error reports**.
 

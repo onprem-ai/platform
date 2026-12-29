@@ -90,6 +90,7 @@ func machineResult(err error, operation string, environment controlPlaneEnvironm
 	case failure != nil && failure.IsExpected && failure.Layout() != nil:
 		reported := *failure.Layout()
 		reported.Report = answer.lines
+		reported.Context = answer.context
 		_, _ = fmt.Fprintf(stderr, "\nError: %s\n", reported.Render())
 	case failure != nil && failure.IsExpected:
 		_, _ = fmt.Fprintf(stderr, "\nError: %s\n%s\n", failure.Message, answer.block())

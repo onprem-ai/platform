@@ -117,28 +117,36 @@ type reportAnswer struct {
 	// lines are the Report block: the path of the report's file, what to do
 	// with it, and where else it went; or, when none could be written, why.
 	lines []string
+	// context is the Context line: the failure's code, its moment and the
+	// machine, which the report also keeps.
+	context string
 }
 
 // block is the Report block printed under a message that is not in the
 // layout.
-func (a reportAnswer) block() string { return controlplane.ReportBlock(a.lines) }
+func (a reportAnswer) block() string { return controlplane.ReportBlock(a.lines, a.context) }
 
 // recordAndSubmit keeps the report, hands it to the signed-in control plane,
 // and answers its Report lines. The file comes first and alone on its line:
 // a person or an agent scanning a refusal must not miss the one thing to send.
 func recordAndSubmit(environment controlPlaneEnvironmentValues, failure errorreports.Failure) reportAnswer {
+	now := time.Now()
+	facts := environment.facts()
+	context := failureContext(errorreports.ReportCode(failure), now, facts)
+	failure.Context = factsByKey(facts)
 	store, err := environment.errorReports()
 	if err != nil {
-		return reportAnswer{lines: []string{"not written: " + err.Error(), "send support the lines above"}}
+		return reportAnswer{lines: []string{"not written: " + err.Error(), "send support the lines above"}, context: context}
 	}
-	report, err := store.Record(failure, time.Now())
+	report, err := store.Record(failure, now)
 	var cleanup *errorreports.CleanupError
 	if err != nil && !errors.As(err, &cleanup) {
-		return reportAnswer{lines: []string{fmt.Sprintf("not written in %s: %v", store.Directory, err), "send support the lines above"}}
+		return reportAnswer{lines: []string{fmt.Sprintf("not written in %s: %v", store.Directory, err), "send support the lines above"}, context: context}
 	}
 	answer := reportAnswer{
-		id:    report.ErrorReportID,
-		lines: []string{store.ArchivePath(report.ErrorReportID), "send this file to support"},
+		id:      report.ErrorReportID,
+		lines:   []string{store.ArchivePath(report.ErrorReportID), "send this file to support"},
+		context: context,
 	}
 	submitted, note := submitReport(environment, store, report)
 	if submitted != "" {

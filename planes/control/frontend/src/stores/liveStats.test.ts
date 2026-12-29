@@ -243,6 +243,42 @@ describe('the console_log_stream channel', () => {
     expect(view?.chunks.map((chunk) => chunk.lines[0])).toEqual(['Starting the update'])
   })
 
+  it('evicts the oldest closed views but keeps shared streams and recently reopened history', async () => {
+    const store = await freshStore()
+    const closeAfterReading = (id: string) => {
+      store.subscribeConsoleLogStream(id)
+      socketHandlers.get('console_log_stream')?.(chunkPayload(1, [id], { console_log_stream_id: id }))
+      store.unsubscribeConsoleLogStream(id)
+    }
+    store.subscribeConsoleLogStream(STREAM_ID)
+    store.subscribeConsoleLogStream(STREAM_ID)
+    store.unsubscribeConsoleLogStream(STREAM_ID)
+    for (const id of ['a', 'b', 'c', 'd']) closeAfterReading(id)
+    store.subscribeConsoleLogStream('a')
+    expect(store.consoleLogStreamViews.get('a')?.chunks[0].lines).toEqual(['a'])
+    store.unsubscribeConsoleLogStream('a')
+    closeAfterReading('e')
+
+    expect(store.consoleLogStreamViews.size).toBe(5)
+    expect(store.consoleLogStreamViews.has('b')).toBe(false)
+    expect(store.consoleLogStreamViews.has('a')).toBe(true)
+    socketHandlers.get('console_log_stream')?.(chunkPayload(1, ['still live']))
+    expect(store.consoleLogStreamViews.get(STREAM_ID)?.lastSequence).toBe(1)
+    emitted.length = 0
+    socketHandlers.get('connect')?.(undefined)
+    expect(emitted).toEqual([{
+      event: 'subscribe', channel: 'console_log_stream', parameters: { console_log_stream_id: STREAM_ID },
+    }])
+
+    // Late delivery cannot recreate an evicted view. A new subscription can replay it.
+    const replay = chunkPayload(1, ['replay'], { console_log_stream_id: 'b' })
+    socketHandlers.get('console_log_stream')?.(replay)
+    expect(store.consoleLogStreamViews.has('b')).toBe(false)
+    store.subscribeConsoleLogStream('b')
+    socketHandlers.get('console_log_stream')?.(replay)
+    expect(store.consoleLogStreamViews.get('b')?.chunks[0].lines).toEqual(['replay'])
+  })
+
   it('records the state and the chunks, and skips replayed duplicates by sequence', async () => {
     const store = await freshStore()
     store.subscribeConsoleLogStream(STREAM_ID)

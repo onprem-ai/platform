@@ -165,6 +165,29 @@ describe('ConsoleLogPanel', () => {
     expect(wrapper.find('[data-testid="console-log-waiting"]').exists()).toBe(false)
   })
 
+  it('reads only the new tail of a full window and updates the outcome after rollover', async () => {
+    const wrapper = await mountedPanel()
+    const oldSequence = vi.fn(() => 1000)
+    for (let sequence = 1; sequence <= 2000; sequence++) {
+      const chunk = chunkPayload(sequence, [String(sequence)])
+      if (sequence === 1000) Object.defineProperty(chunk, 'sequence', { get: oldSequence })
+      deliverConsoleLog(chunk)
+    }
+    await nextTick()
+    expect(writeLine).toHaveBeenCalledTimes(2000)
+    expect(wrapper.find('[data-testid="console-log-status-running"]').exists()).toBe(true)
+    writeLine.mockClear()
+    oldSequence.mockClear()
+
+    deliverConsoleLog(chunkPayload(2001, ['almost done']))
+    deliverConsoleLog(chunkPayload(2002, ['done'], { stream_finished: 'CONSOLE_LOG_STREAM_OUTCOME_SUCCEEDED' }))
+    await nextTick()
+    expect(writeLine.mock.calls).toEqual([['almost done'], ['done']])
+    expect(oldSequence).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="console-log-status-succeeded"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('renders the terminal marker from the structured outcome, not log text', async () => {
     const wrapper = await mountedPanel()
     deliverConsoleLog(chunkPayload(1, ['Starting the update']))

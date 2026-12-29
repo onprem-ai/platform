@@ -114,8 +114,12 @@ function noticeColorForOutcome(outcome: string): 'green' | 'yellow' | 'red' {
 function writeNewChunks(chunks: ConsoleLogChunkPayload[]): void {
   const terminal = terminalRef.value
   if (!terminal) return
-  for (const chunk of chunks) {
-    if (chunk.sequence <= writtenUpToSequence) continue
+  // Several chunks can arrive before Vue runs this watcher. Walk back to the
+  // first unwritten one, then write that batch in order, even across gaps.
+  let start = chunks.length
+  while (start > 0 && chunks[start - 1].sequence > writtenUpToSequence) start--
+  for (let index = start; index < chunks.length; index++) {
+    const chunk = chunks[index]
     if (hasWrittenAnything && chunk.sequence > writtenUpToSequence + 1) {
       terminal.writeNotice(
         'some lines were not shown live; the archived console log has the complete output',
@@ -187,11 +191,9 @@ const statusWord = computed<string>(() => {
   // registry's state event travels on subscribe and on archive updates, not
   // on the finish -- so the last chunk's outcome is the status when the state
   // has not said one yet.
-  const chunks = view.value?.chunks
-  const lastChunk = chunks !== undefined && chunks.length > 0 ? chunks[chunks.length - 1] : null
-  if (lastChunk?.stream_finished) return outcomeWord(lastChunk.stream_finished)
-  if (view.value && view.value.lastSequence > 0) return 'running'
-  return 'waiting'
+  if (!view.value?.lastSequence) return 'waiting'
+  const outcome = view.value.chunks.at(-1)?.stream_finished
+  return outcome ? outcomeWord(outcome) : 'running'
 })
 
 const statusPillClass = computed<string>(() => {

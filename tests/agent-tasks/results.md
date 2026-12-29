@@ -2,7 +2,7 @@
 
 Real agents do an operator's tasks with the platform's MCP endpoint and nothing else. A script checks their answers against the platform's own facts. On machines of their own they also get a shell there, and the script checks the machines ([README.md](README.md)). This page is written by `runner/run.py --record` from [`results.jsonl`](results.jsonl), which keeps every recorded measurement.
 
-**193 tasks: 24 optimized, 19 not yet, 4 waiting, 146 to do.** A task is optimized when the platform was changed so that agents do it better.
+**195 tasks: 24 optimized, 21 not yet, 4 waiting, 146 to do.** A task is optimized when the platform was changed so that agents do it better.
 
 How to read the figures: each is the median of a few runs, usually two, so a small difference means nothing. Tokens are all tokens the model processed, cached ones included; the agents' programs count them differently, so compare them within one agent only. Nothing here compares the platform with working without it: that is https://github.com/onprem-ai/platform/issues/114.
 
@@ -12,7 +12,7 @@ How to read the figures: each is the median of a few runs, usually two, so a sma
 | --- | --- | --- | --- | --- | --- |
 | **act**: change something, and leave it as the operator wants it | 76 | 15 | 4 | 6 | 98 of 101 |
 | **explore**: find something out on the live platform | 82 | 25 | 0 | 18 | 119 of 120 |
-| **explain**: know how the platform works, the same on every installation | 35 | 3 | 0 | 0 | not measured |
+| **explain**: know how the platform works, the same on every installation | 37 | 5 | 0 | 0 | not measured |
 
 Steps only: the agent names the steps and a script checks those. Nothing is changed, so it is no proof yet that an agent can do the task. On machines of their own, the agent really changes them: `free-disk-space`, `new-version-without-a-gap`, `models-fail-in-turn`, `right-reason-in-the-log`, `wrong-reason-in-the-log`, `errors-for-a-while`, `control-plane-new-ip-address`, `inference-node-new-ip-address`, `api-gateway-port-with-a-connected-node`, `admin-port`, `outbound-proxy-on-the-control-plane`, `outbound-proxy-on-an-inference-node`, `plain-http-port-of-the-api-gateway`, `add-an-inference-node`, `own-certificates`.
 
@@ -39,6 +39,8 @@ Not optimized yet, the least right answers first, then the most tokens.
 | `container-cpu-held-back` | explore | deployments | not measured | 0 | 0 | 0 |  |
 | `can-it-measure-containers` | explain | deployments | not measured | 0 | 0 | 0 |  |
 | `serve-our-fine-tuned-adapter` | explain | deployments | not measured | 0 | 0 | 0 |  |
+| `new-adapter-version-all-gpus-busy` | explain | deployments | not measured | 0 | 0 | 0 |  |
+| `compare-two-services-same-name` | explain | deployments | not measured | 0 | 0 | 0 |  |
 | `models-fail-in-turn` | explore | failures | not measured | 0 | 0 | 0 |  |
 | `connection-losses-of-a-day` | explore | failures | 5 of 6 | 20 | 3 | 310,942 | [issue 208](https://github.com/onprem-ai/platform/issues/208) |
 | `no-more-browser-warning` | act | network | 7 of 8 | 16 | 2 | 229,901 |  |

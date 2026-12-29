@@ -120,10 +120,18 @@ the download fails.
    Check, commit.
 3. Download first: `inference_nodes_model_artifacts_change`, operation `request_download`;
    progress on **Downloads**. Lands beside the old version; the running model is untouched.
-4. Without a gap: deploy the new revision as a second service, same model name; the API gateway
-   sends requests to both. Serving and answers right: undeploy the old one. **Redeploy** stops
-   every replica before the new ones load ([Deploying models](./deploying-models.md)).
-5. Old weights unused: remove them (**Downloads**; operation `deploy_profiles_remove`).
+4. Switch. Usual case: every GPU the model fits on is in use. Ask the operator before you
+   touch the running model: **Redeploy** on the new revision stops every replica before the new
+   ones load, so the model is gone until they serve ([Deploying models](./deploying-models.md)).
+   A GPU free, or a replica the operator lets you take: deploy the new revision there as a
+   second service, same model name, test it, then undeploy the old service and set the new one
+   to its replica count.
+5. Test the new version: send the same request to an old and a new replica on their debug paths
+   ([Requests to one service or replica](../inference-api/one-service-or-replica.md)); the
+   model name `<name>-base` gives the base without the adapter. They need an API gateway key:
+   the secret is in the answer only once; revoke the key after. Capability tests check the
+   engine, not the adapter: they send the base's name.
+6. Old weights unused: remove them (**Downloads**; operation `deploy_profiles_remove`).
 
 Back: deploy the profile's previous revision; nothing to re-pin ([Catalogs](./catalogs.md),
 "The revisions of a profile"). One profile per adapter, every version a revision.

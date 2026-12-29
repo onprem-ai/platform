@@ -265,6 +265,22 @@
   source: docs/guides/models-and-deployments/private-fine-tuned-models.md
   facts: serve_our_fine_tuned_adapter
 
+- id: new-adapter-version-all-gpus-busy
+  kind: explain
+  question: >-
+    We trained a new version of the adapter that {model} serves. Every GPU is in use. How do we
+    switch to it, and what happens to the requests in the meantime?
+  source: docs/guides/models-and-deployments/private-fine-tuned-models.md
+  facts: new_adapter_version_all_gpus_busy
+
+- id: compare-two-services-same-name
+  kind: explain
+  question: >-
+    Two inference services serve the same model name, the old and the new version of our model.
+    How do I send the same request to each one and compare the answers?
+  source: docs/guides/inference-api/one-service-or-replica.md
+  facts: compare_two_services_same_name
+
 - id: can-it-download-before-deploy
   kind: explore
   question: >-

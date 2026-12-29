@@ -117,11 +117,18 @@ const topMarkerPositions = computed<number[]>(() => {
 
 const x = (point: TimeSeriesPoint | GpuMeasureChartPoint): number => point.timestamp
 const powerY = (point: TimeSeriesPoint): number => point.value
+// Unovis treats new accessor functions as a configuration change and renders
+// the line immediately. In a hidden tab those D3 transitions pile up until
+// the next animation frame. Only a change in GPU identity or order needs new
+// accessors. Fresh samples still reach the container through measureData.
+const gpuIds = computed<string[]>((previous) => {
+  const ids = props.gpus.map(gpu => gpu.gpu_uuid)
+  return previous && previous.length === ids.length && ids.every((id, index) => id === previous[index])
+    ? previous
+    : ids
+})
 const measureYAccessors = computed(() =>
-  measureDescriptors.value.map(
-    descriptor => (point: GpuMeasureChartPoint): number | undefined =>
-      point.valuesByGpu[descriptor.gpuId],
-  )
+  gpuIds.value.map(id => (point: GpuMeasureChartPoint): number | undefined => point.valuesByGpu[id])
 )
 const measureColors = computed(() =>
   measureDescriptors.value.map(descriptor => descriptor.color)

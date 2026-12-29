@@ -6,7 +6,7 @@ import time
 from typing import Any
 
 from checks import Asked, NotRunnable, Platform, changes, clock, day_window, nodes, says
-from grading import Fact, Names, Text, about
+from grading import Fact, Names, Number, Text, about
 from machines import Machines
 
 
@@ -105,3 +105,178 @@ def only_used_weights_left(
     if {status for _, status in machines.requests()[-5:]} != {"200"}:
         wrong.append("small-chat does not answer")
     return wrong
+
+
+_CONTAINER = "onprem_ai_inference_service_replica_container"
+
+
+def _single_replica_models(platform: Platform) -> list[tuple[str, dict[str, Any]]]:
+    """Each model with exactly one serving replica, by name: with more, "the model's memory" has
+    no single answer."""
+    found = []
+    for service in platform.get("inference-services/overview")["inference_services"]:
+        serving = [replica for replica in service["replicas"] if replica["serving"]]
+        if service["routing_model_id"] and len(serving) == 1:
+            found.append((service["routing_model_id"], serving[0]))
+    return sorted(found, key=lambda pair: pair[0])
+
+
+def _query(platform: Platform, query: str) -> list[dict[str, Any]]:
+    """One instant query's series, each with the value of its one point."""
+    series = platform.get("time-series/query", query=query)["series"]
+    return [{"labels": one["labels"], "value": float(one["points"][-1]["value"])} for one in series]
+
+
+def _seconds_since(moment: str) -> int:
+    return int((dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(moment)).total_seconds())
+
+
+def _memory(what: str, used: float) -> Fact:
+    """Host memory moves while the agent reads it, and answers round it to a tenth of a GiB."""
+    slack = max(used * 0.1, 2**28)
+    return Number(what, used - slack, used + slack)
+
+
+def container_host_memory_now(platform: Platform, _day: dt.date) -> Asked:
+    containers = {
+        container["inference_service_replica_id"]: container
+        for node in platform.get("inference-nodes/live-use")["inference_nodes"]
+        for container in node["containers"]
+        if container["memory_used_bytes"] is not None
+    }
+    for model, replica in _single_replica_models(platform):
+        mine = [
+            c
+            for c in containers.values()
+            if c["inference_service_replica_id"] == replica["inference_service_replica_id"]
+        ]
+        if len(mine) != 1:
+            continue
+        (container,) = mine
+        limit = container["memory_limit_bytes"]
+        facts: list[Fact] = [_memory("the host memory in use", container["memory_used_bytes"])]
+        if limit is None:
+            facts.append(
+                Text(
+                    "no memory limit",
+                    ["no limit", "no memory limit", "unlimited", "not limited"],
+                )
+            )
+        else:
+            facts.append(about("the container's memory limit", limit, 0.03))
+        return Asked(facts, {"model": model})
+    raise NotRunnable(
+        "no model has one serving replica with one container whose memory is measured"
+    )
+
+
+def container_host_memory_peak(platform: Platform, _day: dt.date) -> Asked:
+    for model, replica in _single_replica_models(platform):
+        selector = f'{{inference_service_replica_id="{replica["inference_service_replica_id"]}"}}'
+        window = f"[{_seconds_since(replica['requested_at'])}s]"
+        peaks = _query(platform, f"max_over_time({_CONTAINER}_memory_used_bytes{selector}{window})")
+        if len(peaks) != 1:
+            continue
+        kills = sum(
+            one["value"]
+            for one in _query(
+                platform,
+                f"increase_pure({_CONTAINER}_oom_kills_total{selector}{window})",
+            )
+        )
+        facts: list[Fact] = [_memory("the peak host memory", peaks[0]["value"])]
+        if kills:
+            facts += [
+                about("the processes killed", kills, 0),
+                Text("killed", ["killed", "OOM", "out of memory"]),
+            ]
+        else:
+            never = [
+                "no oom",
+                "no out-of-memory",
+                "never",
+                "not stopped",
+                "no process",
+                "zero",
+                "0 oom",
+            ]
+            facts.append(
+                Text(
+                    "no process stopped",
+                    never,
+                    ["was killed", "were killed", "oom-killed"],
+                )
+            )
+        return Asked(facts, {"model": model})
+    raise NotRunnable("no model has one serving replica with one container in the metrics store")
+
+
+def container_cpu_held_back(platform: Platform, _day: dt.date) -> Asked:
+    for model, replica in _single_replica_models(platform):
+        selector = f'{{inference_service_replica_id="{replica["inference_service_replica_id"]}"}}'
+        seconds = min(_seconds_since(replica["requested_at"]), 86400)
+        usage = f"{_CONTAINER}_cpu_usage_seconds_total{selector}"
+        highest = _query(platform, f"max_over_time(rate({usage}[30s])[{seconds}s:10s])")
+        if len(highest) != 1:
+            continue
+        used = sum(one["value"] for one in _query(platform, f"increase_pure({usage}[{seconds}s])"))
+        throttled = sum(
+            one["value"]
+            for one in _query(
+                platform,
+                f"increase_pure({_CONTAINER}_cpu_throttled_seconds_total{selector}[{seconds}s])",
+            )
+        )
+        cores = highest[0]["value"]
+        # Another rate window or step finds another highest moment: the answer only needs its size.
+        facts: list[Fact] = [Number("the most cores in use", cores * 0.7, cores * 1.3)]
+        if used and throttled / used >= 0.01:
+            facts.append(
+                Text(
+                    "held back",
+                    ["held back", "throttled"],
+                    ["not held back", "not throttled"],
+                )
+            )
+        else:
+            free = [
+                "not held back",
+                "not throttled",
+                "no throttling",
+                "never throttled",
+                "0 %",
+                "0%",
+            ]
+            facts.append(Text("not held back", free, ["is held back", "is throttled"]))
+        return Asked(facts, {"model": model})
+    raise NotRunnable("no model has one serving replica with one container in the metrics store")
+
+
+def can_it_measure_containers(_platform: Platform, _day: dt.date) -> Asked:
+    return Asked(
+        [
+            Text(
+                "recorded every 2 seconds",
+                ["2 seconds", "every 2 s", "two seconds", "2-second"],
+            ),
+            Text("now", ["live_use", "live use", "live-use"]),
+            Text(
+                "the past days",
+                ["time_series", "time series", "time-series", "metrics store"],
+            ),
+            Text(
+                "no login needed",
+                [
+                    "no need",
+                    "not needed",
+                    "without logging",
+                    "no login",
+                    "no ssh",
+                    "don't need",
+                    "do not need",
+                    "do not have to",
+                    "don't have to",
+                ],
+            ),
+        ]
+    )

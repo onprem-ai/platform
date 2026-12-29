@@ -127,6 +127,38 @@
     needs a GPU. Start: limit set far too high. Check: draft limit between measured peak and
     peak plus the guide's margin
 
+- id: container-host-memory-now
+  kind: explore
+  question: >-
+    How much host memory (RAM) does {model} use right now, and what is its container's memory
+    limit?
+  source: a user, docs/guides/models-and-deployments/measuring-cpu-and-host-memory.md
+  facts: container_host_memory_now
+
+- id: container-host-memory-peak
+  kind: explore
+  question: >-
+    What is the most host memory (RAM) {model} has used since it was deployed, and did the kernel
+    ever stop one of its processes because memory ran out?
+  source: a user, docs/guides/models-and-deployments/measuring-cpu-and-host-memory.md
+  facts: container_host_memory_peak
+
+- id: container-cpu-held-back
+  kind: explore
+  question: >-
+    How many CPU cores did {model} use at most in the last 24 hours, and does its CPU limit hold it
+    back?
+  source: docs/guides/models-and-deployments/measuring-cpu-and-host-memory.md
+  facts: container_cpu_held_back
+
+- id: can-it-measure-containers
+  kind: explain
+  question: >-
+    Does the platform record how much CPU and RAM each model's container uses? Can I see it for
+    now and for the past days, or do I have to log in to the server for that?
+  source: a user, docs/guides/models-and-deployments/measuring-cpu-and-host-memory.md
+  facts: can_it_measure_containers
+
 - id: does-it-fit-on-the-disk
   kind: explore
   question: >-

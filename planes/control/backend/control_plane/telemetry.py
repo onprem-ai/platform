@@ -1,14 +1,13 @@
-"""Each inference node's live telemetry in Redis: a short window, never history.
+"""Each inference node's latest telemetry sample in Redis: a latest value, never history.
 
-One Redis Stream per node holds the samples of the last ``TELEMETRY_WINDOW_SECONDS``.
-Every sample is appended with its node's own observation time as the entry id and the
-stream is trimmed by that time in the same command (``XADD ... MINID``), so Redis keeps
-the window: no writer holds history, a node whose connection moves to another
-control-plane backend instance keeps its window, and a sample arriving twice or late is
-refused by the stream's own ordering instead of drawn twice. The latest sample is the
-stream's last entry -- the one place that fact lives. The key expires when a node goes
-silent. VictoriaMetrics is the history; this window is only the charts' freshest tail
-(``control_plane.inference_node_usage_history``) and the live numbers.
+One Redis Stream per node holds its newest sample. Every sample is appended with its
+node's own observation time as the entry id and the stream is trimmed to that one entry
+in the same command (``XADD ... MAXLEN 1``), so a node whose connection moves to
+another control-plane backend instance keeps its latest sample, and a sample arriving
+twice or late is refused by the stream's own ordering instead of replacing a newer one.
+The key expires when a node goes silent. VictoriaMetrics is the history, and the usage
+charts read it alone (``control_plane.inference_node_usage_history``); this sample is
+the live numbers.
 """
 
 import json
@@ -27,10 +26,6 @@ from control_plane.protobuf_storage import error_detail_to_storage, validated_en
 
 logger = logging.getLogger("uvicorn.error")
 
-#: How far back each node's window reaches: the default live chart window, so a chart
-#: of 5 minutes or less is drawn from here alone. A longer window, or a part this one
-#: misses (a node that reconnected, a restarted Redis), comes from VictoriaMetrics.
-TELEMETRY_WINDOW_SECONDS = 300
 _TELEMETRY_FIELD = "telemetry"
 #: The GpuTelemetry fields that are optional on the wire, carried as None when absent.
 GPU_TELEMETRY_OPTIONAL_FIELDS: tuple[str, ...] = (
@@ -64,12 +59,13 @@ class InferenceNodeTelemetryCache:
         await self._redis_client.ping()
 
     async def store_latest_telemetry(self, telemetry: pb.NodeTelemetry) -> dict:
-        """Append one sample to the node's window and return it as cached.
+        """Store one sample as the node's latest and return it as cached.
 
-        The entry id is the node's observation time in milliseconds, so the window is
-        ordered and trimmed by when the node measured, not when the sample arrived. A
-        sample not newer than the window's last one (a duplicate, or one overtaken on a
-        reconnect) is kept out: the stream refuses it, and the latest stays the latest.
+        The entry id is the node's observation time in milliseconds, so the stream is
+        ordered by when the node measured, not when the sample arrived. A sample not
+        newer than the stream's last one (a duplicate, or one overtaken on a reconnect)
+        is kept out: the stream refuses it, and the latest stays the latest. The key
+        expires with the sample's freshness bound, so a silent node's sample leaves.
         """
         inference_node_id = uuid.UUID(telemetry.inference_node_id)
         telemetry_payload = self._serialize_telemetry(telemetry)
@@ -82,18 +78,20 @@ class InferenceNodeTelemetryCache:
                     key,
                     {_TELEMETRY_FIELD: serialized_telemetry},
                     id=f"{observed_milliseconds}-0",
-                    minid=str(observed_milliseconds - TELEMETRY_WINDOW_SECONDS * 1000),
+                    maxlen=1,
+                    approximate=False,
                 )
-                pipeline.expire(key, TELEMETRY_WINDOW_SECONDS)
+                pipeline.expire(key, settings.inference_node_telemetry_ttl_seconds)
                 await pipeline.execute()
         except ResponseError as error:
             if str(error).startswith("WRONGTYPE"):
-                # A key written by a control plane before the window existed (one
-                # latest value, not a stream): replaced by this sample's window. It
-                # expires within seconds anyway; this spares the charts those seconds.
+                # A key written by a control plane that stored the latest value as a
+                # plain string, not a stream: replaced by this sample's stream. It
+                # expires within seconds anyway; this spares the live numbers those
+                # seconds.
                 logger.info(
                     "Telemetry key of inference node %s held a single latest value; "
-                    "replaced by its window of samples",
+                    "replaced by a stream of its latest sample",
                     inference_node_id,
                 )
                 await self._redis_client.delete(key)
@@ -101,8 +99,8 @@ class InferenceNodeTelemetryCache:
             if "equal or smaller than the target stream top item" not in str(error):
                 raise
             logger.debug(
-                "Telemetry sample of inference node %s observed at %s is not newer than the "
-                "window's latest; kept out: %s",
+                "Telemetry sample of inference node %s observed at %s is not newer than its "
+                "latest; kept out: %s",
                 inference_node_id,
                 telemetry_payload["observed_at"],
                 error,
@@ -110,7 +108,7 @@ class InferenceNodeTelemetryCache:
         return telemetry_payload
 
     async def read_all_latest_telemetry(self) -> list[dict]:
-        """Every node's newest sample within its freshness bound: the window's last
+        """Every node's newest sample within its freshness bound: the stream's last
         entry, when it was cached less than ``inference_node_telemetry_ttl_seconds``
         ago. An older one is a node that stopped sending; its live numbers are gone."""
         telemetry_payloads: list[dict] = []
@@ -131,25 +129,6 @@ class InferenceNodeTelemetryCache:
             telemetry_payloads.append(telemetry_payload)
         telemetry_payloads.sort(key=lambda payload: payload["inference_node_id"])
         return telemetry_payloads
-
-    async def read_telemetry_windows(self, since: datetime) -> dict[str, list[dict]]:
-        """Every node's samples observed at or after ``since``, oldest first."""
-        windows: dict[str, list[dict]] = {}
-        minimum = f"{int(since.timestamp() * 1000)}-0"
-        async for telemetry_key in self._redis_client.scan_iter(
-            match="onprem_ai:inference_node_telemetry:*", _type="stream"
-        ):
-            payloads = [
-                payload
-                for payload in (
-                    self._decode_telemetry(_entry_field(entry, _TELEMETRY_FIELD))
-                    for entry in await self._redis_client.xrange(telemetry_key, min=minimum)
-                )
-                if payload is not None
-            ]
-            if payloads:
-                windows[payloads[0]["inference_node_id"]] = payloads
-        return windows
 
     async def close(self) -> None:
         await self._redis_client.aclose()

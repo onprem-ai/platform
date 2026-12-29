@@ -57,7 +57,7 @@ class FakeVictoriaMetrics(FakeSmokeTestMetricsStore):
     def instant_results(self, value: list[dict]) -> None:
         self.kv_cache_results = value
 
-    async def query_range(self, query, *, start, end, step, timeout=10.0):
+    async def query_range(self, query, *, start, end, step, latency_offset, timeout=10.0):
         self.queries.append(query)
         if self.error is not None:
             raise self.error

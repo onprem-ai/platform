@@ -33,6 +33,10 @@ logger = logging.getLogger("uvicorn.error")
 #: instant reads the key lists do -- the shared pool's 10-second default covers those,
 #: not these.
 USAGE_QUERY_TIMEOUT_SECONDS = 15.0
+#: The ``latency_offset`` of a range query that sums or counts over periods: samples
+#: newer than this are left out, so a period is read once every source's samples for it
+#: have arrived, not while a gateway's or a node's push is still on its way.
+SETTLED_DATA_LATENCY_OFFSET = "30s"
 
 
 
@@ -193,6 +197,7 @@ class VictoriaMetricsQueries:
         start: datetime,
         end: datetime,
         step: str,
+        latency_offset: str,
         timeout: float = 10.0,
         bypass_result_cache: bool = False,
     ) -> list[dict[str, Any]]:
@@ -204,6 +209,12 @@ class VictoriaMetricsQueries:
         operator reads -- an all-zero chart would be the silent failure this module
         exists to prevent.
 
+        ``latency_offset`` is how close to now a sample may be and still be answered
+        (VictoriaMetrics' ``latency_offset`` parameter, e.g. ``"0s"`` or ``"30s"``).
+        Every caller states it, because the store's own setting would otherwise decide
+        unseen how fresh a chart is: a live chart asks for ``"0s"`` and draws its newest
+        point while it still fills; a read that sums finished periods asks for more.
+
         With its result cache on, VictoriaMetrics moves ``start`` and ``end`` down to
         epoch multiples of ``step``; ``bypass_result_cache`` (its ``nocache`` parameter)
         keeps the points exactly where the caller put them.
@@ -213,6 +224,7 @@ class VictoriaMetricsQueries:
             "start": start.timestamp(),
             "end": end.timestamp(),
             "step": step,
+            "latency_offset": latency_offset,
         }
         if bypass_result_cache:
             params["nocache"] = "1"

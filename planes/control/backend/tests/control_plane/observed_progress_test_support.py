@@ -62,8 +62,16 @@ class FakePipeline:
         fields: dict[str, str],
         id: str | None = None,
         minid: str | None = None,
+        maxlen: int | None = None,
+        approximate: bool = True,
     ) -> "FakePipeline":
-        self._buffered.append(("xadd", (name, fields), {"id": id, "minid": minid}))
+        self._buffered.append(
+            (
+                "xadd",
+                (name, fields),
+                {"id": id, "minid": minid, "maxlen": maxlen, "approximate": approximate},
+            )
+        )
         return self
 
     def xtrim(self, name: str, maxlen: int, approximate: bool = True) -> "FakePipeline":
@@ -178,6 +186,8 @@ class FakeRedis:
         fields: dict[str, str],
         id: str | None = None,
         minid: str | None = None,
+        maxlen: int | None = None,
+        approximate: bool = True,
     ) -> str:
         """Append one entry, with Redis's explicit-id semantics.
 
@@ -212,6 +222,9 @@ class FakeRedis:
                 (minid if "-" in minid else f"{minid}-0").encode("utf-8")
             )
             entries[:] = [entry for entry in entries if _stream_id_key(entry[0]) >= threshold]
+        if maxlen is not None:
+            # MAXLEN keeps the newest entries; exact here, as approximate=False asks.
+            del entries[: max(0, len(entries) - maxlen)]
         return id or "*"
 
     async def xrevrange(self, name: str, max: str = "+", min: str = "-", count: int | None = None) -> list:

@@ -34,6 +34,7 @@ from control_plane.metrics_usage import victoria_metrics_or_503
 from control_plane.permissions import Permission
 from control_plane.request_moments import RELATIVE_MOMENT_HINT, relative_moment
 from control_plane.victoria_metrics import (
+    SETTLED_DATA_LATENCY_OFFSET,
     USAGE_QUERY_TIMEOUT_SECONDS,
     MetricMetadata,
     VictoriaMetricsQueryRefused,
@@ -299,6 +300,7 @@ async def query_metrics_range(
             start=window_start,
             end=window_end,
             step=step,
+            latency_offset=SETTLED_DATA_LATENCY_OFFSET,
             timeout=USAGE_QUERY_TIMEOUT_SECONDS,
         )
     except (RuntimeError, httpx.HTTPError) as error:

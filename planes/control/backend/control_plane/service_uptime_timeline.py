@@ -89,7 +89,11 @@ from control_plane.smoke_test_checks import (
     read_smoke_test_checks,
 )
 from control_plane.stored_moments import as_utc
-from control_plane.victoria_metrics import VictoriaMetricsQueries, get_victoria_metrics_queries
+from control_plane.victoria_metrics import (
+    SETTLED_DATA_LATENCY_OFFSET,
+    VictoriaMetricsQueries,
+    get_victoria_metrics_queries,
+)
 from control_plane.admin_ui import admin_ui
 
 logger = logging.getLogger("uvicorn.error")
@@ -947,7 +951,12 @@ async def _alert_events(
     step_seconds = _ALERT_STEP_SECONDS_BY_SEGMENT_MINUTES[segment_minutes]
     try:
         series = await queries.query_range(
-            _alert_label_selector(), start=since, end=now, step=f"{step_seconds}s", timeout=15.0
+            _alert_label_selector(),
+            start=since,
+            end=now,
+            step=f"{step_seconds}s",
+            latency_offset=SETTLED_DATA_LATENCY_OFFSET,
+            timeout=15.0,
         )
     except (RuntimeError, httpx.HTTPError) as error:
         logger.warning(

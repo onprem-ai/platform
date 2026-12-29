@@ -10,9 +10,8 @@
  * this list and the control plane's in step):
  *   - `inference_node_usage_history` -- 2-s snapshot of every inference
  *                         node's CPU, RAM, GPU power and GPU temperature over
- *                         the picked window, read from VictoriaMetrics and
- *                         each node's Redis telemetry window (the Servers
- *                         page's usage charts)
+ *                         the picked window, read from VictoriaMetrics
+ *                         (the Servers page's usage charts)
  *   - `modelCatalogInventory` -- the registered model catalogs and their
  *                         status, pushed on every import and sent once on
  *                         subscribe (used by /config/catalogs)
@@ -306,8 +305,8 @@ export interface InferenceNodeUsageHistory {
   containers: ContainerUsageHistory[]
 }
 
-/** One running replica's container: CPU and memory over the window, the freshest
- * five minutes live. Mirrors the control-plane `ContainerUsageHistory`. */
+/** One running replica's container: CPU and memory over the window. Mirrors the
+ * control-plane `ContainerUsageHistory`. */
 export interface ContainerUsageHistory {
   inference_service_replica_id: string
   container_name: string

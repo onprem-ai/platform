@@ -6,7 +6,7 @@ from google.protobuf.timestamp_pb2 import Timestamp
 from redis.exceptions import ResponseError
 
 from control_plane.config import settings
-from control_plane.telemetry import TELEMETRY_WINDOW_SECONDS, InferenceNodeTelemetryCache
+from control_plane.telemetry import InferenceNodeTelemetryCache
 from onprem_ai.platform.v1 import inference_management_pb2 as pb
 from tests.control_plane.observed_progress_test_support import FakeRedis
 
@@ -40,18 +40,16 @@ def _sample(inference_node_id: uuid.UUID, observed: datetime, cpu: float = 12.5)
 
 
 @pytest.mark.asyncio
-async def test_each_sample_is_appended_to_the_nodes_window_by_its_observation_time() -> None:
-    """The window lives in Redis: each sample is one append keyed by when the node
-    measured it, the stream trimmed to the window in the same command, the key expiring
-    when the node goes silent."""
+async def test_each_sample_replaces_the_nodes_latest_by_its_observation_time() -> None:
+    """Redis holds the latest sample only: each sample is one append keyed by when the
+    node measured it, the stream trimmed to that entry in the same command, the key
+    expiring with the sample's freshness bound."""
     redis = FakeRedis()
     cache = InferenceNodeTelemetryCache(redis)  # type: ignore[arg-type]
     inference_node_id = uuid.UUID("f1ff3c16-cd5b-460d-8816-e3cb9a15a18b")
-    # One minute more than the window is sent; only the window stays.
-    sent_seconds = TELEMETRY_WINDOW_SECONDS + 60
-    start = datetime.now(UTC) - timedelta(seconds=sent_seconds)
+    start = datetime.now(UTC) - timedelta(seconds=60)
 
-    for offset in range(0, sent_seconds + 1, 3):
+    for offset in range(0, 61, 3):
         result = await cache.store_latest_telemetry(
             _sample(inference_node_id, start + timedelta(seconds=offset), cpu=float(offset))
         )
@@ -59,16 +57,12 @@ async def test_each_sample_is_appended_to_the_nodes_window_by_its_observation_ti
     assert result["inference_node_id"] == str(inference_node_id)
     assert [gpu["gpu_uuid"] for gpu in result["gpu_devices"]] == ["GPU-a", "GPU-b"]
     key = f"onprem_ai:inference_node_telemetry:{inference_node_id}"
-    entries = redis.streams[key]
-    # Five minutes at one sample every 3 seconds, inclusive: 101 entries, not 121.
-    assert TELEMETRY_WINDOW_SECONDS == 300
-    assert len(entries) == TELEMETRY_WINDOW_SECONDS // 3 + 1
-    assert redis.expirations[key] == TELEMETRY_WINDOW_SECONDS
-    window = (await cache.read_telemetry_windows(start))[str(inference_node_id)]
-    assert [sample["host"]["cpu_utilization_percent"] for sample in window][0] == 60.0
-    assert window[-1]["host"]["cpu_utilization_percent"] == float(sent_seconds)
+    assert len(redis.streams[key]) == 1
+    assert redis.expirations[key] == settings.inference_node_telemetry_ttl_seconds
+    (latest,) = await cache.read_all_latest_telemetry()
+    assert latest["host"]["cpu_utilization_percent"] == 60.0
     # Each replica's share of its GPUs rides in the same sample.
-    assert window[-1]["replica_gpu_usage"] == [
+    assert latest["replica_gpu_usage"] == [
         {
             "inference_service_replica_id": "rep-1",
             "gpu_allocations": [
@@ -86,7 +80,7 @@ async def test_each_sample_is_appended_to_the_nodes_window_by_its_observation_ti
 
 
 @pytest.mark.asyncio
-async def test_the_latest_sample_is_the_windows_last_and_a_stale_or_repeated_one_is_kept_out() -> None:
+async def test_a_stale_or_repeated_sample_is_kept_out_and_the_latest_stays() -> None:
     redis = FakeRedis()
     cache = InferenceNodeTelemetryCache(redis)  # type: ignore[arg-type]
     inference_node_id = uuid.uuid4()
@@ -100,13 +94,13 @@ async def test_the_latest_sample_is_the_windows_last_and_a_stale_or_repeated_one
 
     (latest,) = await cache.read_all_latest_telemetry()
     assert latest["host"]["cpu_utilization_percent"] == 20
-    assert len(redis.streams[f"onprem_ai:inference_node_telemetry:{inference_node_id}"]) == 2
+    assert len(redis.streams[f"onprem_ai:inference_node_telemetry:{inference_node_id}"]) == 1
 
 
 @pytest.mark.asyncio
 async def test_a_node_that_stopped_sending_has_no_live_numbers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The window outlives the freshness bound on purpose (the charts read it); the live
-    numbers do not show a sample older than the bound."""
+    """The live numbers do not show a sample older than its freshness bound, also while
+    its key has not expired yet."""
     redis = FakeRedis()
     cache = InferenceNodeTelemetryCache(redis)  # type: ignore[arg-type]
     await cache.store_latest_telemetry(_sample(uuid.uuid4(), datetime.now(UTC)))
@@ -119,9 +113,9 @@ async def test_a_node_that_stopped_sending_has_no_live_numbers(monkeypatch: pyte
 
 
 @pytest.mark.asyncio
-async def test_a_latest_value_key_from_before_the_window_is_replaced_not_a_failure() -> None:
-    """During an update a node's key may still hold the older single latest value; the
-    next sample replaces it with a window instead of failing on the wrong type."""
+async def test_a_plain_latest_value_key_is_replaced_not_a_failure() -> None:
+    """A node's key may hold the latest value as a plain string; the next sample
+    replaces it with a stream instead of failing on the wrong type."""
     redis = FakeRedis()
     cache = InferenceNodeTelemetryCache(redis)  # type: ignore[arg-type]
     inference_node_id = uuid.uuid4()

@@ -108,7 +108,11 @@ from control_plane.smoke_test_reasons import (
 )
 from control_plane.smoke_tests import SERIES_OK as SMOKE_TEST_OK_SERIES
 from control_plane.stored_moments import as_utc
-from control_plane.victoria_metrics import VictoriaMetricsQueries, get_victoria_metrics_queries
+from control_plane.victoria_metrics import (
+    SETTLED_DATA_LATENCY_OFFSET,
+    VictoriaMetricsQueries,
+    get_victoria_metrics_queries,
+)
 from control_plane.admin_ui import admin_ui
 
 logger = logging.getLogger("uvicorn.error")
@@ -1010,6 +1014,7 @@ async def read_client_answers(
                 start=since + timedelta(minutes=grid.segment_minutes),
                 end=now + timedelta(minutes=grid.segment_minutes),
                 step=step,
+                latency_offset=SETTLED_DATA_LATENCY_OFFSET,
                 timeout=15.0,
                 bypass_result_cache=True,
             ),

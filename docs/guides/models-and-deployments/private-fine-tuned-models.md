@@ -125,7 +125,8 @@ the download fails.
    every replica before the new ones load ([Deploying models](./deploying-models.md)).
 5. Old weights unused: remove them (**Downloads**; operation `deploy_profiles_remove`).
 
-Back: pin the previous commit, deploy the same way.
+Back: deploy the profile's previous revision; nothing to re-pin ([Catalogs](./catalogs.md),
+"The revisions of a profile"). One profile per adapter, every version a revision.
 
 ## When it does not work
 

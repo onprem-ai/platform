@@ -23,7 +23,10 @@
 #                  uses no cache. The cache needs a docker-container builder and
 #                  the runtime variables .github/actions/expose-actions-runtime
 #                  exports. A cache can only make a build faster: a missing or
-#                  evicted entry rebuilds the layer from its Dockerfile step.
+#                  evicted entry rebuilds the layer from its Dockerfile step. The
+#                  one layer whose content depends on the day, the images' apk
+#                  upgrade, gets the day as ALPINE_PACKAGES_DAY, so a cached
+#                  layer never holds the packages of an earlier day.
 #
 # The image is built into the local Docker (--load), started with a command that
 # touches everything it needs, and pushed only after that, so a pushed image is
@@ -64,10 +67,10 @@ version="${IMAGE_VERSION:-dev}"
 if [[ "$built_once" == true ]]; then
   version="$(release/built-once-images.sh tag "$component")"
 fi
-build_args=()
+build_args=(--build-arg "ALPINE_PACKAGES_DAY=$(date -u +%F)")
 case "$component" in
-  backend) build_args=(--build-arg "GIT_SHA=${REVISION:-unknown}" --build-arg "GIT_TAG=v$version") ;;
-  load-generator | load-generator-ocr) build_args=(--build-arg "VERSION=$version") ;;
+  backend) build_args+=(--build-arg "GIT_SHA=${REVISION:-unknown}" --build-arg "GIT_TAG=v$version") ;;
+  load-generator | load-generator-ocr) build_args+=(--build-arg "VERSION=$version") ;;
 esac
 
 # One cache entry per image and architecture: the two architectures' layers

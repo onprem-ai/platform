@@ -44,6 +44,9 @@ FROM nginx:1.30.7-alpine@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54
 # the base image's packages to the builds Alpine serves that day, which is how the
 # image takes the fixes that are newer than its base image; the release's image scan
 # is the gate on the result (SECURITY.md, supply-chain policy).
+# The day's date, set by release/build-image.sh: a build layer cache would otherwise
+# keep the upgrade below from the day its layer was first built.
+ARG ALPINE_PACKAGES_DAY
 RUN apk upgrade --no-cache
 
 # The edge's configuration: the routing every deployment shares, and production's

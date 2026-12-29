@@ -358,6 +358,11 @@ The rules are in AGENTS.md (error classification); this is how to apply them.
     alone on its line, with `send this file to support` under it: the person or
     agent at the terminal has no page to open, and the one thing to send must not be
     missed.
+  - On a command line, `Context:` follows `Report:` in one line: the failure's code,
+    its moment in UTC, the program's build, the operating system, the engine commands
+    with their versions, the SELinux mode and the user. Most people send the text on
+    their screen, not the file, and the line makes that text enough to place the
+    failure. The report keeps the same facts in its error context.
   - `Cause:` and `Fix:` are always present. No prose paragraph, no "please", no
     sentence the operator must read twice.
   - The CLI prints the lines as they are. The UI keeps the line breaks

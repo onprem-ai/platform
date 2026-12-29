@@ -44,11 +44,19 @@ func keywordLines(keyword string, lines []string) []string {
 	return laid
 }
 
-// ReportBlock lays out the Report lines of a message that is not in the
-// layout, printed under it: the same keyword and column, so every surface
-// names its report the same way. No lines answer an empty string.
-func ReportBlock(lines []string) string {
-	return strings.Join(keywordLines("Report:", lines), "\n")
+// ReportBlock lays out the Report lines and the Context line of a message
+// that is not in the layout, printed under it: the same keywords and column,
+// so every surface names its report the same way.
+func ReportBlock(lines []string, context string) string {
+	return strings.Join(append(keywordLines("Report:", lines), contextLines(context)...), "\n")
+}
+
+// contextLines is the Context line, or none when the message has none.
+func contextLines(context string) []string {
+	if context == "" {
+		return nil
+	}
+	return []string{keywordLine("Context:", context)}
 }
 
 // OperatorMessage is one operator message in the project's layout: What, one
@@ -68,6 +76,10 @@ type OperatorMessage struct {
 	// what to do with it under it; or, when none could be written, why.
 	// Empty until the command that wrote the report fills it.
 	Report []string
+	// Context is the failure's code, its moment and the machine it happened
+	// on, in one line under Report: the text a person copies from the
+	// terminal is often all support gets. Set by the same command as Report.
+	Context string
 }
 
 // Render lays the message out as the lines an operator scans: What on the
@@ -85,5 +97,6 @@ func (m OperatorMessage) Render() string {
 	}
 	lines = append(lines, keywordLines("Fix:", numbered)...)
 	lines = append(lines, keywordLines("Report:", m.Report)...)
+	lines = append(lines, contextLines(m.Context)...)
 	return strings.Join(lines, "\n")
 }

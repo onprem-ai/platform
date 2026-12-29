@@ -214,7 +214,7 @@ func engineProxySettingDisplay(setting engine.EngineProxySetting) string {
 	if value == "" {
 		return ""
 	}
-	return redactProxySetting(value)
+	return RedactProxySetting(value)
 }
 
 // savedOutboundProxyDisplay answers the saved outbound proxy as the operator reads
@@ -224,7 +224,7 @@ func savedOutboundProxyDisplay(proxy *OutboundProxy, err error) string {
 	if err != nil || !proxy.InUse() {
 		return ""
 	}
-	return redactProxySetting(proxy.HTTPSProxySetting())
+	return RedactProxySetting(proxy.HTTPSProxySetting())
 }
 
 // savedOutboundProxyAddress answers the saved outbound proxy's address as saved,

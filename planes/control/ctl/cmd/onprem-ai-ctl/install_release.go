@@ -141,6 +141,7 @@ func newMachineReleasePublished(ctx context.Context, distribution controlplane.D
 			Cause: []string{
 				fmt.Sprintf("This onprem-ai-ctl was built as release candidate %s, and %s no longer publishes that candidate's manifest.",
 					candidate, distribution.BaseURL),
+				fmt.Sprintf("%s answered 404 Not Found.", distribution.PublishedDigestURL(candidate)),
 				fmt.Sprintf("Without it, nothing says that release %s was promoted from this candidate.", stable),
 				"Nothing was changed.",
 			},
@@ -162,13 +163,17 @@ func newMachineReleasePublished(ctx context.Context, distribution controlplane.D
 	case candidatePublished:
 		return candidate, nil
 	}
+	cause := []string{
+		fmt.Sprintf("This onprem-ai-ctl installs only %s.", programReleaseNames()),
+		fmt.Sprintf("%s publishes no release manifest for it:", distribution.BaseURL),
+		fmt.Sprintf("%s answered 404 Not Found.", distribution.PublishedDigestURL(stable)),
+	}
+	if candidate != "" {
+		cause = append(cause, fmt.Sprintf("%s answered 404 Not Found.", distribution.PublishedDigestURL(candidate)))
+	}
 	return "", controlplane.ExpectedLayout("release-not-published", controlplane.OperatorMessage{
-		What: "The release of this program is not published.",
-		Cause: []string{
-			fmt.Sprintf("This onprem-ai-ctl installs only %s.", programReleaseNames()),
-			fmt.Sprintf("%s publishes no release manifest for it.", distribution.BaseURL),
-			"Nothing was changed.",
-		},
+		What:  "The release of this program is not published.",
+		Cause: append(cause, "Nothing was changed."),
 		Fix: []string{
 			"Check the setting SOFTWARE_RELEASE_URL when this machine downloads from a mirror",
 			"Run the one-line installer again, it downloads the program of a published release: " + oneLineInstaller,

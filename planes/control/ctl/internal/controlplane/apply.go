@@ -182,6 +182,7 @@ func (s settingsStart) settingsDoNotWork(startErr error) *Failure {
 		fix = []string{"Correct what the cause names", "Change the settings again"}
 	}
 	var causes []string
+	reasoned := false
 	var notHealthy *engine.NotHealthyError
 	if errors.As(startErr, &notHealthy) {
 		logs := map[string]string{}
@@ -197,6 +198,7 @@ func (s settingsStart) settingsDoNotWork(startErr error) *Failure {
 			}
 			if reason != "" {
 				cause += ": " + errorreports.RedactText(reason, 450/min(3, len(names)))
+				reasoned = true
 			}
 			causes = append(causes, cause)
 		}
@@ -204,8 +206,13 @@ func (s settingsStart) settingsDoNotWork(startErr error) *Failure {
 			causes = append(causes, errorreports.Crop("failed too: "+strings.Join(names[3:], ", "), 200))
 		}
 	}
-	if len(causes) == 0 {
-		causes = strings.Split(errorreports.RedactText(strings.TrimSpace(startErr.Error()), 500), "\n")
+	// Without a service's own reason, the start's error is the evidence.
+	if !reasoned {
+		limit := 500
+		if len(causes) > 0 {
+			limit = 300
+		}
+		causes = append(causes, strings.Split(errorreports.RedactText(strings.TrimSpace(startErr.Error()), limit), "\n")...)
 	}
 	failure := ExpectedLayout("control-plane-not-healthy", OperatorMessage{
 		What:  what,

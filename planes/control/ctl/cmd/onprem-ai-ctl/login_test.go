@@ -33,6 +33,9 @@ func fakeAccountControlPlane(t *testing.T, validKey string) *httptest.Server {
 	return server
 }
 
+// testMachineFacts stand in for this machine in a failure's Context line.
+const testMachineFacts = "___probe___ machine"
+
 func testControlPlaneEnvironment(t *testing.T, server *httptest.Server) controlPlaneEnvironmentValues {
 	t.Helper()
 	reports := errorreports.Store{Directory: filepath.Join(t.TempDir(), "error-reports")}
@@ -42,6 +45,7 @@ func testControlPlaneEnvironment(t *testing.T, server *httptest.Server) controlP
 		transport:       server.Client().Transport,
 		stdinIsTerminal: false,
 		errorReports:    func() (errorreports.Store, error) { return reports, nil },
+		machineFacts:    func() []machineFact { return []machineFact{{"machine", testMachineFacts}} },
 	}
 }
 

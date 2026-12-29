@@ -134,8 +134,8 @@ func TestWithoutASignInTheReportIsAFileTheReportLineNames(t *testing.T) {
 	}
 	output := stderr.String()
 	archive := store.ArchivePath(kept[0].Report.ErrorReportID)
-	want := "Report:  " + archive + "\n         send this file to support\n"
-	if !strings.HasSuffix(output, want) {
+	want := "Report:  " + archive + "\n         send this file to support\nContext: unexpected-exception, "
+	if !strings.Contains(output, want) || !strings.HasSuffix(output, ", "+testMachineFacts+"\n") {
 		t.Errorf("the output ends with the report's file on its own line, then what to do with it; want %q at the end of:\n%s", want, output)
 	}
 	// A machine signed in to no control plane is the usual install: saying

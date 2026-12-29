@@ -63,7 +63,7 @@ func hostOfEarlierPublicBaseURL(value string) (host string, port int, err error)
 	}
 	parsed, err := url.Parse(value)
 	if err != nil || parsed.Hostname() == "" {
-		return "", 0, fmt.Errorf("%s=%s names no host: write API_ADDRESS=HOST, a host name or an IP address alone", earlierPublicBaseURL, redactProxySetting(value))
+		return "", 0, fmt.Errorf("%s=%s names no host: write API_ADDRESS=HOST, a host name or an IP address alone", earlierPublicBaseURL, RedactProxySetting(value))
 	}
 	port = 443
 	if parsed.Scheme == "http" {
@@ -71,7 +71,7 @@ func hostOfEarlierPublicBaseURL(value string) (host string, port int, err error)
 	}
 	if text := parsed.Port(); text != "" {
 		if port, err = strconv.Atoi(text); err != nil {
-			return "", 0, fmt.Errorf("%s=%s names no usable port: write API_ADDRESS=%s", earlierPublicBaseURL, redactProxySetting(value), parsed.Hostname())
+			return "", 0, fmt.Errorf("%s=%s names no usable port: write API_ADDRESS=%s", earlierPublicBaseURL, RedactProxySetting(value), parsed.Hostname())
 		}
 	}
 	return parsed.Hostname(), port, nil
@@ -120,7 +120,7 @@ func addressMistake(name, value string) string {
 	if _, err := netip.ParseAddr(value); err == nil || validHostName(value) {
 		return ""
 	}
-	shown := redactProxySetting(value)
+	shown := RedactProxySetting(value)
 	notAnAddress := fmt.Sprintf("%s=%s is not a host name or an IP address: write one of the two, without a protocol and without a port", name, shown)
 	var holds []string
 	text := value

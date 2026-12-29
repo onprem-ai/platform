@@ -248,7 +248,7 @@ func ParseAdministratorConfig(path, content string) (AdministratorConfig, error)
 	}
 	if all, set := settings.Values["ALL_PROXY"]; set && isSOCKSAddress(all) {
 		mistakes = append(mistakes, fmt.Sprintf("line %d: ALL_PROXY=%s is a SOCKS proxy, which no part of the control plane speaks: use an http:// proxy in HTTPS_PROXY, or remove the line",
-			settings.Lines["ALL_PROXY"], redactProxySetting(all)))
+			settings.Lines["ALL_PROXY"], RedactProxySetting(all)))
 	}
 	for _, name := range renamed {
 		settings.Renamed = append(settings.Renamed, renamedNote(name, written[name], settings, earlierPort))
@@ -373,7 +373,7 @@ func (s AdministratorConfig) Check() error {
 	if value := s.Values["SOFTWARE_RELEASE_URL"]; value != "" {
 		parsed, err := url.Parse(value)
 		if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
-			mistake("SOFTWARE_RELEASE_URL", fmt.Sprintf("SOFTWARE_RELEASE_URL=%s is not an address: write https://HOST", redactProxySetting(value)))
+			mistake("SOFTWARE_RELEASE_URL", fmt.Sprintf("SOFTWARE_RELEASE_URL=%s is not an address: write https://HOST", RedactProxySetting(value)))
 		}
 	}
 	for _, name := range []string{"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"} {
@@ -383,7 +383,7 @@ func (s AdministratorConfig) Check() error {
 		}
 		parsed, err := url.Parse(value)
 		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-			mistake(name, fmt.Sprintf("%s=%s is not a proxy address: write http://HOST:PORT", name, redactProxySetting(value)))
+			mistake(name, fmt.Sprintf("%s=%s is not a proxy address: write http://HOST:PORT", name, RedactProxySetting(value)))
 		}
 	}
 	for _, name := range []string{"API_MINIMUM_TLS_VERSION", "ADMIN_MINIMUM_TLS_VERSION"} {
@@ -530,7 +530,7 @@ var settingDefaults = map[string]string{
 // the setting's default. The values are shown with an address's sign-in removed.
 func (s AdministratorConfig) RefuseDifferingOption(option, optionValue, settingName string) error {
 	fileValue := s.Values[settingName]
-	fileWords := redactProxySetting(fileValue)
+	fileWords := RedactProxySetting(fileValue)
 	if fileValue == "" {
 		fileWords = "not set"
 		if fallback := settingDefaults[settingName]; fallback != "" {
@@ -543,7 +543,7 @@ func (s AdministratorConfig) RefuseDifferingOption(option, optionValue, settingN
 	return ExpectedLayout("install-option-differs-from-settings-file", OperatorMessage{
 		What: fmt.Sprintf("The option %s differs from the config file.", option),
 		Cause: []string{
-			fmt.Sprintf("The option gives %s=%s.", settingName, redactProxySetting(optionValue)),
+			fmt.Sprintf("The option gives %s=%s.", settingName, RedactProxySetting(optionValue)),
 			fmt.Sprintf("In %s, %s is %s.", s.Path, settingName, fileWords),
 			"The config file is the settings of this machine. Nothing was changed.",
 		},

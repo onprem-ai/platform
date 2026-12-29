@@ -554,7 +554,7 @@ func (i Installer) CheckOutboundProxy(ctx context.Context, options InstallOption
 		// there is nothing to prove.
 		return nil
 	}
-	i.say("Testing the forward proxy %s with one request to %s", redactProxySetting(proxy.HTTPSProxySetting()), target.Host)
+	i.say("Testing the forward proxy %s with one request to %s", RedactProxySetting(proxy.HTTPSProxySetting()), target.Host)
 	folder := i.Layout.TrustedCertificateAuthoritiesDirectory()
 	return proxy.Check(ctx, target, TrustPool(i.Machine.Path(folder), i.say), folder)
 }
@@ -698,7 +698,9 @@ func (i Installer) writeCertificateFiles(options InstallOptions) error {
 func (i Installer) checkCertificate(ctx context.Context, certificateFile, privateKeyFile string) error {
 	i.say("Checking the certificate")
 	if err := i.Stack.StartAndWaitHealthy(ctx, installed, []string{"postgres"}, HealthTimeout, i.Output); err != nil {
-		return Expected("database-not-started", fmt.Sprintf("The control plane's database did not start (%v). Run the install again once it is fixed; your data is kept.", err))
+		failure := Expected("database-not-started", fmt.Sprintf("The control plane's database did not start (%v). Run the install again once it is fixed; your data is kept.", err))
+		failure.Diagnostics = notHealthyDiagnostics(err)
+		return failure
 	}
 	if _, err := i.Stack.RunOnce(ctx, installed, "init", nil, i.Output); err != nil {
 		return Unexpected("database-not-prepared", fmt.Sprintf("Preparing the control plane's database failed (%v). Run the install again; if it fails the same way, report this message. Your data is kept.", err))
@@ -706,10 +708,12 @@ func (i Installer) checkCertificate(ctx context.Context, certificateFile, privat
 	// The check compares the certificate with this machine's addresses, which
 	// the machine-address-detector service detects and writes.
 	if err := i.Stack.StartAndWaitHealthy(ctx, installed, []string{"machine-address-detector"}, HealthTimeout, i.Output); err != nil {
-		return Expected("machine-addresses-not-detected", fmt.Sprintf(
+		failure := Expected("machine-addresses-not-detected", fmt.Sprintf(
 			"The control plane could not detect this machine's network addresses, which it compares the certificate with (%v). "+
 				"Its log is '%s'. Run the install again once it is fixed; your data is kept.",
 			err, i.Stack.ServiceLogHint("machine-address-detector")))
+		failure.Diagnostics = notHealthyDiagnostics(err)
+		return failure
 	}
 	answer, err := i.Stack.RunOnce(ctx, installed, "edge-certificate-writer",
 		[]string{"python", "-m", "control_plane.edge_certificate_writer", "check-provisioned"}, nil)

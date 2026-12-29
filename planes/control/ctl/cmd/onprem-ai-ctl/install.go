@@ -144,7 +144,7 @@ func refuseAnEarlierInstaller(isSet func(string) bool) error {
 		}
 		return controlplane.ExpectedLayout("one-line-installer-too-old", controlplane.OperatorMessage{
 			What:  "This copy of the one-line installer is too old for this release.",
-			Cause: []string{"It passes its options in a way this release does not read.", "Nothing was changed."},
+			Cause: []string{"It passes its options in a way this release does not read: it set " + name + ".", "Nothing was changed."},
 			Fix:   []string{"Run the current installer: curl -fsSL https://get.onprem.ai/control-plane | sh"},
 		})
 	}
@@ -460,9 +460,12 @@ func newInstallSettings(
 		}
 		if variable, both := fromEnvironment[one.setting]; both && strings.TrimRight(variable, "/") != strings.TrimRight(value, "/") {
 			return nil, controlplane.ExpectedLayout("install-option-differs-from-variable", controlplane.OperatorMessage{
-				What:  fmt.Sprintf("The option --%s and the variable %s give two values for one setting.", one.option, one.setting),
-				Cause: []string{"Nothing was changed."},
-				Fix:   []string{fmt.Sprintf("Run the install again without the variable %s", one.setting)},
+				What: fmt.Sprintf("The option --%s and the variable %s give two values for one setting.", one.option, one.setting),
+				Cause: []string{
+					fmt.Sprintf("The option gives %s, the variable %s.", controlplane.RedactProxySetting(value), controlplane.RedactProxySetting(variable)),
+					"Nothing was changed.",
+				},
+				Fix: []string{fmt.Sprintf("Run the install again without the variable %s", one.setting)},
 			})
 		}
 		active[one.setting] = strings.TrimRight(value, "/")

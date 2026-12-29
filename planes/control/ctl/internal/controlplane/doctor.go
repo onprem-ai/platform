@@ -308,7 +308,7 @@ func readDoctorOutboundProxy(ctx context.Context, machine Machine, layout Layout
 		// The refusal names the file and the one command that sets or
 		// removes the value, as every command's refusal does; the value is
 		// shown with its credentials removed, also as the report's field.
-		shown := redactProxySetting(environment["HTTPS_PROXY"])
+		shown := RedactProxySetting(environment["HTTPS_PROXY"])
 		saved.url = &shown
 		saved.check = checkFromFailure("outbound proxy", err, doctorAgainStep)
 		saved.request = Check{Name: OutboundProxyCheckName, OK: true, Detail: "not made: the saved proxy address is not valid"}
@@ -317,7 +317,7 @@ func readDoctorOutboundProxy(ctx context.Context, machine Machine, layout Layout
 	if !proxy.InUse() {
 		return saved
 	}
-	shown := redactProxySetting(proxy.HTTPSProxySetting())
+	shown := RedactProxySetting(proxy.HTTPSProxySetting())
 	saved.url = &shown
 	saved.check.Detail = shown
 	if exceptions := proxy.NoProxy(); exceptions != "" {

@@ -78,15 +78,15 @@ func doctorEngineProxy(ctx context.Context, stack engine.Stack, environment map[
 		check.Detail = "none, as the control plane's"
 	case platform == "":
 		check.OK = true
-		check.Detail = fmt.Sprintf("%s; the control plane uses none", redactProxySetting(engineProxy))
+		check.Detail = fmt.Sprintf("%s; the control plane uses none", RedactProxySetting(engineProxy))
 	case engineProxy == "":
-		check.Detail = fmt.Sprintf("none, but the control plane uses %s: the container engine cannot download an image that is not on this machine", redactProxySetting(platform))
+		check.Detail = fmt.Sprintf("none, but the control plane uses %s: the container engine cannot download an image that is not on this machine", RedactProxySetting(platform))
 		check.Fix = "Give the container engine the proxy too (guide \"Outbound proxy\", step 2), then run onprem-ai-ctl doctor again."
 	default:
 		check.OK = true
-		check.Detail = redactProxySetting(engineProxy)
-		if redactProxySetting(engineProxy) != redactProxySetting(platform) {
-			check.Detail += fmt.Sprintf("; the control plane uses %s (both work when each reaches the internet)", redactProxySetting(platform))
+		check.Detail = RedactProxySetting(engineProxy)
+		if RedactProxySetting(engineProxy) != RedactProxySetting(platform) {
+			check.Detail += fmt.Sprintf("; the control plane uses %s (both work when each reaches the internet)", RedactProxySetting(platform))
 		}
 	}
 	return check

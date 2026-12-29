@@ -261,7 +261,7 @@ func (c Command) checkPodman(ctx context.Context) error {
 		return &CheckError{Code: "podman-missing", Message: fmt.Sprintf("Podman is not installed on this machine (%v). Install it (dnf install podman) and run the command again.", err)}
 	}
 	if _, err := c.docker(ctx, nil, "version", "--format", "{{.Client.Version}}"); err != nil && errors.Is(err, exec.ErrNotFound) {
-		return &CheckError{Code: "podman-docker-cli-missing", Message: "The docker command line is not on this machine. " + PodmanComposeInstallHint}
+		return &CheckError{Code: "podman-docker-cli-missing", Message: fmt.Sprintf("The docker command line is not on this machine (%v). ", err) + PodmanComposeInstallHint}
 	}
 	if _, err := c.docker(ctx, nil, "info", "--format", "{{.ServerVersion}}"); err != nil {
 		return &CheckError{Code: "podman-not-answering", Message: fmt.Sprintf("Podman does not answer on %s (%v). Start its socket (sudo systemctl enable --now podman.socket), check it with podman info, and run the command again.", c.SocketPath(), err)}

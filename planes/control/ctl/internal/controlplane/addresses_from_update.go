@@ -55,16 +55,16 @@ func (s storedAddresses) settings(port int) (values map[string]string, notes []s
 	if source == "" {
 		source, sourceWords = s.APIGatewayManualLANURL, "LAN base URL"
 	} else if s.APIGatewayManualLANURL != "" {
-		notes = append(notes, fmt.Sprintf("the LAN base URL %s is not shown any more: this machine's own addresses are detected and always shown. The certificate the control plane makes keeps its host name; with a certificate of your own, nothing changes", redactProxySetting(s.APIGatewayManualLANURL)))
+		notes = append(notes, fmt.Sprintf("the LAN base URL %s is not shown any more: this machine's own addresses are detected and always shown. The certificate the control plane makes keeps its host name; with a certificate of your own, nothing changes", RedactProxySetting(s.APIGatewayManualLANURL)))
 	}
 	host, urlPort := "", 0
 	if source != "" {
 		if host, urlPort, err = hostOfEarlierPublicBaseURL(source); err != nil {
-			return nil, nil, fmt.Errorf("the API gateway's %s %s names no host", sourceWords, redactProxySetting(source))
+			return nil, nil, fmt.Errorf("the API gateway's %s %s names no host", sourceWords, RedactProxySetting(source))
 		}
 		if parsed, err := url.Parse(source); err == nil && (parsed.Scheme == "http" || urlPort != port || strings.Trim(parsed.Path, "/") != "") {
 			notes = append(notes, fmt.Sprintf("the API gateway's %s was %s; the API's address is shown as https://%s now",
-				sourceWords, redactProxySetting(source), hostWithPort(host, port)))
+				sourceWords, RedactProxySetting(source), hostWithPort(host, port)))
 		}
 	}
 	return map[string]string{"API_ADDRESS": host, "NODE_CONNECT_ADDRESS": bareAddress(s.ControlPlaneAddress)}, notes, nil
@@ -155,7 +155,7 @@ func (u *Updater) addressLinesWithoutEffect(values map[string]string) ([]string,
 	}
 	var notes []string
 	for _, name := range SortedNames(values) {
-		line := redactProxySetting(settings.Values[name])
+		line := RedactProxySetting(settings.Values[name])
 		switch value := values[name]; {
 		case line == "" || line == value:
 		case value == "":

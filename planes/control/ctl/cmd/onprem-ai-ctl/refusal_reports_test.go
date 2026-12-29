@@ -51,9 +51,14 @@ func TestEveryFailureEndsWithTheFileOfItsErrorReport(t *testing.T) {
 				t.Errorf("the report's code is %q, want %q", got, scenario.wantCode)
 			}
 			archive := store.ArchivePath(kept[0].Report.ErrorReportID)
-			want := "\nReport:  " + archive + "\n         send this file to support\n"
-			if !strings.HasSuffix(stderr.String(), want) {
-				t.Errorf("want the output to end with %q, got:\n%s", want, stderr.String())
+			// The Context line comes last: what support needs when the text
+			// on the screen is all that reaches them.
+			want := "\nReport:  " + archive + "\n         send this file to support\nContext: " + scenario.wantCode + ", "
+			if !strings.Contains(stderr.String(), want) || !strings.HasSuffix(stderr.String(), " UTC, "+testMachineFacts+"\n") {
+				t.Errorf("want the output to end with %q, a moment and the machine, got:\n%s", want, stderr.String())
+			}
+			if got := kept[0].Report.Error.Context["machine"]; got != testMachineFacts {
+				t.Errorf("the report's error context does not keep the machine's facts: %v", kept[0].Report.Error.Context)
 			}
 			if _, err := zip.OpenReader(archive); err != nil {
 				t.Errorf("the named file is not the report's zip: %v", err)

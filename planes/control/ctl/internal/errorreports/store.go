@@ -108,6 +108,10 @@ type Failure struct {
 	SourceFunction     string
 	SourceLine         int
 	StackTrace         string
+	// Context are further facts of the failure the report's error keeps
+	// beside the program and the operating system: the machine it happened
+	// on (the build, the engines, the SELinux mode).
+	Context map[string]string
 	// Files are further texts the report's package keeps beside the stack
 	// trace: what the machine itself said when the failure happened (the
 	// services' logs of a start that did not become healthy).
@@ -234,12 +238,9 @@ func (s Store) Record(failure Failure, now time.Time) (Report, error) {
 		Domain:          failure.Domain,
 		Operation:       failure.Operation,
 		Error: ErrorDetail{
-			Code:    reportCode(failure),
+			Code:    ReportCode(failure),
 			Message: RedactText(failure.Message, MessageLimit),
-			Context: map[string]string{
-				"program":          "onprem-ai-ctl",
-				"operating_system": runtime.GOOS + "-" + runtime.GOARCH,
-			},
+			Context: errorContext(failure.Context),
 		},
 		ExceptionClassName: failure.ExceptionClassName,
 		SourceFile:         failure.SourceFile,
@@ -291,9 +292,22 @@ func (s Store) Record(failure Failure, now time.Time) (Report, error) {
 	return report, nil
 }
 
-// reportCode is the code the report's error carries: the refusal's own, or
+// errorContext is the report's error context: the program and the operating
+// system, then the failure's own facts.
+func errorContext(facts map[string]string) map[string]string {
+	context := map[string]string{
+		"program":          "onprem-ai-ctl",
+		"operating_system": runtime.GOOS + "-" + runtime.GOARCH,
+	}
+	for key, value := range facts {
+		context[key] = value
+	}
+	return context
+}
+
+// ReportCode is the code a failure's report carries: a refusal's own code,
 // UnexpectedExceptionCode for a defect.
-func reportCode(failure Failure) string {
+func ReportCode(failure Failure) string {
 	if failure.Code != "" {
 		return failure.Code
 	}

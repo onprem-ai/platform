@@ -160,6 +160,7 @@ func runDoctorCommand(ctx context.Context, args []string, environment controlPla
 				report.Checks[position].Report = answer.id
 				if report.Checks[position].Message != nil {
 					report.Checks[position].Message.Report = answer.lines
+					report.Checks[position].Message.Context = answer.context
 				}
 			}
 		}
@@ -167,6 +168,7 @@ func runDoctorCommand(ctx context.Context, args []string, environment controlPla
 			report.OutboundProxyCheck.Report = answer.id
 			if report.OutboundProxyCheck.Message != nil {
 				report.OutboundProxyCheck.Message.Report = answer.lines
+				report.OutboundProxyCheck.Message.Context = answer.context
 			}
 		}
 		if answer.id == "" {

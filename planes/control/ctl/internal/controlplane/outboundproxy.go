@@ -105,7 +105,7 @@ func NewOutboundProxy(httpsProxy, noProxy, settingSource string, fix []string) (
 		return nil, ExpectedLayout("outbound-proxy-url-invalid", OperatorMessage{
 			What: settingSource + " is not a proxy address.",
 			Cause: []string{
-				redactProxySetting(httpsProxy),
+				RedactProxySetting(httpsProxy),
 				proxyAddressShape,
 				nothingWasChanged,
 			},
@@ -116,7 +116,7 @@ func NewOutboundProxy(httpsProxy, noProxy, settingSource string, fix []string) (
 		return nil, ExpectedLayout("outbound-proxy-url-invalid", OperatorMessage{
 			What: fmt.Sprintf("%s names a %s:// proxy.", settingSource, parsed.Scheme),
 			Cause: []string{
-				redactProxySetting(httpsProxy),
+				RedactProxySetting(httpsProxy),
 				"The control plane reaches its proxy with plain HTTP CONNECT.",
 				nothingWasChanged,
 			},
@@ -170,9 +170,9 @@ func (p *OutboundProxy) Describe(source, savedIn string) string {
 	case !p.InUse():
 		return fmt.Sprintf("Outbound proxy: none, every connection goes directly (HTTPS_PROXY is not set in %s)", source)
 	case p.noProxy != "":
-		return fmt.Sprintf("Outbound proxy: %s, not for %s (%s)", redactProxySetting(p.HTTPSProxySetting()), p.noProxy, from)
+		return fmt.Sprintf("Outbound proxy: %s, not for %s (%s)", RedactProxySetting(p.HTTPSProxySetting()), p.noProxy, from)
 	}
-	return fmt.Sprintf("Outbound proxy: %s (%s)", redactProxySetting(p.HTTPSProxySetting()), from)
+	return fmt.Sprintf("Outbound proxy: %s (%s)", RedactProxySetting(p.HTTPSProxySetting()), from)
 }
 
 // sameProxySetting says whether two values of the proxy variable name mean the
@@ -229,7 +229,7 @@ func RefuseTwoProxyVariables(lookup func(name string) (string, bool)) error {
 			What: fmt.Sprintf("%s and %s are both set in your shell, with different values.", name, lower),
 			Cause: []string{
 				fmt.Sprintf("%s is %s and %s is %s: the install cannot tell which one you mean.",
-					name, redactProxySetting(upperValue), lower, redactProxySetting(lowerValue)),
+					name, RedactProxySetting(upperValue), lower, RedactProxySetting(lowerValue)),
 				nothingWasChanged,
 			},
 			Fix: []string{"Remove one of them: unset " + lower, "Run the install again"},
@@ -242,13 +242,13 @@ func RefuseTwoProxyVariables(lookup func(name string) (string, bool)) error {
 // begins with :// is none.
 var proxyScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 
-// redactProxySetting is a proxy setting as written, with or without a
+// RedactProxySetting is a proxy setting as written, with or without a
 // scheme, with its credentials removed: everything between the scheme and the
 // last @ is replaced by [REDACTED], so a reader sees that the proxy signs in
 // without seeing how. The setting may not parse, and a password that nobody
 // encoded can hold a slash, a space or an @, so no rule about what a password
 // looks like is used. The inference node redacts its own setting the same way.
-func redactProxySetting(value string) string {
+func RedactProxySetting(value string) string {
 	if at := strings.LastIndex(value, "@"); at >= 0 {
 		scheme := proxyScheme.FindString(value[:at])
 		return scheme + errorreports.Redacted + "@" + errorreports.RedactText(value[at+1:], proxySettingRedactionLimit)
@@ -404,7 +404,7 @@ func canonicalAddress(target *url.URL) string {
 // those cases keeps its complete reason and names the machine's connection,
 // the way the install's own downloads do.
 func (p *OutboundProxy) checkFailure(target *url.URL, trustedDirectory string, err error) error {
-	proxy, destination := redactProxySetting(p.HTTPSProxySetting()), target.Host
+	proxy, destination := RedactProxySetting(p.HTTPSProxySetting()), target.Host
 	var unreachable *proxyUnreachable
 	if errors.As(err, &unreachable) {
 		return ExpectedLayout("outbound-proxy-unreachable", OperatorMessage{

@@ -629,8 +629,8 @@ func TestAProxySettingIsShownWithoutItsSignInWhateverThePasswordHolds(t *testing
 		"user:ab://___probe___@proxy:3128":       "[REDACTED]@proxy:3128",
 		"http://proxy:3128":                      "http://proxy:3128",
 	} {
-		if got := redactProxySetting(setting); got != want {
-			t.Errorf("redactProxySetting(%q) = %q, want %q", setting, got, want)
+		if got := RedactProxySetting(setting); got != want {
+			t.Errorf("RedactProxySetting(%q) = %q, want %q", setting, got, want)
 		}
 	}
 }

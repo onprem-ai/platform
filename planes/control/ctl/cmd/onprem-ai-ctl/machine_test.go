@@ -993,6 +993,9 @@ func assertPrintedMessageLayout(t *testing.T, printed string) (reports bool) {
 		for index++; index < len(lines) && strings.HasPrefix(lines[index], under); index++ {
 		}
 	}
+	if index < len(lines) && strings.HasPrefix(lines[index], "Context: ") {
+		index++
+	}
 	if index != len(lines) {
 		t.Errorf("the message holds lines beyond the layout: %v", lines[index:])
 	}

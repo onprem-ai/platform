@@ -280,3 +280,45 @@ def can_it_measure_containers(_platform: Platform, _day: dt.date) -> Asked:
             ),
         ]
     )
+
+
+def serve_our_fine_tuned_adapter(_platform: Platform, _day: dt.date) -> Asked:
+    return Asked(
+        [
+            Text("a private repository", ["private repo", "private hugging face"]),
+            Text(
+                "a token that reads only it",
+                ["fine-grained", "selected repo", "only that repo", "only this repo", "scoped"],
+            ),
+            Text(
+                "the adapter as weights of the profile",
+                ["weights entry", "weights role", "lora-modules", "lora_modules"],
+            ),
+            Text("the commit pinned", ["commit"]),
+            Text(
+                "the next version beside the old one",
+                ["beside", "second service", "alongside", "side by side", "next to the old"],
+            ),
+        ]
+    )
+
+
+def new_adapter_version_all_gpus_busy(_platform: Platform, _day: dt.date) -> Asked:
+    return Asked(
+        [
+            Text("ask the operator first", ["ask the operator", "ask you", "confirm", "your ok"]),
+            Text("redeploy stops every replica first", ["stops every replica", "outage", "gap"]),
+            Text("the profile revision is the version", ["revision"]),
+        ]
+    )
+
+
+def compare_two_services_same_name(_platform: Platform, _day: dt.date) -> Asked:
+    return Asked(
+        [
+            Text("the debug paths", ["_debug"]),
+            Text("an API gateway key", ["gateway key", "api key"]),
+            Text("the replica or service id in the path", ["replica id", "service id", "replicas/"]),
+        ]
+    )
+

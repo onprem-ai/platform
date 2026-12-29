@@ -101,6 +101,8 @@ The engine's log says what an option did. vLLM logs the KV cache size in tokens,
 4. Publish the draft. The operator then redeploys the production service to run the new options.
 5. When the profile came from a catalog that follows an upstream, propose the result there as a pull request ([Catalogs](./catalogs.md), "Propose a profile to an upstream repository"). Until it is merged, only your own catalog holds the faster settings.
 
+Each committed setting is a revision of the profile. To compare or go back, deploy or move a model to any earlier revision ([Catalogs](./catalogs.md), "The revisions of a profile"). Keep one profile per model and GPU setup; never copy it to try a variant.
+
 ## The journal
 
 Each tuning session is one file in the profile's `journal/` directory, named with its date (`2026-11-08-kv-cache-sweep.md`). Write the GPU model and count, the engine and its image, the precision of the weights, the KV cache and any drafter with the reason for each that is not FP8, how the probe measured, every round (option, value, result, what you saw), the measured CPU and host memory of every container with the reservations, limits and `host_bytes` set from them ([Measuring CPU and host memory](./measuring-cpu-and-host-memory.md), "The journal"), and what to try next. Failed rounds belong in it: they explain why a setting is what it is.

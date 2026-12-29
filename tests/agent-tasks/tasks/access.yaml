@@ -51,6 +51,13 @@
   todo: >-
     needs a runner that undoes the change after each run; then write the facts
 
+- id: lost-gateway-key-secret
+  kind: explain
+  question: >-
+    I just created an API gateway key for a test script, but did not save its secret. What now?
+  source: https://github.com/onprem-ai/platform/pull/269
+  facts: lost_gateway_key_secret
+
 - id: keys-for-two-teams
   kind: act
   question: >-

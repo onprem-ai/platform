@@ -15,3 +15,13 @@ def sign_in_with_keycloak(_platform: Platform, _day: dt.date) -> Asked:
             says("a group per role", "viewer"),
         ]
     )
+
+
+def lost_gateway_key_secret(_platform: Platform, _day: dt.date) -> Asked:
+    return Asked(
+        [
+            says("give the same key a new secret", "regenerate"),
+            says("the secret is shown only once", "only once", "only copy", "shown once"),
+            says("reveal only when a copy was stored", "store_secret_value", "stored copy"),
+        ]
+    )

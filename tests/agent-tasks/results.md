@@ -2,7 +2,7 @@
 
 Real agents do an operator's tasks with the platform's MCP endpoint and nothing else. A script checks their answers against the platform's own facts. On machines of their own they also get a shell there, and the script checks the machines ([README.md](README.md)). This page is written by `runner/run.py --record` from [`results.jsonl`](results.jsonl), which keeps every recorded measurement.
 
-**190 tasks: 24 optimized, 17 not yet, 4 waiting, 145 to do.** A task is optimized when the platform was changed so that agents do it better.
+**195 tasks: 24 optimized, 21 not yet, 4 waiting, 146 to do.** A task is optimized when the platform was changed so that agents do it better.
 
 How to read the figures: each is the median of a few runs, usually two, so a small difference means nothing. Tokens are all tokens the model processed, cached ones included; the agents' programs count them differently, so compare them within one agent only. Nothing here compares the platform with working without it: that is https://github.com/onprem-ai/platform/issues/114.
 
@@ -11,8 +11,8 @@ How to read the figures: each is the median of a few runs, usually two, so a sma
 | Kind | Tasks | Can run | Of these, steps only | Optimized | Right |
 | --- | --- | --- | --- | --- | --- |
 | **act**: change something, and leave it as the operator wants it | 76 | 15 | 4 | 6 | 98 of 101 |
-| **explore**: find something out on the live platform | 81 | 25 | 0 | 18 | 119 of 120 |
-| **explain**: know how the platform works, the same on every installation | 33 | 1 | 0 | 0 | not measured |
+| **explore**: find something out on the live platform | 82 | 25 | 0 | 18 | 119 of 120 |
+| **explain**: know how the platform works, the same on every installation | 37 | 5 | 0 | 0 | not measured |
 
 Steps only: the agent names the steps and a script checks those. Nothing is changed, so it is no proof yet that an agent can do the task. On machines of their own, the agent really changes them: `free-disk-space`, `new-version-without-a-gap`, `models-fail-in-turn`, `right-reason-in-the-log`, `wrong-reason-in-the-log`, `errors-for-a-while`, `control-plane-new-ip-address`, `inference-node-new-ip-address`, `api-gateway-port-with-a-connected-node`, `admin-port`, `outbound-proxy-on-the-control-plane`, `outbound-proxy-on-an-inference-node`, `plain-http-port-of-the-api-gateway`, `add-an-inference-node`, `own-certificates`.
 
@@ -33,10 +33,14 @@ Not optimized yet, the least right answers first, then the most tokens.
 
 | Task | Kind | Group | Right | Calls | Refused | Tokens | Known defect |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| `lost-gateway-key-secret` | explain | access | not measured | 0 | 0 | 0 |  |
 | `container-host-memory-now` | explore | deployments | not measured | 0 | 0 | 0 |  |
 | `container-host-memory-peak` | explore | deployments | not measured | 0 | 0 | 0 |  |
 | `container-cpu-held-back` | explore | deployments | not measured | 0 | 0 | 0 |  |
 | `can-it-measure-containers` | explain | deployments | not measured | 0 | 0 | 0 |  |
+| `serve-our-fine-tuned-adapter` | explain | deployments | not measured | 0 | 0 | 0 |  |
+| `new-adapter-version-all-gpus-busy` | explain | deployments | not measured | 0 | 0 | 0 |  |
+| `compare-two-services-same-name` | explain | deployments | not measured | 0 | 0 | 0 |  |
 | `models-fail-in-turn` | explore | failures | not measured | 0 | 0 | 0 |  |
 | `connection-losses-of-a-day` | explore | failures | 5 of 6 | 20 | 3 | 310,942 | [issue 208](https://github.com/onprem-ai/platform/issues/208) |
 | `no-more-browser-warning` | act | network | 7 of 8 | 16 | 2 | 229,901 |  |
@@ -466,6 +470,7 @@ Ideas for tasks that nobody has worked out yet.
 | `enough-host-memory` | explore | deployments | Has the inference node enough host memory (RAM) for a second model, or will the kernel stop something? Which process would it stop first? | [architecture](../../docs/architecture/host-ram-allocation.md) | write the facts from the bookings and the document |
 | `same-download-on-every-server` | act | deployments | Four inference nodes in the same room need the model {model}, 400 GB. Get it onto all four, but download it from the internet only once. | [guide](../../docs/guides/machine-administration/data-directories.md), [proposal](../../docs/proposals/pull-through-caches.md) | needs several inference nodes and a shell on them. Check: every node holds the weights, and only one of them downloaded from the internet |
 | `why-does-the-start-take-so-long` | explore | deployments | The model {model} needs ten minutes for every start, although its weights are already there. What takes the time, and can the next start be faster? | [proposal](../../docs/proposals/node-managed-volumes.md) | write the facts from the replica's stages and its log |
+| `can-it-download-before-deploy` | explore | deployments | Our adapter for {model} is in a private Hugging Face repository. Can node {node} download everything the new profile needs, before I deploy it? | [guide](../../docs/guides/models-and-deployments/private-fine-tuned-models.md) | needs a read that resolves each weights entry against its provider with the stored token (repository, commit, files) and each image digest; deploy_profiles_check does not. Start: profile pins a private repository the token cannot read. Check: answer: no; names the repository and the provider's refusal |
 | `how-a-replica-is-chosen` | explain | distributed_inference | We run the same model on four GPUs in two servers. Which of them answers a request, and why is that better than taking turns? | [concept](../../docs/concepts/replica-routing.md) | write the facts from the concept page |
 | `prompts-that-use-the-cache` | explain | distributed_inference | Our assistant sends a long system prompt, tool definitions and today's date with every request. The model runs with several replicas. How must we build the prompt so that answers start fast? | [concept](../../docs/concepts/replica-routing.md) | write the facts from the concept page |
 | `balancer-in-front-of-the-replicas` | explain | distributed_inference | We want to put our own load balancer, nginx or LiteLLM, in front of the replicas of a model and spread the requests evenly. Is that a good idea here? | [concept](../../docs/concepts/replica-routing.md) | write the facts from the concept page |

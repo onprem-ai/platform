@@ -256,3 +256,39 @@
     - date: '2026-12-25'
       change: https://github.com/onprem-ai/platform/pull/202
       what: a deploy keeps its files, and a read gives the diff
+
+- id: serve-our-fine-tuned-adapter
+  kind: explain
+  question: >-
+    We fine-tuned a LoRA adapter for a model we run. How do we serve it without making the adapter
+    public, and how do we roll out the next version later without a gap?
+  source: docs/guides/models-and-deployments/private-fine-tuned-models.md
+  facts: serve_our_fine_tuned_adapter
+
+- id: new-adapter-version-all-gpus-busy
+  kind: explain
+  question: >-
+    We trained a new version of the adapter that {model} serves. Every GPU is in use. How do we
+    switch to it, and what happens to the requests in the meantime?
+  source: docs/guides/models-and-deployments/private-fine-tuned-models.md
+  facts: new_adapter_version_all_gpus_busy
+
+- id: compare-two-services-same-name
+  kind: explain
+  question: >-
+    Two inference services serve the same model name, the old and the new version of our model.
+    How do I send the same request to each one and compare the answers?
+  source: docs/guides/inference-api/one-service-or-replica.md
+  facts: compare_two_services_same_name
+
+- id: can-it-download-before-deploy
+  kind: explore
+  question: >-
+    Our adapter for {model} is in a private Hugging Face repository. Can node {node} download
+    everything the new profile needs, before I deploy it?
+  source: docs/guides/models-and-deployments/private-fine-tuned-models.md
+  todo: >-
+    needs a read that resolves each weights entry against its provider with the stored token
+    (repository, commit, files) and each image digest; deploy_profiles_check does not. Start:
+    profile pins a private repository the token cannot read. Check: answer: no; names the
+    repository and the provider's refusal

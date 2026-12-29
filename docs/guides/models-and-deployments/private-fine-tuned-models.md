@@ -131,7 +131,9 @@ the download fails.
    model name `<name>-base` gives the base without the adapter. They need an API gateway key:
    the secret is in the answer only once; revoke the key after. Capability tests check the
    engine, not the adapter: they send the base's name.
-6. Old weights unused: remove them (**Downloads**; operation `deploy_profiles_remove`).
+6. Old adapter unused: remove only its row under **Downloads**
+   (`POST /api/v1/inference-nodes/cached-file-sets/remove`; refused while a replica uses it).
+   Never `deploy_profiles_remove`: it removes every weight of the profile, the base included.
 
 Back: deploy the profile's previous revision; nothing to re-pin ([Catalogs](./catalogs.md),
 "The revisions of a profile"). One profile per adapter, every version a revision.

@@ -407,7 +407,7 @@ func (p *OutboundProxy) checkFailure(target *url.URL, trustedDirectory string, e
 	proxy, destination := redactProxySetting(p.HTTPSProxySetting()), target.Host
 	var unreachable *proxyUnreachable
 	if errors.As(err, &unreachable) {
-		return ExpectedAndReportedLayout("outbound-proxy-unreachable", OperatorMessage{
+		return ExpectedLayout("outbound-proxy-unreachable", OperatorMessage{
 			What: fmt.Sprintf("The control plane could not reach its proxy server at %s on the way to %s.",
 				proxy, destination),
 			Cause: []string{unreachable.err.Error(), nothingWasChangedOrSaved},
@@ -447,7 +447,7 @@ func (p *OutboundProxy) checkFailure(target *url.URL, trustedDirectory string, e
 				}
 			}
 		}
-		return ExpectedAndReportedLayout(code, OperatorMessage{
+		return ExpectedLayout(code, OperatorMessage{
 			What:  fmt.Sprintf("The proxy server at %s refused to open a connection to %s.", proxy, destination),
 			Cause: append(cause, nothingWasChangedOrSaved),
 			Fix:   fix,
@@ -456,7 +456,7 @@ func (p *OutboundProxy) checkFailure(target *url.URL, trustedDirectory string, e
 	var verification *tls.CertificateVerificationError
 	var hostname x509.HostnameError
 	if errors.As(err, &verification) || errors.As(err, &hostname) {
-		return ExpectedAndReportedLayout("outbound-proxy-certificate-untrusted", OperatorMessage{
+		return ExpectedLayout("outbound-proxy-certificate-untrusted", OperatorMessage{
 			What: fmt.Sprintf("The certificate of %s did not arrive intact through the proxy server at %s.",
 				destination, proxy),
 			Cause: []string{
@@ -470,7 +470,7 @@ func (p *OutboundProxy) checkFailure(target *url.URL, trustedDirectory string, e
 			},
 		})
 	}
-	return ExpectedAndReportedLayout("outbound-proxy-check-failed", OperatorMessage{
+	return ExpectedLayout("outbound-proxy-check-failed", OperatorMessage{
 		What:  fmt.Sprintf("The request to %s through the proxy server at %s failed.", destination, proxy),
 		Cause: []string{err.Error(), nothingWasChangedOrSaved},
 		Fix: []string{

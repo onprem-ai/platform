@@ -44,23 +44,29 @@ func keywordLines(keyword string, lines []string) []string {
 	return laid
 }
 
+// ReportBlock lays out the Report lines of a message that is not in the
+// layout, printed under it: the same keyword and column, so every surface
+// names its report the same way. No lines answer an empty string.
+func ReportBlock(lines []string) string {
+	return strings.Join(keywordLines("Report:", lines), "\n")
+}
+
 // OperatorMessage is one operator message in the project's layout: What, one
 // short sentence saying what failed; Cause, the reason in keywords with the
 // original error text kept (its secrets redacted before they enter); Fix,
 // the numbered steps, one exact command, path or UI location each, in the
 // order the operator takes them; and Report, the error report the failure
-// also wrote: its id first, then the lines under it that say where the report
-// is and how to send it, so the surface that shows the message also shows
-// the way to open the report. What, Cause and Fix are always set; Report is
+// wrote: the path of its file first, then what to do with it, so the surface
+// that shows the message also shows the file to send. What, Cause and Fix are always set; Report is
 // set only by the command that wrote the report, which re-renders the
 // message with it.
 type OperatorMessage struct {
 	What  string
 	Cause []string
 	Fix   []string
-	// Report holds the error report's id on its first line; the lines under
-	// it name where the report was kept or sent and the command that writes
-	// it into a file for support. Empty when no report was written.
+	// Report holds the path of the error report's file on its first line and
+	// what to do with it under it; or, when none could be written, why.
+	// Empty until the command that wrote the report fills it.
 	Report []string
 }
 

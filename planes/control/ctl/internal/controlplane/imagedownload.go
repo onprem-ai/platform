@@ -146,7 +146,7 @@ func (i Installer) checkEngineProxy(ctx context.Context, release Release) error 
 	switch enginesetup.CompareProxy(own, saved.HTTPSProxySetting()) {
 	case enginesetup.ProxyMissing:
 		message := enginesetup.MissingProxy(own, saved.HTTPSProxySetting(), saved.NoProxy(), "install")
-		return ExpectedAndReported("engine-has-no-proxy",
+		return Expected("engine-has-no-proxy",
 			OperatorMessage{What: message.What, Cause: message.Cause, Fix: message.Fix}.Render())
 	case enginesetup.ProxyDiffers:
 		i.say("%s", enginesetup.DifferentProxy(own, saved.HTTPSProxySetting(), "install"))
@@ -189,7 +189,7 @@ func (i Installer) imagesNotDownloaded(ctx context.Context, release Release, pul
 	if class == pullCertificateUntrusted && !diagnosis.podman {
 		diagnosis.unreadTrustStore = enginesetup.TrustStoreDockerHasNotRead(i.Machine.path("/"))
 	}
-	return ExpectedAndReported("images-not-downloaded", diagnosis.message(run))
+	return Expected("images-not-downloaded", diagnosis.message(run))
 }
 
 // redactPullAnswer is the engine's own answer as the operator reads it: every

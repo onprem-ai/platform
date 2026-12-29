@@ -268,8 +268,7 @@ func nodePortChangeChecks(change *NodePortChange) []Check {
 // the address and its exceptions as saved in .env (the
 // password never shown), or that none is set; the result of the doctor's one
 // request through it to the software release URL; and that request's
-// failure, which also keeps an error report for support, for the command
-// that ran the doctor to write.
+// failure, whose error report the command that ran the doctor writes.
 type doctorOutboundProxy struct {
 	// check says the saved address and its exceptions, or that none is set.
 	check Check

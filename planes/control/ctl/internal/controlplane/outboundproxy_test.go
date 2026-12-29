@@ -418,7 +418,7 @@ func checkForTest(t *testing.T, httpsProxy, noProxy, baseURL, folder string) err
 func assertProxyCheckFailure(t *testing.T, err error, code string, want ...string) {
 	t.Helper()
 	var failure *Failure
-	if !errors.As(err, &failure) || !failure.IsExpected || !failure.AlsoReported || failure.Code != code {
+	if !errors.As(err, &failure) || !failure.IsExpected || failure.Code != code {
 		t.Fatalf("want the expected, reported refusal %s, got %v", code, err)
 	}
 	if assertOperatorMessageLayout(t, failure.Message) {

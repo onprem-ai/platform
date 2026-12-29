@@ -93,7 +93,7 @@ func TestADefectIsReportedToTheSignedInControlPlaneAndKeptHere(t *testing.T) {
 		t.Fatal("the kept report records that the control plane holds it")
 	}
 	output := stderr.String()
-	for _, want := range []string{"defect", report.ErrorReportID, "sent to the control plane", "onprem-ai-ctl error-reports export " + report.ErrorReportID} {
+	for _, want := range []string{"defect", "Report:  " + store.ArchivePath(report.ErrorReportID) + "\n", "send this file to support", "also sent to "} {
 		if !strings.Contains(output, want) {
 			t.Errorf("the error line names %q; got:\n%s", want, output)
 		}
@@ -121,7 +121,7 @@ func TestADefectIsReportedToTheSignedInControlPlaneAndKeptHere(t *testing.T) {
 	}
 }
 
-func TestWithoutASignInTheReportIsKeptAndTheLineSaysHowToSendIt(t *testing.T) {
+func TestWithoutASignInTheReportIsAFileTheReportLineNames(t *testing.T) {
 	environment := testControlPlaneEnvironment(t, httptest.NewServer(http.NotFoundHandler()))
 	var stderr bytes.Buffer
 
@@ -133,8 +133,18 @@ func TestWithoutASignInTheReportIsKeptAndTheLineSaysHowToSendIt(t *testing.T) {
 		t.Fatalf("one report kept and not sent, got %+v", kept)
 	}
 	output := stderr.String()
-	if !strings.Contains(output, "not signed in") || !strings.Contains(output, "onprem-ai-ctl error-reports export "+kept[0].Report.ErrorReportID) {
-		t.Errorf("the line says why it was not sent and how to hand it over:\n%s", output)
+	archive := store.ArchivePath(kept[0].Report.ErrorReportID)
+	want := "Report:  " + archive + "\n         send this file to support\n"
+	if !strings.HasSuffix(output, want) {
+		t.Errorf("the output ends with the report's file on its own line, then what to do with it; want %q at the end of:\n%s", want, output)
+	}
+	// A machine signed in to no control plane is the usual install: saying
+	// the report was not sent there is noise.
+	if strings.Contains(output, "not signed in") || strings.Contains(output, "not sent") {
+		t.Errorf("the lines say the report was not sent to a control plane:\n%s", output)
+	}
+	if _, err := zip.OpenReader(archive); err != nil {
+		t.Errorf("the file the line names is not the report's zip: %v", err)
 	}
 }
 
@@ -252,7 +262,7 @@ func TestListWithNoReportSaysSoAndWhere(t *testing.T) {
 func TestAStartThatDidNotBecomeHealthyReportsTheServicesLogs(t *testing.T) {
 	fake := &fakeSubmittingControlPlane{}
 	environment, store := signedInEnvironment(t, fake)
-	failure := &controlplane.Failure{Code: "control-plane-not-healthy", Message: "not healthy", IsExpected: true, AlsoReported: true}
+	failure := &controlplane.Failure{Code: "control-plane-not-healthy", Message: "not healthy", IsExpected: true}
 	failure.Diagnostics = []engine.DiagnosticFile{{Name: "services.txt", Description: "Every service.", Text: "api-gateway (unhealthy)"}}
 	for number := range 20 {
 		failure.Diagnostics = append(failure.Diagnostics, engine.DiagnosticFile{
@@ -287,8 +297,8 @@ func TestAStartThatDidNotBecomeHealthyReportsTheServicesLogs(t *testing.T) {
 		!strings.Contains(notSent["text"].(string), "onprem-ai-ctl error-reports export "+answer.id) {
 		t.Errorf("the control plane's copy names the files that stayed here and how to get them: %v", notSent)
 	}
-	if !strings.Contains(answer.line, "7 of its files did not fit into the control plane's copy and are only in the copy here") ||
-		!strings.Contains(answer.line, "service-s19.log") {
-		t.Errorf("the command's own line says the control plane's copy is partial: %s", answer.line)
+	if !strings.Contains(answer.block(), "7 of its files did not fit into the control plane's copy and are only in the copy here") ||
+		!strings.Contains(answer.block(), "service-s19.log") {
+		t.Errorf("the command's own line says the control plane's copy is partial: %s", answer.block())
 	}
 }

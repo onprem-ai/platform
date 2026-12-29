@@ -121,6 +121,9 @@ ENV PATH="/opt/venv/bin:$PATH"
 # git: the control plane fetches git model catalogs with the git program, in a child
 # process (control_plane/catalog_git.py, docs/architecture/catalogs.md), with the
 # libraries Alpine's package names for it.
+# The day's date, set by release/build-image.sh: a build layer cache would otherwise
+# keep the upgrade below from the day its layer was first built.
+ARG ALPINE_PACKAGES_DAY
 RUN apk upgrade --no-cache \
     && apk add --no-cache git git-init-template \
     && python -m pip uninstall --yes --quiet pip \

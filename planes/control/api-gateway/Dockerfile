@@ -82,6 +82,9 @@ ENV PATH="/opt/venv/bin:$PATH"
 # image's own pip, which nothing in the image runs, is removed, and with it ensurepip.
 # The control plane's three Python images use one base digest
 # (test_python_base_images.py).
+# The day's date, set by release/build-image.sh: a build layer cache would otherwise
+# keep the upgrade below from the day its layer was first built.
+ARG ALPINE_PACKAGES_DAY
 RUN apk upgrade --no-cache \
     && python -m pip uninstall --yes --quiet pip \
     && rm -rf /usr/local/lib/python3.12/ensurepip

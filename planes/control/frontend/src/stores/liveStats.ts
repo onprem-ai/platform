@@ -65,6 +65,7 @@
 import { defineStore } from 'pinia'
 import {
   computed,
+  markRaw,
   onMounted,
   onUnmounted,
   onActivated,
@@ -131,6 +132,16 @@ export const CONSOLE_LOG_STREAM_CHANNEL = 'console_log_stream'
 // dropped, exactly as the server's own window drops them.
 export const CONSOLE_LOG_STREAM_VIEW_MAXIMUM_CHUNKS = 2000
 
+// Per browser tab. Active viewers always keep their replay window.
+const MAXIMUM_INACTIVE_CONSOLE_LOG_VIEWS = 64
+const MAXIMUM_INACTIVE_CONSOLE_LOG_BYTES = 64 * 1024 * 1024
+const logEncoder = new TextEncoder()
+
+// Count the UTF-8 JSON payload, including metadata. JS object overhead varies by browser.
+function logPayloadBytes(payload: ConsoleLogChunkPayload | ConsoleLogStreamStatePayload): number {
+  return logEncoder.encode(JSON.stringify(payload)).byteLength
+}
+
 /** One console log chunk, live or replayed, in the one shape that crosses the
  * control plane's notification bus, replay window, and this socket payload.
  * Mirrors the control-plane `ConsoleLogChunkRecord` field-for-field. */
@@ -182,10 +193,11 @@ export interface ConsoleLogStreamStatePayload {
 export interface ConsoleLogStreamView {
   /** The registry's answer, once the first state event arrived; null before. */
   state: ConsoleLogStreamStatePayload | null
-  /** Every chunk this tab has seen, deduplicated by sequence, in order. A
-   * reconnect replays the whole server-side window; sequences already seen are
-   * skipped, so the terminal keeps its place. */
+  /** The replay window in increasing sequence order. Watch lastSequence for
+   * changes. The chunks themselves stay outside Vue's deep reactivity. */
   chunks: ConsoleLogChunkPayload[]
+  /** Bytes in the retained chunks and current registry state. */
+  payloadBytes: number
   /** The highest sequence seen -- the resume cursor. */
   lastSequence: number
 }
@@ -1198,11 +1210,29 @@ export const useLiveStatsStore = defineStore('liveStats', () => {
   // 0 -> 1 / 1 -> 0 discipline as the channel refcount above, with the stream
   // id riding as subscribe/unsubscribe parameters.
   const consoleLogStreamSubscribers = new Map<string, number>()
-  // One view per console log stream this tab has watched. Kept on last
-  // unsubscribe so a remounted panel renders the history it already holds
-  // without waiting for the replay; bounded per stream at the same window the
-  // server keeps.
   const consoleLogStreamViews = reactive(new Map<string, ConsoleLogStreamView>())
+  // Insertion order is last-close order. Reopening removes the entry and its charge.
+  const inactiveConsoleLogStreams = new Map<string, number>()
+
+  function cacheInactiveConsoleLog(id: string, bytes: number): void {
+    // A single oversized view cannot fit. Keep the other cached views intact.
+    if (bytes > MAXIMUM_INACTIVE_CONSOLE_LOG_BYTES) {
+      inactiveConsoleLogStreams.delete(id)
+      consoleLogStreamViews.delete(id)
+      return
+    }
+    inactiveConsoleLogStreams.set(id, bytes)
+    // Sum only the closed views' counters, never their chunks.
+    let total = 0
+    for (const size of inactiveConsoleLogStreams.values()) total += size
+    for (const [oldest, size] of inactiveConsoleLogStreams) {
+      if (inactiveConsoleLogStreams.size <= MAXIMUM_INACTIVE_CONSOLE_LOG_VIEWS
+        && total <= MAXIMUM_INACTIVE_CONSOLE_LOG_BYTES) break
+      inactiveConsoleLogStreams.delete(oldest)
+      consoleLogStreamViews.delete(oldest)
+      total -= size
+    }
+  }
 
   const backendUrl = `${globalThis.location.protocol}//${globalThis.location.host}`
 
@@ -1366,14 +1396,17 @@ export const useLiveStatsStore = defineStore('liveStats', () => {
       // place.
       if (payload.sequence <= view.lastSequence) return
       view.chunks.push(payload)
+      const dropped = view.chunks.length > CONSOLE_LOG_STREAM_VIEW_MAXIMUM_CHUNKS ? view.chunks.shift() : undefined
+      view.payloadBytes += logPayloadBytes(payload) - (dropped ? logPayloadBytes(dropped) : 0)
+      // Publish the cursor only once the window is ready for readers.
       view.lastSequence = payload.sequence
-      // Bounded at the server's own window size, so a long stream cannot grow
-      // this tab's memory without bound.
-      if (view.chunks.length > CONSOLE_LOG_STREAM_VIEW_MAXIMUM_CHUNKS) {
-        view.chunks.splice(0, view.chunks.length - CONSOLE_LOG_STREAM_VIEW_MAXIMUM_CHUNKS)
-      }
     } else {
+      view.payloadBytes += logPayloadBytes(payload) - (view.state ? logPayloadBytes(view.state) : 0)
       view.state = payload
+    }
+    // A packet already in flight at unsubscribe can change the closed view's size.
+    if (inactiveConsoleLogStreams.has(payload.console_log_stream_id)) {
+      cacheInactiveConsoleLog(payload.console_log_stream_id, view.payloadBytes)
     }
   })
 
@@ -1410,10 +1443,13 @@ export const useLiveStatsStore = defineStore('liveStats', () => {
     const count = consoleLogStreamSubscribers.get(consoleLogStreamId) ?? 0
     consoleLogStreamSubscribers.set(consoleLogStreamId, count + 1)
     if (count === 0) {
+      inactiveConsoleLogStreams.delete(consoleLogStreamId)
       if (!consoleLogStreamViews.has(consoleLogStreamId)) {
         consoleLogStreamViews.set(consoleLogStreamId, {
           state: null,
-          chunks: [],
+          // Sliding the window should not trigger a reactive write for every index.
+          chunks: markRaw<ConsoleLogChunkPayload[]>([]),
+          payloadBytes: 0,
           lastSequence: 0,
         })
       }
@@ -1426,14 +1462,16 @@ export const useLiveStatsStore = defineStore('liveStats', () => {
   function unsubscribeConsoleLogStream(consoleLogStreamId: string): void {
     const count = consoleLogStreamSubscribers.get(consoleLogStreamId) ?? 0
     if (count === 0) return // defensive -- should never happen
-    consoleLogStreamSubscribers.set(consoleLogStreamId, count - 1)
-    if (count - 1 === 0) {
-      socket.emit('unsubscribe', CONSOLE_LOG_STREAM_CHANNEL, {
-        console_log_stream_id: consoleLogStreamId,
-      })
-      // The view stays: a remounted panel renders the history it holds, and
-      // the next subscribe's replay is deduplicated against it.
+    if (count > 1) {
+      consoleLogStreamSubscribers.set(consoleLogStreamId, count - 1)
+      return
     }
+    consoleLogStreamSubscribers.delete(consoleLogStreamId)
+    socket.emit('unsubscribe', CONSOLE_LOG_STREAM_CHANNEL, {
+      console_log_stream_id: consoleLogStreamId,
+    })
+    const view = consoleLogStreamViews.get(consoleLogStreamId)
+    if (view) cacheInactiveConsoleLog(consoleLogStreamId, view.payloadBytes)
   }
 
   /**

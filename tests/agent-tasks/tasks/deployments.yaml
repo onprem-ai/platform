@@ -256,3 +256,23 @@
     - date: '2026-12-25'
       change: https://github.com/onprem-ai/platform/pull/202
       what: a deploy keeps its files, and a read gives the diff
+
+- id: serve-our-fine-tuned-adapter
+  kind: explain
+  question: >-
+    We fine-tuned a LoRA adapter for a model we run. How do we serve it without making the adapter
+    public, and how do we roll out the next version later without a gap?
+  source: docs/guides/models-and-deployments/private-fine-tuned-models.md
+  facts: serve_our_fine_tuned_adapter
+
+- id: can-it-download-before-deploy
+  kind: explore
+  question: >-
+    Our adapter for {model} is in a private Hugging Face repository. Can node {node} download
+    everything the new profile needs, before I deploy it?
+  source: docs/guides/models-and-deployments/private-fine-tuned-models.md
+  todo: >-
+    needs a read that resolves each weights entry against its provider with the stored token
+    (repository, commit, files) and each image digest; deploy_profiles_check does not. Start:
+    profile pins a private repository the token cannot read. Check: answer: no; names the
+    repository and the provider's refusal

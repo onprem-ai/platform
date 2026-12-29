@@ -5,7 +5,7 @@ import { mount } from '@vue/test-utils'
 // timers running past the test. The chart's own drawing is not what these tests read.
 vi.mock('@unovis/vue', () => ({
   VisXYContainer: { template: '<div><slot /></div>' },
-  VisLine: { template: '<div />' },
+  VisLine: { name: 'VisLine', props: ['y'], template: '<div />' },
   VisStackedBar: { template: '<div />' },
 }))
 import GpuUsageChart from './GpuUsageChart.vue'
@@ -69,6 +69,24 @@ describe('GpuUsageChart', () => {
     const wrapper = mountChart()
     expect(wrapper.get('[data-testid="gpu-chart-node-1-value-GPU-a"]').text()).toBe('GPU 0 41 °C')
     expect(wrapper.text()).toContain('GPU 0 temperature')
+  })
+
+  it('keeps the same line accessors across snapshots and follows GPU order changes', async () => {
+    const wrapper = mountChart()
+    const accessors = () => wrapper.getComponent({ name: 'VisLine' }).props('y') as
+      Array<(point: { valuesByGpu: Record<string, number> }) => number | undefined>
+    const first = accessors()
+    const updated = { ...gpus[0], temperature_celsius: [{ timestamp: 1900, value: 48 }] }
+    await wrapper.setProps({ gpus: [updated] })
+    expect(wrapper.text()).toContain('GPU 0 48 °C')
+    expect(accessors()).toBe(first)
+
+    const other = { ...updated, gpu_uuid: 'GPU-b', gpu_label: 'GPU 1' }
+    const point = { valuesByGpu: { 'GPU-a': 48, 'GPU-b': 55 } }
+    await wrapper.setProps({ gpus: [updated, other] })
+    expect(accessors().map(read => read(point))).toEqual([48, 55])
+    await wrapper.setProps({ gpus: [other, updated] })
+    expect(accessors().map(read => read(point))).toEqual([55, 48])
   })
 
   it('offers every GPU measure and draws the one picked, for every chart on the page', async () => {

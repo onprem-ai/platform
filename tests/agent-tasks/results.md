@@ -33,7 +33,7 @@ Not optimized yet, the least right answers first, then the most tokens.
 
 | Task | Kind | Group | Right | Calls | Refused | Tokens | Known defect |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `lost-gateway-key-secret` | explain | access | not measured | 0 | 0 | 0 |  |
+| `gateway-key-for-a-test` | explain | access | not measured | 0 | 0 | 0 |  |
 | `container-cpu-held-back` | explore | deployments | not measured | 0 | 0 | 0 |  |
 | `can-it-measure-containers` | explain | deployments | not measured | 0 | 0 | 0 |  |
 | `serve-our-fine-tuned-adapter` | explain | deployments | not measured | 0 | 0 | 0 |  |

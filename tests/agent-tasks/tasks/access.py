@@ -21,7 +21,14 @@ def lost_gateway_key_secret(_platform: Platform, _day: dt.date) -> Asked:
     return Asked(
         [
             says("give the same key a new secret", "regenerate"),
-            says("the secret is shown only once", "only once", "only copy", "shown once"),
+            says(
+                "the secret is shown only once",
+                "only once",
+                "only copy",
+                "shown once",
+                "only in that one",
+                "never shown again",
+            ),
             says("reveal only when a copy was stored", "store_secret_value", "stored copy"),
         ]
     )

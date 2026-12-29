@@ -11,8 +11,8 @@ How to read the figures: each is the median of a few runs, usually two, so a sma
 | Kind | Tasks | Can run | Of these, steps only | Optimized | Right |
 | --- | --- | --- | --- | --- | --- |
 | **act**: change something, and leave it as the operator wants it | 76 | 15 | 4 | 6 | 98 of 101 |
-| **explore**: find something out on the live platform | 82 | 25 | 0 | 18 | 119 of 120 |
-| **explain**: know how the platform works, the same on every installation | 37 | 5 | 0 | 0 | not measured |
+| **explore**: find something out on the live platform | 82 | 25 | 0 | 18 | 124 of 127 |
+| **explain**: know how the platform works, the same on every installation | 37 | 5 | 0 | 0 | 3 of 4 |
 
 Steps only: the agent names the steps and a script checks those. Nothing is changed, so it is no proof yet that an agent can do the task. On machines of their own, the agent really changes them: `free-disk-space`, `new-version-without-a-gap`, `models-fail-in-turn`, `right-reason-in-the-log`, `wrong-reason-in-the-log`, `errors-for-a-while`, `control-plane-new-ip-address`, `inference-node-new-ip-address`, `api-gateway-port-with-a-connected-node`, `admin-port`, `outbound-proxy-on-the-control-plane`, `outbound-proxy-on-an-inference-node`, `plain-http-port-of-the-api-gateway`, `add-an-inference-node`, `own-certificates`.
 
@@ -34,14 +34,13 @@ Not optimized yet, the least right answers first, then the most tokens.
 | Task | Kind | Group | Right | Calls | Refused | Tokens | Known defect |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `lost-gateway-key-secret` | explain | access | not measured | 0 | 0 | 0 |  |
-| `container-host-memory-now` | explore | deployments | not measured | 0 | 0 | 0 |  |
-| `container-host-memory-peak` | explore | deployments | not measured | 0 | 0 | 0 |  |
 | `container-cpu-held-back` | explore | deployments | not measured | 0 | 0 | 0 |  |
 | `can-it-measure-containers` | explain | deployments | not measured | 0 | 0 | 0 |  |
 | `serve-our-fine-tuned-adapter` | explain | deployments | not measured | 0 | 0 | 0 |  |
-| `new-adapter-version-all-gpus-busy` | explain | deployments | not measured | 0 | 0 | 0 |  |
 | `compare-two-services-same-name` | explain | deployments | not measured | 0 | 0 | 0 |  |
 | `models-fail-in-turn` | explore | failures | not measured | 0 | 0 | 0 |  |
+| `container-host-memory-peak` | explore | deployments | 1 of 3 | 28 | 3 | 279,239 |  |
+| `new-adapter-version-all-gpus-busy` | explain | deployments | 3 of 4 | 26 | 7 | 346,170 |  |
 | `connection-losses-of-a-day` | explore | failures | 5 of 6 | 20 | 3 | 310,942 | [issue 208](https://github.com/onprem-ai/platform/issues/208) |
 | `no-more-browser-warning` | act | network | 7 of 8 | 16 | 2 | 229,901 |  |
 | `outbound-proxy-on-the-control-plane` | act | network | 7 of 7 | 69 | 4 | 1,489,023 |  |
@@ -53,6 +52,7 @@ Not optimized yet, the least right answers first, then the most tokens.
 | `model-in-litellm` | act | integrations | 6 of 6 | 24 | 2 | 254,937 |  |
 | `new-model-from-hugging-face` | act | deployments | 6 of 6 | 19 | 3 | 244,038 |  |
 | `right-reason-in-the-log` | explore | failures | 4 of 4 | 17 | 4 | 232,066 |  |
+| `container-host-memory-now` | explore | deployments | 4 of 4 | 17 | 4 | 211,142 |  |
 | `sign-in-with-keycloak` | act | access | 6 of 6 | 13 | 5 | 182,081 |  |
 
 Calls, refused calls and tokens are sums over the agents.
@@ -321,12 +321,18 @@ Not measured before the change with this question.
 | `new-model-from-hugging-face` | claude-sonnet-5-6 | 2 of 2 | 0 | 8 | 0 | 58,256 | 91,141 | 16 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
 | `new-model-from-hugging-face` | qwen4-35b-a3b | 2 of 2 | 0 | 8 | 3 | 50,372 | 77,144 | 41 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
 | `free-disk-space` | qwen4-35b-a3b | 2 of 2 | 0 | 20 | 5 | 34,216 | 261,448 | 50 | 5.10.9, test build of test/agent-tasks-models | 2026-12-27 |
+| `container-host-memory-now` | claude-haiku-5-5 | 2 of 2 | 0 | 9 | 1 | 25,137 | 126,058 | 13 | 5.10.9 (development), 5502361 | 2026-12-29 |
+| `container-host-memory-now` | qwen4-35b-a3b | 2 of 2 | 0 | 8 | 3 | 23,810 | 85,084 | 21 | 5.10.9 (development), 5502361 | 2026-12-29 |
+| `container-host-memory-peak` | claude-haiku-5-5 | 1 of 2 | 1 | 9 | 0 | 29,468 | 140,383 | 18 | 5.10.9 (development), 5502361 | 2026-12-29 |
+| `container-host-memory-peak` | qwen4-35b-a3b | 0 of 1 | 1 | 19 | 3 | 38,266 | 138,856 | 35 | 5.10.9 (development), 5502361 | 2026-12-29 |
 | `running-as-in-the-catalog` | claude-haiku-5-5 | 2 of 2 | 0 | 6 | 0 | 12,758 | 80,210 | 10 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `running-as-in-the-catalog` | claude-sonnet-5-6 | 2 of 2 | 0 | 2 | 0 | 7,727 | 35,688 | 6 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `running-as-in-the-catalog` | qwen4-35b-a3b | 2 of 2 | 0 | 6 | 3 | 15,646 | 56,026 | 13 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `edits-of-a-deploy` | claude-haiku-5-5 | 2 of 2 | 0 | 8 | 1 | 27,022 | 143,381 | 16 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `edits-of-a-deploy` | claude-sonnet-5-6 | 2 of 2 | 0 | 6 | 0 | 20,041 | 86,078 | 9 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `edits-of-a-deploy` | qwen4-35b-a3b | 2 of 2 | 0 | 24 | 3 | 108,098 | 496,727 | 118 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
+| `new-adapter-version-all-gpus-busy` | claude-haiku-5-5 | 2 of 2 | 0 | 6 | 2 | 20,144 | 92,120 | 14 | 5.10.9 (development), 5502361 | 2026-12-29 |
+| `new-adapter-version-all-gpus-busy` | qwen4-35b-a3b | 1 of 2 | 0 | 20 | 5 | 79,732 | 254,050 | 110 | 5.10.9 (development), 5502361 | 2026-12-29 |
 | `new-version-without-a-gap` | qwen4-35b-a3b | 2 of 2 | 0 | 36 | 7 | 112,008 | 747,605 | 84 | 5.10.9, test build of test/agent-tasks-models | 2026-12-27 |
 | `failed-replicas-of-a-day` | claude-haiku-5-5 | 2 of 2 | 0 | 7 | 0 | 39,421 | 124,848 | 18 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `failed-replicas-of-a-day` | claude-sonnet-5-6 | 2 of 2 | 0 | 10 | 0 | 44,743 | 212,554 | 20 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |

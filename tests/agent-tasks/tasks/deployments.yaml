@@ -268,8 +268,8 @@
 - id: new-adapter-version-all-gpus-busy
   kind: explain
   question: >-
-    We trained a new version of the adapter that {model} serves. Every GPU is in use. How do we
-    switch to it, and what happens to the requests in the meantime?
+    We trained a new version of the LoRA adapter our fine-tuned model serves. Every GPU is in use.
+    How do we switch to it, and what happens to the requests in the meantime?
   source: docs/guides/models-and-deployments/private-fine-tuned-models.md
   facts: new_adapter_version_all_gpus_busy
 

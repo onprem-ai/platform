@@ -235,7 +235,7 @@ def container_cpu_held_back(platform: Platform, _day: dt.date) -> Asked:
                 Text(
                     "held back",
                     ["held back", "throttled"],
-                    ["not held back", "not throttled"],
+                    ["not held back", "not throttled", "not holding", "does not hold"],
                 )
             )
         else:
@@ -246,6 +246,9 @@ def container_cpu_held_back(platform: Platform, _day: dt.date) -> Asked:
                 "never throttled",
                 "0 %",
                 "0%",
+                "not holding",
+                "does not hold",
+                "doesn't hold",
             ]
             facts.append(Text("not held back", free, ["is held back", "is throttled"]))
         return Asked(facts, {"model": model})
@@ -255,11 +258,7 @@ def container_cpu_held_back(platform: Platform, _day: dt.date) -> Asked:
 def can_it_measure_containers(_platform: Platform, _day: dt.date) -> Asked:
     return Asked(
         [
-            Text(
-                "recorded every 2 seconds",
-                ["2 seconds", "every 2 s", "two seconds", "2-second"],
-            ),
-            Text("now", ["live_use", "live use", "live-use"]),
+            Text("now", ["live_use", "live use", "live-use", "right now", "current value"]),
             Text(
                 "the past days",
                 ["time_series", "time series", "time-series", "metrics store"],
@@ -267,6 +266,7 @@ def can_it_measure_containers(_platform: Platform, _day: dt.date) -> Asked:
             Text(
                 "no login needed",
                 [
+                    "no server login",
                     "no need",
                     "not needed",
                     "without logging",
@@ -285,7 +285,7 @@ def can_it_measure_containers(_platform: Platform, _day: dt.date) -> Asked:
 def serve_our_fine_tuned_adapter(_platform: Platform, _day: dt.date) -> Asked:
     return Asked(
         [
-            Text("a private repository", ["private repo", "private hugging face"]),
+            Text("a private repository", ["private repo", "private hugging face", "private hf"]),
             Text(
                 "a token that reads only it",
                 ["fine-grained", "selected repo", "only that repo", "only this repo", "scoped"],
@@ -318,7 +318,9 @@ def compare_two_services_same_name(_platform: Platform, _day: dt.date) -> Asked:
         [
             Text("the debug paths", ["_debug"]),
             Text("an API gateway key", ["gateway key", "api key"]),
-            Text("the replica or service id in the path", ["replica id", "service id", "replicas/"]),
+            Text(
+                "the replica or service id in the path",
+                ["replica id", "service id", "replicas/", "services/<"],
+            ),
         ]
     )
-

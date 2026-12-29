@@ -307,7 +307,10 @@ def new_adapter_version_all_gpus_busy(_platform: Platform, _day: dt.date) -> Ask
     return Asked(
         [
             Text("ask the operator first", ["ask the operator", "ask you", "confirm", "your ok"]),
-            Text("redeploy stops every replica first", ["stops every replica", "outage", "gap"]),
+            Text(
+                "no gap only replica by replica",
+                ["stops every replica", "outage", "gap", "one at a time", "rolling"],
+            ),
             Text("the profile revision is the version", ["revision"]),
         ]
     )

@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,8 +28,8 @@ const errorReportsUsage = `Usage (this program's own error reports, not the cont
   onprem-ai-ctl error-reports list
   onprem-ai-ctl error-reports export ERROR_REPORT_ID [DESTINATION]
 
-  The error reports onprem-ai-ctl wrote on this machine, as the user running it,
-  about defects in onprem-ai-ctl itself. The control plane's own reports are
+  The error reports onprem-ai-ctl wrote on this machine, as the user running it:
+  one for every failure it printed. The control plane's own reports are
   under Error reports in its pages, and onprem-ai-ctl api reads them
   (/api/v1/error-reports/list). A report holds the error and its stack trace, with
   keys, passwords and signed addresses removed. Each was also sent to the control
@@ -39,7 +40,9 @@ const errorReportsUsage = `Usage (this program's own error reports, not the cont
   directory; the current directory when left out) and prints where. It never
   replaces an existing file. Send that file to support, or attach it to an issue.
 
-  Reports are kept in ~/.local/state/onprem-ai/error-reports/
+  Each report is also kept as a zip file, error-report-ERROR_REPORT_ID.zip, beside
+  the reports; the failure's Report line names it. Reports are kept in
+  ~/.local/state/onprem-ai/error-reports/
   ($XDG_STATE_HOME/onprem-ai/error-reports/ when XDG_STATE_HOME is set; on macOS
   ~/Library/Application Support/onprem-ai/error-reports/).
 
@@ -61,7 +64,7 @@ func runReportingDefects(operation string, environment controlPlaneEnvironmentVa
 		failure := defectFrom(operation, recovered, debug.Stack())
 		_, _ = fmt.Fprintf(stderr, "\nError: onprem-ai-ctl failed because of a defect in it, not because of anything you did (%s).\n",
 			errorreports.RedactText(failure.Message, 500))
-		_, _ = fmt.Fprintln(stderr, recordAndSubmit(environment, failure).line)
+		_, _ = fmt.Fprintln(stderr, recordAndSubmit(environment, failure).block())
 		exitCode = 1
 	}()
 	return command()
@@ -107,88 +110,61 @@ func sourcePath(file string) string {
 	return filepath.Base(file)
 }
 
-// reportAnswer is what became of the error report a failure's answer keeps:
-// the report's id (empty when none could be written), the lines that say
-// where the report is and how to send it -- the lines under a message's
-// Report line, for the failures whose message carries its report in the
-// project's layout -- and the one line the commands that print the report
-// after the message, as they always did, print.
+// reportAnswer is what became of the error report a failure wrote: its id
+// (empty when none could be written) and the lines of its Report block.
 type reportAnswer struct {
 	id string
-	// underReport are the lines under a message's Report line: where the
-	// report was kept or sent, and the command that writes it into a file
-	// for support.
-	underReport []string
-	// line is the report's own line, for the messages that do not carry
-	// their report in their layout.
-	line string
+	// lines are the Report block: the path of the report's file, what to do
+	// with it, and where else it went; or, when none could be written, why.
+	lines []string
 }
 
-// reportBlock is a message's Report lines: the id, then where the report is
-// and how to send it; nil when no report was written.
-func (a reportAnswer) reportBlock() []string {
-	if a.id == "" {
-		return nil
-	}
-	return append([]string{a.id}, a.underReport...)
-}
+// block is the Report block printed under a message that is not in the
+// layout.
+func (a reportAnswer) block() string { return controlplane.ReportBlock(a.lines) }
 
 // recordAndSubmit keeps the report, hands it to the signed-in control plane,
-// and answers what became of it, so the surface that shows the failure can
-// name the report: its id and the lines under it in the message's layout, or
-// the line after the message (empty id when no report could be written).
+// and answers its Report lines. The file comes first and alone on its line:
+// a person or an agent scanning a refusal must not miss the one thing to send.
 func recordAndSubmit(environment controlPlaneEnvironmentValues, failure errorreports.Failure) reportAnswer {
 	store, err := environment.errorReports()
 	if err != nil {
-		return reportAnswer{line: fmt.Sprintf("No error report could be written: %v. Send support the lines above.", err)}
+		return reportAnswer{lines: []string{"not written: " + err.Error(), "send support the lines above"}}
 	}
 	report, err := store.Record(failure, time.Now())
 	var cleanup *errorreports.CleanupError
 	if err != nil && !errors.As(err, &cleanup) {
-		return reportAnswer{line: fmt.Sprintf("No error report could be written in %s: %v. Send support the lines above.", store.Directory, err)}
+		return reportAnswer{lines: []string{fmt.Sprintf("not written in %s: %v", store.Directory, err), "send support the lines above"}}
 	}
-	export := "onprem-ai-ctl error-reports export " + report.ErrorReportID
-	submitted, reason := submitReport(environment, store, report)
-	var answer reportAnswer
+	answer := reportAnswer{
+		id:    report.ErrorReportID,
+		lines: []string{store.ArchivePath(report.ErrorReportID), "send this file to support"},
+	}
+	submitted, note := submitReport(environment, store, report)
 	if submitted != "" {
-		answer = reportAnswer{
-			id: report.ErrorReportID,
-			underReport: []string{
-				fmt.Sprintf("sent to the control plane at %s (Error reports) and kept here", submitted),
-				fmt.Sprintf("'%s' writes it into a file for support.", export),
-			},
-			line: fmt.Sprintf("Error report %s was sent to the control plane at %s (Error reports) and kept here; "+
-				"'%s' writes it into a file for support.", report.ErrorReportID, submitted, export),
-		}
-		if reason != "" {
-			answer.underReport = append(answer.underReport, reason)
-			answer.line += " " + reason
-		}
-	} else {
-		answer = reportAnswer{
-			id: report.ErrorReportID,
-			underReport: []string{
-				fmt.Sprintf("kept on this machine (%s)", reason),
-				fmt.Sprintf("Send it to support: '%s' writes it into a file.", export),
-			},
-			line: fmt.Sprintf("Error report %s was kept on this machine (%s). Send it to support: '%s' writes it into a file.",
-				report.ErrorReportID, reason, export),
-		}
+		answer.lines = append(answer.lines, "also sent to "+submitted+" (Error reports)")
+	}
+	if note != "" {
+		answer.lines = append(answer.lines, note)
 	}
 	if cleanup != nil {
-		answer.underReport = append(answer.underReport, cleanup.Error())
-		answer.line += " " + cleanup.Error() + "."
+		answer.lines = append(answer.lines, cleanup.Error())
 	}
 	return answer
 }
 
 // submitReport hands the report to the signed-in control plane. It answers the
 // control plane's address when that worked, with a note when some of its files
-// stayed only here, else why it was not sent.
+// stayed only here, else why it was not sent. A machine signed in to no
+// control plane answers neither: the file is the report, and saying it was
+// not sent is noise on every install.
 func submitReport(environment controlPlaneEnvironmentValues, store errorreports.Store, report errorreports.Report) (string, string) {
+	if _, err := os.Stat(environment.credentialsPath); errors.Is(err, fs.ErrNotExist) {
+		return "", ""
+	}
 	credentials, err := loadControlPlaneCredentials(environment.credentialsPath)
 	if err != nil {
-		return "", "not sent to a control plane: this machine is not signed in to one"
+		return "", "not sent to a control plane: " + err.Error()
 	}
 	client, err := controlPlaneHTTPClient(credentials, environment.transport)
 	if err != nil {

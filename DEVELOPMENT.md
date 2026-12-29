@@ -353,7 +353,11 @@ The rules are in AGENTS.md (error classification); this is how to apply them.
   - `Fix:` gives numbered steps: one action or one exact command per step, with the
     exact path, flag, command or UI location ("Configuration → Security →
     Certificates"), never a paraphrase.
-  - `Report:` gives the error report id, when a report was written.
+  - `Report:` names the error report the failure wrote. In the UI it is the report's
+    id, a link that opens it. On a command line it is the path of the report's file,
+    alone on its line, with `send this file to support` under it: the person or
+    agent at the terminal has no page to open, and the one thing to send must not be
+    missed.
   - `Cause:` and `Fix:` are always present. No prose paragraph, no "please", no
     sentence the operator must read twice.
   - The CLI prints the lines as they are. The UI keeps the line breaks

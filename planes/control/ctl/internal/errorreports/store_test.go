@@ -1,6 +1,8 @@
 package errorreports
 
 import (
+	"archive/zip"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -203,5 +205,46 @@ func TestAReportNamesTheFilesOverItsLimit(t *testing.T) {
 	}
 	if len(report.PackageFiles) != MaximumFiles+2 {
 		t.Errorf("the stack trace, %d files and the left-out list: got %d", MaximumFiles, len(report.PackageFiles))
+	}
+}
+
+// The archive a message names holds the package as it is: a repeat counted
+// into the report rewrites it, and an expected refusal keeps its own code.
+func TestTheArchiveFollowsThePackage(t *testing.T) {
+	store := Store{Directory: t.TempDir()}
+	failure := Failure{Domain: "control-plane-install", Operation: "onprem-ai-ctl install", Code: "semanage-missing",
+		ExceptionClassName: "semanage-missing", Message: "semanage is not installed", StackTrace: "install failed"}
+	now := time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)
+	report, err := store.Record(failure, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Record(failure, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.OpenReader(store.ArchivePath(report.ErrorReportID))
+	if err != nil {
+		t.Fatalf("the archive was not written: %v", err)
+	}
+	defer func() { _ = archive.Close() }()
+	var manifest Report
+	for _, file := range archive.File {
+		if file.Name != manifestFile {
+			continue
+		}
+		reader, err := file.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.NewDecoder(reader).Decode(&manifest); err != nil {
+			t.Fatal(err)
+		}
+		_ = reader.Close()
+	}
+	if manifest.OccurrenceCount != 2 || manifest.Error.Code != "semanage-missing" {
+		t.Errorf("the archive's manifest says %d occurrences with code %q, want 2 and semanage-missing", manifest.OccurrenceCount, manifest.Error.Code)
+	}
+	if kept, err := store.List(); err != nil || len(kept) != 1 {
+		t.Errorf("the archive beside the reports is not listed as a report: %d (%v)", len(kept), err)
 	}
 }

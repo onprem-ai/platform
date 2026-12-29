@@ -207,7 +207,7 @@ func (s settingsStart) settingsDoNotWork(startErr error) *Failure {
 	if len(causes) == 0 {
 		causes = strings.Split(errorreports.RedactText(strings.TrimSpace(startErr.Error()), 500), "\n")
 	}
-	failure := ExpectedAndReportedLayout("control-plane-not-healthy", OperatorMessage{
+	failure := ExpectedLayout("control-plane-not-healthy", OperatorMessage{
 		What:  what,
 		Cause: causes,
 		Fix:   fix,

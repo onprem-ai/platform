@@ -317,7 +317,7 @@ func NewInstallRefusal(err error) error {
 // configFileNotAppliedAtStart is the message of a start that a config file
 // with a mistake did not stop.
 func configFileNotAppliedAtStart(refusal *ConfigFileError) error {
-	return ExpectedAndReported("config-file-invalid", configFileMessage(
+	return Expected("config-file-invalid", configFileMessage(
 		fmt.Sprintf("The control plane runs with the settings it had before: the config file %s has a mistake and was not applied.", refusal.Path), refusal))
 }
 

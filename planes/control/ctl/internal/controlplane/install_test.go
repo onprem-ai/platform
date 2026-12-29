@@ -643,7 +643,7 @@ func TestAnInstallWhoseImagesCannotBeDownloadedChangesNothing(t *testing.T) {
 	_, err := installer.Install(context.Background(), InstallOptions{Release: "4.5.0", ManifestSHA256: first})
 
 	var failure *Failure
-	if !errors.As(err, &failure) || failure.Code != "images-not-downloaded" || !failure.IsExpected || !failure.AlsoReported {
+	if !errors.As(err, &failure) || failure.Code != "images-not-downloaded" || !failure.IsExpected {
 		t.Fatalf("want the expected, reported images-not-downloaded, got %v", err)
 	}
 	if !strings.HasPrefix(failure.Message, "Could not download the images of 4.5.0 from r.\nCause:   ___probe___ the registry did not answer\n") ||
@@ -745,7 +745,7 @@ func TestTheInstallProvesANewProxyBeforeItWritesAnything(t *testing.T) {
 		OutboundProxy: proxyForInstall(t, "http://___probe___user:___probe___password@"+unreachable, "")})
 
 	var failure *Failure
-	if !errors.As(err, &failure) || !failure.IsExpected || !failure.AlsoReported || failure.Code != "outbound-proxy-unreachable" {
+	if !errors.As(err, &failure) || !failure.IsExpected || failure.Code != "outbound-proxy-unreachable" {
 		t.Fatalf("want the expected, reported refusal outbound-proxy-unreachable, got %v", err)
 	}
 	if strings.Contains(failure.Message, "___probe___password") {

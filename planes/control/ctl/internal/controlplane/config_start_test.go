@@ -372,7 +372,7 @@ func TestSettingsThatDoNotWorkAreRefusedWithTheServicesOwnReason(t *testing.T) {
 	machine.withConfigFile(t, operator.Layout, "ADMIN_HTTPS_PORT=9443\nLOGIN_METHODS=oidc\n")
 	_, err := operator.Apply(context.Background())
 	var failure *Failure
-	if !errors.As(err, &failure) || failure.Code != "control-plane-not-healthy" || !failure.AlsoReported || len(failure.Diagnostics) != 2 || failure.Layout() == nil {
+	if !errors.As(err, &failure) || failure.Code != "control-plane-not-healthy" || len(failure.Diagnostics) != 2 || failure.Layout() == nil {
 		t.Fatalf("got %#v", err)
 	}
 	want := `The settings in /etc/onprem-ai/control-plane/config.env were not applied: the control plane did not become healthy with them. It runs with the settings it had before.

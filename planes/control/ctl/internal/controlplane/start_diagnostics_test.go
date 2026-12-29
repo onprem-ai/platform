@@ -41,7 +41,7 @@ func TestAnInstallThatDoesNotBecomeHealthyReportsWhatTheServicesSaid(t *testing.
 	_, err := installer.Install(context.Background(), InstallOptions{Release: "4.5.0", ManifestSHA256: sha})
 
 	var failure *Failure
-	if !errors.As(err, &failure) || failure.Code != "control-plane-not-healthy" || !failure.IsExpected || !failure.AlsoReported {
+	if !errors.As(err, &failure) || failure.Code != "control-plane-not-healthy" || !failure.IsExpected {
 		t.Fatalf("want the expected failure that also writes a report, got %#v", err)
 	}
 	if len(failure.Diagnostics) != 2 || failure.Diagnostics[1].Name != "service-api-gateway.log" {
@@ -54,7 +54,7 @@ func TestAnInstallThatDoesNotBecomeHealthyReportsWhatTheServicesSaid(t *testing.
 // report says why it holds no service logs.
 func TestAStartThatFailsWithoutDiagnosticsStillWritesAReport(t *testing.T) {
 	failure := notHealthyFailure("not healthy", errors.New("___probe___ No such image"))
-	if !failure.AlsoReported || len(failure.Diagnostics) != 1 || failure.Diagnostics[0].Name != "services-not-read.txt" ||
+	if len(failure.Diagnostics) != 1 || failure.Diagnostics[0].Name != "services-not-read.txt" ||
 		!strings.Contains(failure.Diagnostics[0].Text, "___probe___ No such image") {
 		t.Errorf("got %#v", failure)
 	}

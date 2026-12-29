@@ -146,13 +146,10 @@ func runDoctorCommand(ctx context.Context, args []string, environment controlPla
 			failed++
 		}
 	}
-	// The one request through the saved proxy failed with a failure that
-	// also keeps an error report for support: write it, and name its id on
-	// the check that failed, the way every command answers a failure that
-	// wrote one -- as the check's Report line, with the report's
-	// whereabouts and the command that writes it into a file as the lines
-	// under it, instead of a line after the findings. A report that could
-	// not be written keeps its line after the findings.
+	// The one request through the saved proxy failed: write its error
+	// report, and name its file on the check that failed, as the check's
+	// Report lines, the way every command answers a failure. A report that
+	// could not be written keeps its lines after the findings.
 	var reportLine string
 	if report.OutboundProxyFailure != nil {
 		var failure *controlplane.Failure
@@ -162,18 +159,18 @@ func runDoctorCommand(ctx context.Context, args []string, environment controlPla
 			if report.Checks[position].Name == controlplane.OutboundProxyCheckName {
 				report.Checks[position].Report = answer.id
 				if report.Checks[position].Message != nil {
-					report.Checks[position].Message.Report = answer.reportBlock()
+					report.Checks[position].Message.Report = answer.lines
 				}
 			}
 		}
 		if report.OutboundProxyCheck != nil {
 			report.OutboundProxyCheck.Report = answer.id
 			if report.OutboundProxyCheck.Message != nil {
-				report.OutboundProxyCheck.Message.Report = answer.reportBlock()
+				report.OutboundProxyCheck.Message.Report = answer.lines
 			}
 		}
 		if answer.id == "" {
-			reportLine = answer.line
+			reportLine = answer.block()
 		}
 	}
 	if *asJSON {

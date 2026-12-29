@@ -60,10 +60,17 @@ On an inference node, `ADDRESS` defaults to the control plane that the node is c
 | Command | What it does |
 |---|---|
 | `onprem-ai-ctl version` | The release version. `--build` also shows the exact build |
-| `onprem-ai-ctl error-reports list` | The error reports this program wrote about its own failures. They are not the control plane's error reports |
+| `onprem-ai-ctl error-reports list` | The error reports this program wrote about its failures. They are not the control plane's error reports |
 | `onprem-ai-ctl error-reports export ERROR_REPORT_ID [DESTINATION]` | Writes one of them into a file for support |
 
-When `onprem-ai-ctl` fails because of a defect in it, it writes an error report: the error and its stack trace, with keys, passwords and signed addresses removed. The error line names the report's id. When you are signed in, the report is also sent to that control plane and listed there under **Error reports**.
+Every failure `onprem-ai-ctl` prints writes an error report: the error and what the machine said, with keys, passwords and signed addresses removed. The failure's last lines name the report's file:
+
+```text
+Report:  /root/.local/state/onprem-ai/error-reports/error-report-<id>.zip
+         send this file to support
+```
+
+When you are signed in, the report is also sent to that control plane and listed there under **Error reports**.
 
 ## Exit codes
 

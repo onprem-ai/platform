@@ -276,7 +276,7 @@ func TestMachineCommandsRefuseWithoutRootAndChangeNothing(t *testing.T) {
 	}
 }
 
-func TestAnExpectedInstallFailureWritesNoErrorReport(t *testing.T) {
+func TestAnExpectedInstallFailureWritesAnErrorReportAndNamesItsFile(t *testing.T) {
 	server := distributionServing(t, "4.5.0")
 	environment, docker, _ := machineCommandEnvironment(t, server)
 	docker.Fail = func(operation string) error {
@@ -290,12 +290,14 @@ func TestAnExpectedInstallFailureWritesNoErrorReport(t *testing.T) {
 	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 1 {
 		t.Fatalf("exit %d", code)
 	}
-	if !strings.Contains(stderr.String(), "Cannot connect to the Docker daemon") || strings.Contains(stderr.String(), "rror report") {
-		t.Fatalf("an expected failure names docker's reason and writes no report:\n%s", stderr.String())
-	}
 	store, _ := environment.errorReports()
-	if kept, _ := store.List(); len(kept) != 0 {
-		t.Fatalf("an expected failure wrote %d report(s)", len(kept))
+	kept, _ := store.List()
+	if len(kept) != 1 {
+		t.Fatalf("an expected failure wrote %d report(s), want 1", len(kept))
+	}
+	if !strings.Contains(stderr.String(), "Cannot connect to the Docker daemon") ||
+		!strings.Contains(stderr.String(), "Report:  "+store.ArchivePath(kept[0].Report.ErrorReportID)+"\n") {
+		t.Fatalf("an expected failure names docker's reason and its report's file:\n%s", stderr.String())
 	}
 }
 
@@ -814,8 +816,8 @@ func TestAProxyVariableThatIsNotAProxyAddressIsRefusedBeforeAnythingRuns(t *test
 			if code != 1 || len(docker.Calls) != 0 {
 				t.Fatalf("exit %d, docker ran %v; want the refusal before anything runs", code, docker.Calls)
 			}
-			if assertPrintedMessageLayout(t, stderr.String()) {
-				t.Errorf("a refusal that writes no error report names one:\n%s", stderr.String())
+			if !assertPrintedMessageLayout(t, stderr.String()) {
+				t.Errorf("a refusal names no error report file:\n%s", stderr.String())
 			}
 			for _, want := range []string{"Error:", "The variable HTTPS_PROXY", scenario.want, "Nothing was changed.",
 				"Run the one-line installer again with HTTPS_PROXY=http://<host>:<port> before sh"} {
@@ -872,8 +874,8 @@ func TestASavedProxyThatIsNotAProxyAddressStopsInstallAndUpdate(t *testing.T) {
 			if code != 1 || len(docker.Calls) != 0 {
 				t.Fatalf("exit %d, docker ran %v; want the refusal before anything runs", code, docker.Calls)
 			}
-			if assertPrintedMessageLayout(t, stderr.String()) {
-				t.Errorf("a refusal that writes no error report names one:\n%s", stderr.String())
+			if !assertPrintedMessageLayout(t, stderr.String()) {
+				t.Errorf("a refusal names no error report file:\n%s", stderr.String())
 			}
 			for _, want := range []string{
 				"Error:",
@@ -1086,9 +1088,9 @@ func TestTheInstallProvesANewProxyBeforeItSavesIt(t *testing.T) {
 			if !strings.Contains(stdout.String(), "Testing the forward proxy http://") {
 				t.Errorf("the install does not say the one request it makes:\n%s", stdout.String())
 			}
-			// The failure keeps one error report, whose id is the message's
-			// Report line with the report's whereabouts under it; the
-			// password reaches neither the lines nor the report.
+			// The failure keeps one error report, whose file is the message's
+			// Report line with what to do with it under it; the password
+			// reaches neither the lines nor the report.
 			store, _ := environment.errorReports()
 			kept, _ := store.List()
 			if len(kept) != 1 {
@@ -1097,10 +1099,9 @@ func TestTheInstallProvesANewProxyBeforeItSavesIt(t *testing.T) {
 			if !assertPrintedMessageLayout(t, stderr.String()) {
 				t.Errorf("the written report is not named on the message's Report line:\n%s", stderr.String())
 			}
-			export := "onprem-ai-ctl error-reports export " + kept[0].Report.ErrorReportID
 			for _, want := range []string{
-				"Report:  " + kept[0].Report.ErrorReportID,
-				"'" + export + "' writes it into a file",
+				"Report:  " + store.ArchivePath(kept[0].Report.ErrorReportID) + "\n",
+				"         send this file to support",
 			} {
 				if !strings.Contains(stderr.String(), want) {
 					t.Errorf("the message's Report line lacks %q:\n%s", want, stderr.String())
@@ -1319,15 +1320,15 @@ func TestDoctorNamesTheErrorReportOfAProxyThatFailedTheRequest(t *testing.T) {
 		t.Fatalf("the failed request wrote %d reports, want one", len(kept))
 	}
 	// The check line keeps its format and says what failed on itself; the
-	// layout is under it, with the report's id as its Report line.
+	// layout is under it, with the report's file as its Report line.
 	for _, want := range []string{
 		"FAIL " + controlplane.OutboundProxyCheckName + ": The control plane could not reach its proxy server",
 		"\n     Cause:   ",
 		"\n     Fix:     1. ",
-		"\n     Report:  " + kept[0].Report.ErrorReportID,
+		"\n     Report:  " + store.ArchivePath(kept[0].Report.ErrorReportID) + "\n",
 	} {
 		if !strings.Contains(stdout.String(), want) {
-			t.Fatalf("the doctor's findings do not carry the refusal in the project's layout, with the report's id as its Report line; they lack %q:\n%s", want, stdout.String())
+			t.Fatalf("the doctor's findings do not carry the refusal in the project's layout, with the report's file as its Report line; they lack %q:\n%s", want, stdout.String())
 		}
 	}
 	trace, _ := store.StackTrace(kept[0].Report.ErrorReportID)
@@ -1663,8 +1664,8 @@ func TestAnOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T) {
 			if code != 1 || len(docker.Calls) != 0 {
 				t.Fatalf("exit %d, docker ran %v; want the refusal before anything runs\n%s", code, docker.Calls, stderr.String())
 			}
-			if assertPrintedMessageLayout(t, stderr.String()) {
-				t.Errorf("an expected refusal names an error report:\n%s", stderr.String())
+			if !assertPrintedMessageLayout(t, stderr.String()) {
+				t.Errorf("an expected refusal names no error report file:\n%s", stderr.String())
 			}
 			for _, want := range append(scenario.want, "Nothing was changed.", "run the install again without") {
 				if !strings.Contains(stderr.String(), want) {
@@ -1900,8 +1901,8 @@ func TestANewInstallRefusesAVariableThatCannotBeASetting(t *testing.T) {
 	if code != 1 || len(docker.Calls) != 0 {
 		t.Fatalf("exit %d, docker ran %v; want the refusal before anything runs", code, docker.Calls)
 	}
-	if assertPrintedMessageLayout(t, stderr.String()) {
-		t.Errorf("a refusal that writes no error report names one:\n%s", stderr.String())
+	if !assertPrintedMessageLayout(t, stderr.String()) {
+		t.Errorf("a refusal names no error report file:\n%s", stderr.String())
 	}
 	for _, want := range []string{"The settings of this install cannot be applied.", "API_HTTPS_PORT=https is not a port",
 		"Nothing was changed.", "Run the install again with the corrected options"} {

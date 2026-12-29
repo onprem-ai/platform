@@ -40,9 +40,8 @@ func TestOperatorMessageRenderLaysTheMessageOutInKeywordLines(t *testing.T) {
 					"Run sudo onprem-ai-ctl install again",
 				},
 				Report: []string{
-					"er-7f3a21",
-					"kept on this machine (not sent to a control plane: this machine is not signed in to one)",
-					"'onprem-ai-ctl error-reports export er-7f3a21' writes it into a file for support.",
+					"/root/.local/state/onprem-ai/error-reports/error-report-er-7f3a21.zip",
+					"send this file to support",
 				},
 			},
 			"The control plane could not reach its proxy server at http://[REDACTED]@10.0.0.9:3128 on the way to get.onprem.ai.\n" +
@@ -50,9 +49,8 @@ func TestOperatorMessageRenderLaysTheMessageOutInKeywordLines(t *testing.T) {
 				"         Nothing was changed and nothing was saved.\n" +
 				"Fix:     1. Check that the setting HTTPS_PROXY names the proxy this network uses and that the proxy is running\n" +
 				"         2. Run sudo onprem-ai-ctl install again\n" +
-				"Report:  er-7f3a21\n" +
-				"         kept on this machine (not sent to a control plane: this machine is not signed in to one)\n" +
-				"         'onprem-ai-ctl error-reports export er-7f3a21' writes it into a file for support.",
+				"Report:  /root/.local/state/onprem-ai/error-reports/error-report-er-7f3a21.zip\n" +
+				"         send this file to support",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

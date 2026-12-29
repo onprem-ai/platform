@@ -272,7 +272,7 @@ func TestTheFailedImageDownloadAnswersItsClassInCauseAndFixLines(t *testing.T) {
 			_, err := installer.Install(context.Background(), options)
 
 			var failure *Failure
-			if !errors.As(err, &failure) || failure.Code != "images-not-downloaded" || !failure.IsExpected || !failure.AlsoReported {
+			if !errors.As(err, &failure) || failure.Code != "images-not-downloaded" || !failure.IsExpected {
 				t.Fatalf("want the expected, reported images-not-downloaded, got %v", err)
 			}
 			message := failure.Message
@@ -476,7 +476,7 @@ func TestAFirstInstallThroughAProxyChecksTheEnginesOwnBeforeItDownloads(t *testi
 				return
 			}
 			var failure *Failure
-			if !errors.As(err, &failure) || failure.Code != "engine-has-no-proxy" || !failure.IsExpected || !failure.AlsoReported {
+			if !errors.As(err, &failure) || failure.Code != "engine-has-no-proxy" || !failure.IsExpected {
 				t.Fatalf("want the expected, reported engine-has-no-proxy, got %v", err)
 			}
 			engineProxyPasswordsAreAbsent(t, failure.Message)

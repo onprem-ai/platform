@@ -1,10 +1,12 @@
 // Package errorreports writes, keeps, hands over and submits the error reports
-// of onprem-ai-ctl's own defects.
+// of onprem-ai-ctl: of its own defects, and of every refusal a person sees.
 //
 // A report is a package directory with the same shape every plane writes: a
 // manifest.json (the contract's ErrorReport fields, lowerCamelCase, as the
-// protobuf JSON mapping spells them) and the files it lists. It is kept on the
-// machine that ran the command, in the person's own state directory, and,
+// protobuf JSON mapping spells them) and the files it lists, and beside it the
+// same package as one zip file, the file the message names for support. It is
+// kept on the machine that ran the command, in the person's own state
+// directory, and,
 // when the person is signed in to a control plane, handed to it
 // (POST /api/v1/error-reports/submit) so support finds it under Error reports
 // like every other report. The local copy stays either way: a person with no
@@ -92,10 +94,14 @@ type Report struct {
 	PackageFiles       []PackageFile     `json:"packageFiles"`
 }
 
-// Failure is one defect as the command line met it.
+// Failure is one failure as the command line met it: a defect, or a refusal
+// the operator resolves.
 type Failure struct {
-	Domain             string
-	Operation          string
+	Domain    string
+	Operation string
+	// Code is a refusal's own code (semanage-missing); empty for a defect,
+	// whose report carries UnexpectedExceptionCode.
+	Code               string
 	Message            string
 	ExceptionClassName string
 	SourceFile         string
@@ -208,7 +214,7 @@ func (s Store) Record(failure Failure, now time.Time) (Report, error) {
 		if found {
 			earlier.OccurrenceCount++
 			earlier.LastOccurredAt = now
-			if err := s.writeManifest(earlier); err != nil {
+			if err := s.savePackage(earlier); err != nil {
 				return Report{}, err
 			}
 			return earlier, nil
@@ -228,7 +234,7 @@ func (s Store) Record(failure Failure, now time.Time) (Report, error) {
 		Domain:          failure.Domain,
 		Operation:       failure.Operation,
 		Error: ErrorDetail{
-			Code:    UnexpectedExceptionCode,
+			Code:    reportCode(failure),
 			Message: RedactText(failure.Message, MessageLimit),
 			Context: map[string]string{
 				"program":          "onprem-ai-ctl",
@@ -274,7 +280,7 @@ func (s Store) Record(failure Failure, now time.Time) (Report, error) {
 	if err := s.noteLeftOut(&report, leftOut); err != nil {
 		return Report{}, err
 	}
-	if err := s.writeManifest(report); err != nil {
+	if err := s.savePackage(report); err != nil {
 		return Report{}, err
 	}
 	if hasFurtherFiles(report) {
@@ -283,6 +289,15 @@ func (s Store) Record(failure Failure, now time.Time) (Report, error) {
 		}
 	}
 	return report, nil
+}
+
+// reportCode is the code the report's error carries: the refusal's own, or
+// UnexpectedExceptionCode for a defect.
+func reportCode(failure Failure) string {
+	if failure.Code != "" {
+		return failure.Code
+	}
+	return UnexpectedExceptionCode
 }
 
 // hasFurtherFiles says whether the package holds a file beyond its stack trace
@@ -330,7 +345,7 @@ func (s Store) removeOlderFurtherFiles() error {
 			problems = append(problems, err)
 			continue
 		}
-		if err := s.writeManifest(report); err != nil {
+		if err := s.savePackage(report); err != nil {
 			problems = append(problems, err)
 		}
 	}
@@ -468,12 +483,36 @@ func (s Store) packageDirectory(errorReportID string) string {
 	return filepath.Join(s.Directory, errorReportID, "package")
 }
 
-func (s Store) writeManifest(report Report) error {
+// savePackage writes the report's manifest, then its archive: every change of
+// a package goes through here, so the archive the person sends always holds
+// the package as it is.
+func (s Store) savePackage(report Report) error {
 	content, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return fmt.Errorf("could not render the manifest of error report %s: %w", report.ErrorReportID, err)
 	}
-	return writeFileAtomically(filepath.Join(s.packageDirectory(report.ErrorReportID), manifestFile), append(content, '\n'))
+	if err := writeFileAtomically(filepath.Join(s.packageDirectory(report.ErrorReportID), manifestFile), append(content, '\n')); err != nil {
+		return err
+	}
+	archive := s.ArchivePath(report.ErrorReportID)
+	temporary := archive + ".tmp"
+	if err := os.Remove(temporary); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("could not write %s: %w", archive, err)
+	}
+	if err := zipDirectory(s.packageDirectory(report.ErrorReportID), temporary); err != nil {
+		return fmt.Errorf("could not write %s: %w", archive, err)
+	}
+	if err := os.Rename(temporary, archive); err != nil {
+		return fmt.Errorf("could not write %s: %w", archive, errors.Join(err, os.Remove(temporary)))
+	}
+	return nil
+}
+
+// ArchivePath is the report's package as one zip file, the file a person
+// sends to support: in the store's own directory, beside the reports, so the
+// path a message names is short; rewritten with the package.
+func (s Store) ArchivePath(errorReportID string) string {
+	return filepath.Join(s.Directory, "error-report-"+errorReportID+".zip")
 }
 
 // recentSameFailure finds the report of the same failure (same operation,

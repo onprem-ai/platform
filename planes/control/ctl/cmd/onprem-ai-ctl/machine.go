@@ -1,10 +1,9 @@
 // The commands that act on this machine's control plane, as root: install,
 // update, uninstall, doctor and join-token (internal/controlplane does the
-// work). An expected failure prints its reason and next step, in the
-// project's message layout; one whose reason keeps an error report for
-// support names the report's id as its message's Report line, and an
-// unexpected one is a defect or a broken promise and writes an error report,
-// whose id the error line names.
+// work). Every failure writes an error report and names its file on its own
+// Report line: an expected one under its reason and next step, in the
+// project's message layout, an unexpected one (a defect or a broken promise)
+// under its reason.
 package main
 
 import (
@@ -75,55 +74,50 @@ func requireMachine(environment controlPlaneEnvironmentValues, command string, s
 	return true
 }
 
-// machineResult prints a machine command's failure in its class and answers
-// the exit code: an expected failure its message, and the error report too
-// when its reason keeps one for support (controlplane.ExpectedAndReported) --
-// a failure whose message is the project's layout carries the report's id as
-// its Report line, with the report's whereabouts and the command that writes
-// it into a file as the lines under it, instead of a line after the message;
-// an unexpected one its message and the error report it wrote.
+// machineResult writes the failure's error report, prints its message with
+// the report's file as its Report lines, and answers the exit code. An
+// expected failure prints the message that names the next step; an
+// unexpected one its reason, redacted.
 func machineResult(err error, operation string, environment controlPlaneEnvironmentValues, stderr io.Writer) int {
 	if err == nil {
 		return 0
 	}
 	var failure *controlplane.Failure
-	if errors.As(err, &failure) && failure.IsExpected {
-		if failure.AlsoReported {
-			// The report is written first, so the message can carry its id.
-			answer := recordAndSubmit(environment, reportedFailure(operation, err, failure))
-			if message := failure.Layout(); message != nil && answer.id != "" {
-				reported := *message
-				reported.Report = answer.reportBlock()
-				_, _ = fmt.Fprintf(stderr, "\nError: %s\n", reported.Render())
-				return 1
-			}
-			_, _ = fmt.Fprintf(stderr, "\nError: %s\n", failure.Message)
-			_, _ = fmt.Fprintln(stderr, answer.line)
-			return 1
-		}
-		_, _ = fmt.Fprintf(stderr, "\nError: %s\n", failure.Message)
-		return 1
+	errors.As(err, &failure)
+	// The report is written first, so the message can name its file.
+	answer := recordAndSubmit(environment, reportedFailure(operation, err, failure))
+	switch {
+	case failure != nil && failure.IsExpected && failure.Layout() != nil:
+		reported := *failure.Layout()
+		reported.Report = answer.lines
+		_, _ = fmt.Fprintf(stderr, "\nError: %s\n", reported.Render())
+	case failure != nil && failure.IsExpected:
+		_, _ = fmt.Fprintf(stderr, "\nError: %s\n%s\n", failure.Message, answer.block())
+	default:
+		_, _ = fmt.Fprintf(stderr, "\nError: %s\n%s\n", errorreports.RedactText(err.Error(), 1000), answer.block())
 	}
-	_, _ = fmt.Fprintf(stderr, "\nError: %s\n", errorreports.RedactText(err.Error(), 1000))
-	_, _ = fmt.Fprintln(stderr, recordAndSubmit(environment, reportedFailure(operation, err, failure)).line)
 	return 1
 }
 
 // reportedFailure is the error report of a machine command's failure: the
-// message the operator saw, the refusal's code, and the line of record that
-// carries the complete reason with its time.
+// message the operator saw, the refusal's code (none for a defect), and the
+// line of record that carries the complete reason with its time.
 func reportedFailure(operation string, err error, failure *controlplane.Failure) errorreports.Failure {
-	code := ""
+	exceptionClassName, code := "", ""
 	var files []errorreports.File
 	if failure != nil {
-		code = failure.Code
+		exceptionClassName = failure.Code
+		if failure.IsExpected {
+			code = failure.Code
+		}
 		files = reportFiles(failure.Diagnostics)
 	}
 	return errorreports.Failure{
 		Domain:             "control-plane-install",
 		Operation:          operation,
+		Code:               code,
 		Message:            err.Error(),
-		ExceptionClassName: code,
+		ExceptionClassName: exceptionClassName,
 		StackTrace:         fmt.Sprintf("%s failed at %s: %v", operation, time.Now().UTC().Format(time.RFC3339), err),
 		Files:              files,
 	}

@@ -181,9 +181,9 @@ func TestANewMachineIsRefusedWhenTheReleaseIsNotOneOfTheProgramsTwo(t *testing.T
 				t.Fatalf("exit %d, docker ran %v; want the refusal before anything runs\n%s", code, docker.Calls, stderr.String())
 			}
 			// An expected refusal: the message names the next step in the
-			// project's layout and writes no error report.
-			if assertPrintedMessageLayout(t, stderr.String()) {
-				t.Errorf("an expected refusal names an error report:\n%s", stderr.String())
+			// project's layout, and the file of its error report.
+			if !assertPrintedMessageLayout(t, stderr.String()) {
+				t.Errorf("an expected refusal names no error report file:\n%s", stderr.String())
 			}
 			for _, want := range append(scenario.want, "Nothing was changed.") {
 				if !strings.Contains(stderr.String(), want) {
@@ -274,8 +274,8 @@ func TestAProgramOfAnotherBuildRefusesTheRecordedRelease(t *testing.T) {
 			if code != 1 || len(docker.Calls) != 0 {
 				t.Fatalf("exit %d, docker ran %v: another build installed over %s", code, docker.Calls, recorded)
 			}
-			if assertPrintedMessageLayout(t, stderr.String()) {
-				t.Errorf("an expected refusal names an error report:\n%s", stderr.String())
+			if !assertPrintedMessageLayout(t, stderr.String()) {
+				t.Errorf("an expected refusal names no error report file:\n%s", stderr.String())
 			}
 			wantNames := "installs only release 4.5.0"
 			if programCandidate != "" {
@@ -348,8 +348,8 @@ func TestTheProgramOfAnotherVersionRefusesTheMachineAndNamesTheUpdate(t *testing
 	if code != 1 || len(docker.Calls) != 0 {
 		t.Fatalf("exit %d, docker ran %v: a 4.5.1 program installed over the data 4.5.0 wrote", code, docker.Calls)
 	}
-	if assertPrintedMessageLayout(t, stderr.String()) {
-		t.Errorf("an expected refusal names an error report:\n%s", stderr.String())
+	if !assertPrintedMessageLayout(t, stderr.String()) {
+		t.Errorf("an expected refusal names no error report file:\n%s", stderr.String())
 	}
 	for _, want := range []string{"written by release 4.5.0", "the program of version 4.5.1", "An install never changes the release",
 		"sudo onprem-ai-ctl update", "Nothing was changed."} {

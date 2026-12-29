@@ -8,23 +8,15 @@ import (
 )
 
 // Failure is a refusal with its operator wording. Expected failures are ones a
-// retry, a setting or a wait resolves: their message names the next step, and
-// most write no error report. One that also writes one (AlsoReported) keeps
-// what the machine itself saw beside the operator's next step, because a
-// person cannot tell from the message whether that step worked: the report of
-// a proxy the install refused to save holds what the proxy answered, word for
-// word. Unexpected ones are defects or broken promises (a release that does
-// not match its record): the program writes an error report for them, and the
-// message says to send it.
+// retry, a setting or a wait resolves: their message names the next step.
+// Unexpected ones are defects or broken promises (a release that does not
+// match its record). Both write an error report, and the message names its
+// file: the person who cannot get past a refusal sends that file, and support
+// sees what the machine saw.
 type Failure struct {
 	Code       string
 	Message    string
 	IsExpected bool
-	// AlsoReported marks an expected failure whose reason also becomes an
-	// error report: the message names the operator's next step, the report
-	// what the machine saw, so support can read the one when the other does
-	// not work.
-	AlsoReported bool
 	// layout is the message in the project's operator-message layout, set by
 	// the constructors that take one: the command that answers the failure
 	// and writes its error report re-renders the message with the report's
@@ -37,14 +29,13 @@ type Failure struct {
 }
 
 // notHealthyFailure is a start that did not become healthy: an expected
-// failure, whose message names the next step, that also writes an error
-// report, so that what each service said is kept even after its container is
-// replaced. A start the engine said nothing more about keeps a note in its
+// failure, whose message names the next step and whose error report keeps
+// what each service said even after its container is replaced. A start the engine said nothing more about keeps a note in its
 // report saying why it holds no service logs.
 func notHealthyFailure(message string, err error) *Failure {
 	return &Failure{
 		Code: "control-plane-not-healthy", Message: message, IsExpected: true,
-		AlsoReported: true, Diagnostics: notHealthyDiagnostics(err),
+		Diagnostics: notHealthyDiagnostics(err),
 	}
 }
 
@@ -88,23 +79,6 @@ func Expected(code, message string) *Failure {
 // message is built in the project's operator-message layout.
 func ExpectedLayout(code string, message OperatorMessage) *Failure {
 	return &Failure{Code: code, Message: message.Render(), IsExpected: true, layout: &message}
-}
-
-// ExpectedAndReported is a failure an operator action or a wait resolves whose
-// reason also becomes an error report: the message names the next step, the
-// report what the machine saw.
-func ExpectedAndReported(code, message string) *Failure {
-	return &Failure{Code: code, Message: message, IsExpected: true, AlsoReported: true}
-}
-
-// ExpectedAndReportedLayout is a failure an operator action or a wait resolves
-// whose reason also becomes an error report and whose message is built in the
-// project's operator-message layout: the command that answers it writes the
-// report first and puts its id into the message's Report line, with the
-// report's whereabouts and the command that writes it into a file as the
-// lines under it, instead of a line after the message.
-func ExpectedAndReportedLayout(code string, message OperatorMessage) *Failure {
-	return &Failure{Code: code, Message: message.Render(), IsExpected: true, AlsoReported: true, layout: &message}
 }
 
 // Unexpected is a failure nothing the operator does resolves.

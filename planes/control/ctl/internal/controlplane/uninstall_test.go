@@ -419,7 +419,7 @@ func TestDoctorAnswersAFailedRequestThroughTheSavedProxyWithTheInstallsMessage(t
 			}
 			var failure *Failure
 			if !errors.As(report.OutboundProxyFailure, &failure) || !failure.IsExpected ||
-				!failure.AlsoReported || failure.Code != scenario.code {
+				failure.Code != scenario.code {
 				t.Fatalf("want the request's expected, reported refusal %s, got %v", scenario.code, report.OutboundProxyFailure)
 			}
 			shown := request.Message.Render()

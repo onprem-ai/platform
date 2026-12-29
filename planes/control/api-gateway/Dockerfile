@@ -8,7 +8,7 @@
 # belong to root and are readable -- never writable -- by the gateway's user,
 # which writes nothing of its own.
 
-FROM python:3.12-alpine@sha256:1b668429b3511ab407d8e00648891631b0b1a4d7e15e3ca70f38ab5b91ad4ab4 AS build
+FROM python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc AS build
 
 COPY --from=ghcr.io/astral-sh/uv:0.11.19@sha256:b46b03ddfcfbf8f547af7e9eaefdf8a39c8cebcba7c98858d3162bd28cf536f6 /uv /bin/
 
@@ -68,7 +68,7 @@ RUN wget -q -O /tmp/llm-d.tar.gz "https://github.com/llm-d/llm-d-inference-sched
         -ldflags "-s -w -X github.com/llm-d/llm-d-router/version.CommitSHA=${LLM_D_COMMIT} -X github.com/llm-d/llm-d-router/version.BuildRef=${LLM_D_REF}" \
         -o /epp ./cmd/epp
 
-FROM python:3.12-alpine@sha256:1b668429b3511ab407d8e00648891631b0b1a4d7e15e3ca70f38ab5b91ad4ab4
+FROM python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc
 
 ENV PATH="/opt/venv/bin:$PATH"
 

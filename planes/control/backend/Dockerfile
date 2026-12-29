@@ -48,7 +48,7 @@ RUN wget -q -O /tmp/alertmanager.tar.gz "https://github.com/prometheus/alertmana
         -ldflags "-s -w -X github.com/prometheus/common/version.Version=${ALERTMANAGER_VERSION} -X github.com/prometheus/common/version.Revision=${ALERTMANAGER_COMMIT}" \
         -o /amtool ./cmd/amtool
 
-FROM python:3.12-alpine@sha256:1b668429b3511ab407d8e00648891631b0b1a4d7e15e3ca70f38ab5b91ad4ab4 AS build
+FROM python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc AS build
 
 COPY --from=ghcr.io/astral-sh/uv:0.11.19@sha256:b46b03ddfcfbf8f547af7e9eaefdf8a39c8cebcba7c98858d3162bd28cf536f6 /uv /bin/
 
@@ -93,7 +93,7 @@ RUN rm uv.lock \
     && find /workspace -type d -exec chmod 755 {} + \
     && find /workspace -type f -exec chmod 644 {} +
 
-FROM python:3.12-alpine@sha256:1b668429b3511ab407d8e00648891631b0b1a4d7e15e3ca70f38ab5b91ad4ab4
+FROM python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc
 
 ENV PATH="/opt/venv/bin:$PATH"
 

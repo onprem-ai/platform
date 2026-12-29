@@ -1,6 +1,6 @@
 # The control plane's update-sidecar (update_sidecar.py): standard library
 # only, so nothing is resolved at build time.
-FROM python:3.12-alpine@sha256:1b668429b3511ab407d8e00648891631b0b1a4d7e15e3ca70f38ab5b91ad4ab4
+FROM python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc
 # The operating system packages: Alpine 3.24, the base image's release. The base image
 # is pinned by digest, and no package is named with an exact version: Alpine's index
 # keeps only the newest build of each package, so an exact version stops installing on

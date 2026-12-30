@@ -3158,6 +3158,7 @@ func (c *Client) buildSnapshotMessage(inventory *platformv1.NodeHardwareInventor
 		ModelWeights:                observation.ModelWeights,
 		CachedFileSets:              observation.CachedFileSets,
 		ModelImages:                 observation.ModelImages,
+		DiskUse:                     observation.DiskUse,
 		Transfers:                   observation.Transfers,
 		InferenceServiceReplicas:    observation.Replicas,
 		Storage:                     observation.Storage,

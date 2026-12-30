@@ -35,6 +35,7 @@ import (
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/dcgm"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/deploymentplans"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/diagnostics"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/diskuse"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/domain"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/enginemetrics"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/engines"
@@ -1645,7 +1646,21 @@ func runNode(args []string) error {
 	// desired-state results. The observer also carries the vmagent
 	// reconciler's last apply failure onto the connection resource — the
 	// startup replay and the live desired-state reconcile below record it.
+	// What the container engine and the console logs hold on disk, measured
+	// every 10 minutes for the snapshot. A nil client stays a nil engine: a
+	// direct-process node measures its console logs only.
+	var diskUseEngine diskuse.Engine
+	if engineClient != nil {
+		diskUseEngine = engineClient
+	}
+	diskUseSampler := diskuse.New(diskuse.Dependencies{
+		Engine:              diskUseEngine,
+		ConsoleLogDirectory: consoleLogsDirectory,
+		DeviceOf:            containerinspect.DeviceOf,
+		Logger:              logger,
+	})
 	observer := &workloadObserver{
+		diskUse:         diskUseSampler,
 		maintenance:     maintenanceController,
 		modelWeights:    modelWeightReconciler,
 		modelImages:     modelImageReconciler,
@@ -1883,6 +1898,11 @@ func runNode(args []string) error {
 	go func() {
 		defer waitGroup.Done()
 		engineMetricsReader.Run(ctx)
+	}()
+	waitGroup.Add(1)
+	go func() {
+		defer waitGroup.Done()
+		diskUseSampler.Run(ctx)
 	}()
 
 	clientDone := make(chan error, 1)

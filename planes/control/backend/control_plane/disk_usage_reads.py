@@ -19,8 +19,8 @@ import asyncio
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -92,9 +92,18 @@ class DiskUseOfType(BaseModel):
         )
     )
     measured_at: datetime
-    error_message: str | None = Field(
-        description="Why it was not measured; its sizes are then 0 and left out of every total."
-    )
+
+
+class UnmeasuredTypes(BaseModel):
+    """Types one inference node or one control plane node could not measure, for one
+    reason; absent from every filesystem and total."""
+
+    model_config = _STRICT
+
+    types: list[DiskUsageType]
+    inference_node_id: uuid.UUID | None
+    control_plane_node_id: uuid.UUID | None
+    error_message: str
     error_report_id: str | None
 
 
@@ -145,6 +154,7 @@ class DiskUsageMachine(BaseModel):
     unmeasured_filesystems: list[UnmeasuredFilesystem] = Field(
         description="Filesystems that were not measured, with why; absent from filesystems."
     )
+    unmeasured_types: list[UnmeasuredTypes]
     size_bytes: int = Field(description="Every measured type together.")
     reclaimable_bytes: int
 
@@ -238,6 +248,10 @@ class _MachineParts:
         self.filesystems: dict[str, tuple[int, int, int, float]] = {}
         self.types: list[tuple[str | None, DiskUseOfType]] = []
         self.unmeasured: list[UnmeasuredFilesystem] = []
+        # (inference node, control plane node, error message, error report) -> types
+        self.failed: dict[
+            tuple[uuid.UUID | None, uuid.UUID | None, str, str | None], list[DiskUsageType]
+        ] = {}
 
 
 def _error_of(stored: dict | None) -> tuple[str | None, str | None]:
@@ -340,22 +354,10 @@ def machines_of(
                 "Not measured: a control plane node's disk is measured by its own "
                 "control-plane backend instance, and this answer came from another machine's."
             )
-            for type_name in (*ENGINE_TYPES, *STATE_VOLUME_TYPES.values()):
-                machine.types.append(
-                    (
-                        None,
-                        DiskUseOfType(
-                            type=type_name,
-                            inference_node_id=None,
-                            control_plane_node_id=control_plane_node.control_plane_node_id,
-                            size_bytes=0,
-                            reclaimable_bytes=0,
-                            measured_at=datetime.now(UTC),
-                            error_message=reason,
-                            error_report_id=None,
-                        ),
-                    )
-                )
+            machine.failed[(None, control_plane_node.control_plane_node_id, reason, None)] = [
+                *ENGINE_TYPES,
+                *STATE_VOLUME_TYPES.values(),
+            ]
             continue
         if this_measurement.filesystem_error_message is not None:
             machine.unmeasured.append(
@@ -383,6 +385,17 @@ def machines_of(
                     else 0.0,
                 )
         for measured in this_measurement.types:
+            if measured.error_message is not None:
+                machine.failed.setdefault(
+                    (
+                        None,
+                        control_plane_node.control_plane_node_id,
+                        measured.error_message,
+                        measured.error_report_id,
+                    ),
+                    [],
+                ).append(measured.type)
+                continue
             machine.types.append(
                 (
                     None,
@@ -393,8 +406,6 @@ def machines_of(
                         size_bytes=measured.size_bytes,
                         reclaimable_bytes=measured.reclaimable_bytes,
                         measured_at=measured.measured_at,
-                        error_message=measured.error_message,
-                        error_report_id=measured.error_report_id,
                     ),
                 )
             )
@@ -406,7 +417,7 @@ def machines_of(
         key: {
             each.type
             for _device, each in machine.types
-            if each.control_plane_node_id is not None and each.error_message is None and each.type in ENGINE_TYPES
+            if each.control_plane_node_id is not None and each.type in ENGINE_TYPES
         }
         for key, machine in parts.items()
     }
@@ -466,19 +477,21 @@ def machines_of(
                 # engine's filesystem, which the control plane node cannot see.
                 _place_on(machine, disk_use.type, disk_use.device)
                 continue
+            stored_type = _STORED_TYPE.validate_python(disk_use.type)
             message, report_id = _error_of(disk_use.error)
+            if message is not None:
+                machine.failed.setdefault((node_id, None, message, report_id), []).append(stored_type)
+                continue
             machine.types.append(
                 (
                     disk_use.device,
                     DiskUseOfType(
-                        type=_STORED_TYPE.validate_python(disk_use.type),
+                        type=stored_type,
                         inference_node_id=node_id,
                         control_plane_node_id=None,
                         size_bytes=disk_use.size_bytes,
                         reclaimable_bytes=disk_use.reclaimable_bytes,
                         measured_at=disk_use.measured_at,
-                        error_message=message,
-                        error_report_id=report_id,
                     ),
                 )
             )
@@ -511,8 +524,6 @@ def machines_of(
                             (each.observed_at for each in filesets),
                             default=node.latest_snapshot_at or node.first_seen_at,
                         ),
-                        error_message=None,
-                        error_report_id=None,
                     ),
                 )
             )
@@ -531,10 +542,6 @@ def _place_on(machine: _MachineParts, type_name: str, device: str | None) -> Non
     ]
 
 
-def _measured(types: Iterable[DiskUseOfType]) -> list[DiskUseOfType]:
-    return [each for each in types if each.error_message is None]
-
-
 def _machine_of_parts(machine: _MachineParts) -> DiskUsageMachine:
     filesystems: list[DiskUsageFilesystem] = []
     for device, (size, used, free, used_percent) in sorted(machine.filesystems.items()):
@@ -546,7 +553,7 @@ def _machine_of_parts(machine: _MachineParts) -> DiskUsageMachine:
                 used_bytes=used,
                 free_bytes=free,
                 used_percent=used_percent,
-                other_bytes=max(used - sum(each.size_bytes for each in _measured(on_it)), 0),
+                other_bytes=max(used - sum(each.size_bytes for each in on_it), 0),
                 types=on_it,
             )
         )
@@ -561,15 +568,25 @@ def _machine_of_parts(machine: _MachineParts) -> DiskUsageMachine:
         filesystems=filesystems,
         types_on_untraced_filesystem=untraced,
         unmeasured_filesystems=machine.unmeasured,
-        size_bytes=sum(each.size_bytes for each in _measured(every_type)),
-        reclaimable_bytes=sum(each.reclaimable_bytes for each in _measured(every_type)),
+        unmeasured_types=[
+            UnmeasuredTypes(
+                types=types,
+                inference_node_id=inference_node_id,
+                control_plane_node_id=control_plane_node_id,
+                error_message=message,
+                error_report_id=report_id,
+            )
+            for (inference_node_id, control_plane_node_id, message, report_id), types in machine.failed.items()
+        ],
+        size_bytes=sum(each.size_bytes for each in every_type),
+        reclaimable_bytes=sum(each.reclaimable_bytes for each in every_type),
     )
 
 
 def _list_row(machine: DiskUsageMachine, type_name: DiskUsageType | None) -> DiskUsageListRow:
     every_type = [*machine.types_on_untraced_filesystem, *(t for f in machine.filesystems for t in f.types)]
     fullest = max(machine.filesystems, key=lambda each: each.used_percent, default=None)
-    of_type = [each for each in _measured(every_type) if each.type == type_name]
+    of_type = [each for each in every_type if each.type == type_name]
     return DiskUsageListRow(
         machine_id=machine.machine_id,
         hostname=machine.hostname,

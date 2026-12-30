@@ -201,7 +201,10 @@ async def test_an_engine_the_control_plane_could_not_measure_stays_the_inference
 ) -> None:
     inventory = await _inventory(monkeypatch)
     failed = _measurement()
-    failed.types = [each.model_copy(update={"error_message": "not answered", "size_bytes": 0}) for each in failed.types]
+    failed.types = [
+        each.model_copy(update={"error_message": "not answered", "error_report_id": "ER-1", "size_bytes": 0})
+        for each in failed.types
+    ]
     [machine] = machines_of(
         nodes=[_node()],
         machine_ids={INFERENCE_NODE_ID: "abc"},
@@ -216,6 +219,17 @@ async def test_an_engine_the_control_plane_could_not_measure_stays_the_inference
     images = [each for each in machine.filesystems[0].types if each.type == "container-images"]
     assert [(each.inference_node_id, each.size_bytes) for each in images] == [(INFERENCE_NODE_ID, 50 * GIB)]
     assert machine.size_bytes == 50 * GIB
+    # The cause is answered once, with every type it left unmeasured, and those types
+    # appear on no filesystem.
+    [unmeasured] = machine.unmeasured_types
+    assert (unmeasured.control_plane_node_id, unmeasured.error_message, unmeasured.error_report_id) == (
+        CONTROL_PLANE_NODE_ID,
+        "not answered",
+        "ER-1",
+    )
+    assert set(unmeasured.types) == {each.type for each in failed.types}
+    assert all(each.control_plane_node_id is None for f in machine.filesystems for each in f.types)
+    assert machine.types_on_untraced_filesystem == []
 
 
 async def test_two_machines_each_answer_their_own_engine(monkeypatch: pytest.MonkeyPatch) -> None:

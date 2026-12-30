@@ -303,6 +303,9 @@ func TestEngineRemoveContainerReportsNotFound(t *testing.T) {
 		if r.URL.Query().Get("force") != "1" {
 			t.Errorf("force query = %q, want 1", r.URL.Query().Get("force"))
 		}
+		if r.URL.Query().Get("v") != "1" {
+			t.Errorf("v query = %q, want 1: the container's anonymous volumes go with it", r.URL.Query().Get("v"))
+		}
 		w.WriteHeader(http.StatusNotFound)
 	})
 	err := client.RemoveContainer(context.Background(), "gone", true)

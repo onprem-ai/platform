@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
 import yaml
@@ -65,6 +66,7 @@ from tests.control_plane.catalog_test_support import (
     import_default_model_catalog,
 )
 from tests.control_plane.model_weight_test_support import (
+    FakeRegistry,
     add_connected_inference_node,
     hardware_inventory_row,
     import_shipped_hardware_catalog,
@@ -3096,6 +3098,7 @@ def _upgrade_services(api: ServicesHarness):
         document_object_store=api.object_store,
         observed_progress_cache=api.progress_cache,
         telemetry_cache=None,
+        image_registry_client=None,
     )
 
 
@@ -3739,3 +3742,125 @@ async def test_the_start_fills_the_booking_of_replicas_deployed_before_the_colum
         )
         == 0
     )
+
+
+# The disk: a deploy downloads the profile's weights and images onto the node, so it
+# warns, as a download request refuses, when the node reported too little free space.
+
+_SIZED_MARKER = {
+    "relative_path": "ai-deploy.yaml",
+    # 40 GiB of weights.
+    "content": test_profile_marker("model-a").replace(
+        "model:\n  format:", "model:\n  weights_disk_size_bytes: 42949672960\n  format:"
+    ),
+}
+
+
+def _storage(*, weights_free_gib: int | None = None, images_free_gib: int | None = None) -> list:
+    storage = []
+    if weights_free_gib is not None:
+        storage.append(
+            {
+                "kind": "STORAGE_KIND_MODEL_WEIGHTS",
+                "storage_id": "model-weights",
+                "capacity_bytes": 100 * GIB,
+                "used_bytes": (100 - weights_free_gib) * GIB,
+                "available_bytes": weights_free_gib * GIB,
+                "writable": True,
+                "error": None,
+            }
+        )
+    if images_free_gib is not None:
+        storage.append(
+            {
+                "kind": "STORAGE_KIND_MODEL_REGISTRY",
+                "storage_id": "container-images",
+                "capacity_bytes": 200 * GIB,
+                "used_bytes": (200 - images_free_gib) * GIB,
+                "available_bytes": images_free_gib * GIB,
+                "writable": True,
+                "error": None,
+            }
+        )
+    return storage
+
+
+async def _report_storage(api: ServicesHarness, storage: list) -> None:
+    async with api.sessions() as session:
+        node = await session.get(InferenceNodeRow, api.inference_node_id)
+        node.storage_inventory = storage
+        await session.commit()
+
+
+def _disk_warnings(warnings: list[dict]) -> list[dict]:
+    return [warning for warning in warnings if warning["code"] == "disk-space-insufficient"]
+
+
+@pytest.mark.asyncio
+async def test_weights_that_do_not_fit_the_disk_warn_with_the_numbers_and_still_deploy(
+    api: ServicesHarness,
+) -> None:
+    await _report_storage(api, _storage(weights_free_gib=1))
+
+    dry_run = await api.deploy(deploy_profile_file_replacements=[_SIZED_MARKER], dry_run=True)
+    assert dry_run.status_code == 200, dry_run.text
+    (warning,) = _disk_warnings(dry_run.json()["warnings"])
+    assert warning["headline"] == "Not enough disk space"
+    assert warning["message"].startswith("gpu-1: not enough disk space")
+    assert "need 40 GiB" in warning["message"]
+    assert "has 1 GiB free of 100 GiB" in warning["message"]
+    assert "(Downloads)" in warning["message"]
+
+    _, warnings = await api.deployed(deploy_profile_file_replacements=[_SIZED_MARKER])
+    assert _disk_warnings(warnings) == [warning]
+
+
+@pytest.mark.asyncio
+async def test_weights_that_fit_are_desired_or_are_not_reported_do_not_warn(
+    api: ServicesHarness,
+) -> None:
+    # Not reported: nothing to judge.
+    _, warnings = await api.deployed(deploy_profile_file_replacements=[_SIZED_MARKER])
+    assert _disk_warnings(warnings) == []
+    # Already desired on the node by the deploy above: nothing more to download.
+    await _report_storage(api, _storage(weights_free_gib=1))
+    _, warnings = await api.deployed(deploy_profile_file_replacements=[_SIZED_MARKER])
+    assert _disk_warnings(warnings) == []
+
+
+@pytest.mark.asyncio
+async def test_a_profile_without_a_weights_size_is_not_judged(api: ServicesHarness) -> None:
+    await _report_storage(api, _storage(weights_free_gib=0))
+    _, warnings = await api.deployed()
+    assert _disk_warnings(warnings) == []
+
+
+@pytest.mark.asyncio
+async def test_images_that_do_not_fit_warn_by_their_registry_size(
+    api: ServicesHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from control_plane.main import fastapi_app
+
+    registry = FakeRegistry()
+    registry.layer_sizes_by_digest[VLLM_DIGEST] = [8 * GIB, 4 * GIB]
+    monkeypatch.setattr(
+        fastapi_app.state,
+        "image_registry_client",
+        httpx.AsyncClient(transport=httpx.MockTransport(registry.handle)),
+        raising=False,
+    )
+    await _report_storage(api, _storage(images_free_gib=5))
+
+    dry_run = await api.deploy(dry_run=True)
+    assert dry_run.status_code == 200, dry_run.text
+    (warning,) = _disk_warnings(dry_run.json()["warnings"])
+    assert VLLM_IMAGE in warning["message"]
+    assert "download 12 GiB and take more once unpacked" in warning["message"]
+    assert "has 5 GiB free of 200 GiB" in warning["message"]
+    assert registry.calls == 1
+
+    # Once the image is desired on the node, the next deploy downloads nothing.
+    await api.deployed()
+    _, warnings = await api.deployed()
+    assert _disk_warnings(warnings) == []
+    assert registry.calls == 2

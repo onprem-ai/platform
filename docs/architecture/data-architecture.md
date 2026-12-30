@@ -84,6 +84,76 @@ downloading, or failed on each inference node, which needs the profile's current
 listing of its weights and images. The pages render these verdicts; only the retry
 countdown ticks in the browser.
 
+## Every store is bounded
+
+A machine runs for years without anyone watching its disk. Whatever grows with time or
+with use (records, files, images, logs) therefore has a limit, enforced by the program
+that writes it. A store without a limit is a defect, even when each item is small:
+storage creep is noticed only when the disk is full, and then everything on it stops.
+
+A limit is generous: it stops growth without end, it does not save disk. It is sized so
+that normal operation never reaches it, and when in doubt the larger value is chosen. A
+limit that is too tight removes what a person still needs (evidence of a failure, the log
+of a start, a version to roll back to) and costs more than the disk it frees.
+
+A limit is one of four kinds. A new store names its kind, and reuses the mechanism of a
+store of the same kind below, so the platform has one way to do each:
+
+| Kind | Rule | For |
+|---|---|---|
+| Referenced | keep what something still needs: the desired state, a running or rollback version, another item that shares it; the rest is reclaimable | what an inference node caches, software versions |
+| Newest N | keep the newest N, remove the oldest when a new one is written | one item per event: an update, a dump, a run |
+| Age | remove what is older than a period | history read by time |
+| Size | remove the oldest when the total passes a size | items of very different size |
+
+Which items a limit may remove and in which order they go are two questions: a referenced
+store removes only what nothing needs. The order is not chosen yet: the node removes
+unused images and filesets in no defined order; least recently used first is planned
+([#35](https://github.com/onprem-ai/platform/issues/35)).
+
+Permanent evidence is the exception: audit records cannot be deleted. They are never
+deleted silently; today they are kept without a limit, and an export the operator chooses
+is planned ([#290](https://github.com/onprem-ai/platform/issues/290)).
+
+The limit preferably runs where the item is written, as part of writing the next one, or
+in the loop that already owns the store. Such a store grows only when written, so an idle
+one may sit past its age limit, which costs nothing more. A store whose writer may never
+run again gets a sweep of its own (file transfer staging has one). The disk usage of each
+machine, per filesystem and per kind of data, is planned as a read of its own ([#35](https://github.com/onprem-ai/platform/issues/35)).
+
+| Store | Where | Kind and limit |
+|---|---|---|
+| Cached filesets, model images | inference node | referenced: unused ones are listed and removed by the operator ([#35](https://github.com/onprem-ai/platform/issues/35)) |
+| Model images of replica jobs | inference node | none yet ([#35](https://github.com/onprem-ai/platform/issues/35)) |
+| Partial downloads, the download queue's database | inference node | referenced: a partial download goes when its request is removed; after a cancel that timed out, the partial download and its queue entry stay ([#35](https://github.com/onprem-ai/platform/issues/35)); the download job history has no limit ([#290](https://github.com/onprem-ai/platform/issues/290)) |
+| Deployment plans, the node's copies | inference node | none yet ([#291](https://github.com/onprem-ai/platform/issues/291)) |
+| Anonymous volumes of containers | inference node | referenced: removed with their container |
+| Node software versions | inference node | referenced: the running version and one to roll back to, after a healthy switch; a failed switch can leave more: none yet ([#35](https://github.com/onprem-ai/platform/issues/35)) |
+| Container logs: replicas and jobs | inference node | size: Docker `local` driver, 5 files of 20 MB; Podman `k8s-file`, one file |
+| Container logs: control plane services and update jobs | control plane | size: `json-file` driver, 3 files of 50 MB; Podman keeps one file |
+| Replica start console logs | inference node | newest 20 per replica, and age: 90 days |
+| Console log archives | control plane, object storage | newest 1000 |
+| Error report packages | inference node, control plane | size: a setting on each side, 2 GiB by default; the report records stay: none yet ([#290](https://github.com/onprem-ai/platform/issues/290)) |
+| Database backups before a migration | inference node | newest 1 per database |
+| Database dumps before an update | control plane | newest 3 |
+| Failed start records of an update | control plane | newest 5 |
+| Update records | control plane | none yet ([#291](https://github.com/onprem-ai/platform/issues/291)) |
+| The previous object storage after an update (`garage-data`) | control plane | none yet ([#291](https://github.com/onprem-ai/platform/issues/291)) |
+| Catalog revisions | control plane | newest N, a setting per catalog (1 to 100), and the current one |
+| Deployment plans, deployed profile snapshots, catalog git history | control plane, object storage | none yet ([#291](https://github.com/onprem-ai/platform/issues/291)) |
+| Catalog git cache (`catalog-git-cache`) | control plane | size: walgit's 20 GiB per repository; none for the volume yet ([#291](https://github.com/onprem-ai/platform/issues/291)) |
+| Alert silences and notification log (`vmalertmanager-data`) | control plane | age: Alertmanager's own |
+| Metric history and alert history | VictoriaMetrics | age: 30 days |
+| Metrics waiting to be sent | inference node | size: 1 GiB per destination |
+| Events to send to the control plane | inference node | newest 10,000 acknowledged per stream; unacknowledged ones none yet ([#290](https://github.com/onprem-ai/platform/issues/290)) |
+| Smoke test failures | PostgreSQL | age, total and per model: operator settings |
+| Console follows | PostgreSQL | age: one hour after they end |
+| Audit records and other growing tables, each named in [#290](https://github.com/onprem-ai/platform/issues/290) | PostgreSQL | none yet ([#290](https://github.com/onprem-ai/platform/issues/290)) |
+| Live telemetry | Redis | the newest sample, with a TTL |
+| Traffic window of the API gateway | Redis | age: about 900 seconds, with a TTL |
+
+Crash dumps of the operating system are the machine administrator's, not the platform's.
+
 ## JSON columns
 
 JSON columns remain only where no later code acts on the value as a structured record

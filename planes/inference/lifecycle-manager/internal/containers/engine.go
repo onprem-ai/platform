@@ -536,13 +536,16 @@ func (c *EngineClient) WaitContainer(ctx context.Context, containerID string) er
 	return nil
 }
 
-// RemoveContainer is DELETE /containers/{id}.
+// RemoveContainer is DELETE /containers/{id}. It also removes the
+// container's anonymous volumes (v=1): an engine image that declares a VOLUME
+// gets a new one for every container, and nothing else ever removes it. Named
+// volumes and bind mounts, the cached filesets among them, are never touched.
 func (c *EngineClient) RemoveContainer(ctx context.Context, containerID string, force bool) error {
 	forceValue := "0"
 	if force {
 		forceValue = "1"
 	}
-	query := url.Values{"force": {forceValue}}
+	query := url.Values{"force": {forceValue}, "v": {"1"}}
 	path := "/containers/" + containerID
 	status, _, err := c.do(ctx, http.MethodDelete, path, query, nil, http.StatusNotFound)
 	if err != nil {

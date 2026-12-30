@@ -34,7 +34,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -339,14 +339,21 @@ def _due(row: InferenceNodeRow | ControlPlaneNodeRow, now: datetime) -> bool:
 
 
 class _Machine(BaseModel):
-    """One row to look up: which table, which id, which address, and its name."""
+    """One row to look up: its id, which names its table (exactly one is set), its
+    address, and its name."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    kind: Literal["inference_node", "control_plane_node"]
-    machine_id: uuid.UUID
+    inference_node_id: uuid.UUID | None = None
+    control_plane_node_id: uuid.UUID | None = None
     address: str
     subject: str
+
+    @model_validator(mode="after")
+    def _names_one_row(self) -> "_Machine":
+        if (self.inference_node_id is None) == (self.control_plane_node_id is None):
+            raise ValueError("exactly one of inference_node_id and control_plane_node_id is set")
+        return self
 
 
 def _subject_of_inference_node(row: InferenceNodeRow) -> str:
@@ -390,8 +397,7 @@ class IpLocationLookup:
                 if _due(inference_node, now):
                     machines.append(
                         _Machine(
-                            kind="inference_node",
-                            machine_id=inference_node.inference_node_id,
+                            inference_node_id=inference_node.inference_node_id,
                             address=str(inference_node.observed_public_address),
                             subject=_subject_of_inference_node(inference_node),
                         )
@@ -406,8 +412,7 @@ class IpLocationLookup:
                 if _due(control_plane_node, now):
                     machines.append(
                         _Machine(
-                            kind="control_plane_node",
-                            machine_id=control_plane_node.control_plane_node_id,
+                            control_plane_node_id=control_plane_node.control_plane_node_id,
                             address=str(control_plane_node.observed_public_address),
                             subject=_subject_of_control_plane_node(control_plane_node),
                         )
@@ -417,14 +422,14 @@ class IpLocationLookup:
     async def _write(self, machine: _Machine, values: dict) -> None:
         """Write one machine's answer, only while its public address is still the one
         the answer was for."""
-        if machine.kind == "inference_node":
+        if machine.inference_node_id is not None:
             statement = update(InferenceNodeRow).where(
-                InferenceNodeRow.inference_node_id == machine.machine_id,
+                InferenceNodeRow.inference_node_id == machine.inference_node_id,
                 InferenceNodeRow.observed_public_address == machine.address,
             )
         else:
             statement = update(ControlPlaneNodeRow).where(
-                ControlPlaneNodeRow.control_plane_node_id == machine.machine_id,
+                ControlPlaneNodeRow.control_plane_node_id == machine.control_plane_node_id,
                 ControlPlaneNodeRow.observed_public_address == machine.address,
             )
         async with self._session_factory() as session:

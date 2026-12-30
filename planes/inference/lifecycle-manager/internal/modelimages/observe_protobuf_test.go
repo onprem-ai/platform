@@ -191,3 +191,23 @@ func TestToProtobufModelImageRefusesANonContractPhaseWithoutKillingTheProcess(t 
 		t.Fatalf("the refusal = %v, want the phase named with the contract reason", err)
 	}
 }
+
+// TestAModelImageReportsItsLastUse: the time a replica last released it rides
+// the report; an image no replica ran reports none.
+func TestAModelImageReportsItsLastUse(t *testing.T) {
+	usedAt := time.Date(2026, 12, 30, 9, 14, 2, 0, time.UTC)
+	used, err := ToProtobufModelImage(observedImage{ResourceID: "image-1", Phase: resourcePhaseReady, LastUsedAt: &usedAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !used.GetLastUsedAt().AsTime().Equal(usedAt) {
+		t.Fatalf("last_used_at = %v, want %s", used.GetLastUsedAt(), usedAt)
+	}
+	unused, err := ToProtobufModelImage(observedImage{ResourceID: "image-2", Phase: resourcePhaseReady})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unused.LastUsedAt != nil {
+		t.Fatalf("an image no replica ran reports last_used_at %v", unused.LastUsedAt)
+	}
+}

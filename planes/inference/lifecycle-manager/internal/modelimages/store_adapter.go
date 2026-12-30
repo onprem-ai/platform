@@ -53,6 +53,7 @@ func (a *StoreAdapter) ListModelImages(ctx context.Context) ([]StateRecord, erro
 			ExpectedDigest:       row.ExpectedDigest,
 			ResolvedDigest:       row.ResolvedDigest,
 			DesiredStateRevision: row.DesiredStateRevision,
+			LastUsedAt:           row.LastUsedAt,
 		})
 	}
 	return result, nil

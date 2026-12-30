@@ -187,7 +187,7 @@ async def test_many_model_files_stay_within_the_budget(api: ServicesHarness) -> 
     )
     node.model_weights_by_id = {
         f"huggingface/organization--{'long-model-name-' * 4}{index}": weight.model_copy(
-            update={"display_state": failed}
+            update={"display_state": failed, "last_used_at": datetime(2026, 12, 30, 9, 14, 2, tzinfo=UTC)}
         )
         for index in range(60)
     }

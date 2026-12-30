@@ -601,6 +601,9 @@ export interface ModelWeightStatus {
   unshared_size_bytes: number | null
   error: ErrorDetailView | null
   observed_at: string | null
+  /** When a replica that mounted it was last released on the node; null when none has
+   * been since the node records it. */
+  last_used_at: string | null
   /** How people see the weight, computed by the control plane: the organization that
    * publishes it (null when the provider names none), a short title for lists, and the
    * facts its model weights cache key encodes, for a details view. */
@@ -648,6 +651,9 @@ export interface ModelImageStatus {
   size_bytes: number | null
   error: ErrorDetailView | null
   observed_at: string | null
+  /** When a replica that ran it was last released on the node; null when none has been
+   * since the node records it. */
+  last_used_at: string | null
   usage: ArtifactUsage
   /** Its transfers in `transfers_by_id`, oldest update first. */
   transfer_ids: string[]

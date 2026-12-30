@@ -153,6 +153,10 @@ class ModelWeightStatus(BaseModel):
     unshared_size_bytes: int | None
     error: ErrorDetailView | None
     observed_at: datetime | None
+    # When a replica that mounted it was last released on the node, as the node
+    # reports it. None: none has been since the node records it, or the node is of an
+    # earlier release. A replica using it now is in ``usage``.
+    last_used_at: datetime | None
     # How people see the weight: the organization that publishes it, a short title for
     # lists, and the facts its model weights cache key encodes (repository, commit, file
     # selection, the key itself) for a details view.
@@ -185,6 +189,10 @@ class ModelImageStatus(BaseModel):
     size_bytes: int | None
     error: ErrorDetailView | None
     observed_at: datetime | None
+    # When a replica that ran it was last released on the node, as the node reports
+    # it. None: none has been since the node records it, or the node is of an earlier
+    # release. A replica using it now is in ``usage``.
+    last_used_at: datetime | None
     # The deploy profiles and inference services this image belongs to, and whether it
     # can be removed now.
     usage: ArtifactUsage
@@ -749,6 +757,7 @@ async def _load_inventories(
                 unshared_size_bytes=directory.unshared_size_bytes if directory is not None else None,
                 error=weight_error,
                 observed_at=directory.observed_at if directory is not None else None,
+                last_used_at=directory.last_used_at if directory is not None else None,
                 display=display,
                 usage=grouping.weight_usage_by_key[model_weight_inventory_key(*desired_key)],
                 transfer_ids=[transfer.transfer_id for transfer in weight_transfers],
@@ -789,6 +798,7 @@ async def _load_inventories(
                 size_bytes=image_size,
                 error=image_error,
                 observed_at=observed.observed_at if observed is not None else None,
+                last_used_at=observed.last_used_at if observed is not None else None,
                 usage=grouping.image_usage_by_id[desired_image.model_image_id],
                 transfer_ids=[transfer.transfer_id for transfer in image_transfers],
                 display_state=_display_state(image_phase, image_size, image_error, image_transfers),

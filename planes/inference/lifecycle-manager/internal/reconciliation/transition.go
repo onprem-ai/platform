@@ -1521,6 +1521,7 @@ func (r *ReplicaReconciler) forgetRuntime(ctx context.Context, tracked *trackedR
 	tracked.directProcess = nil
 	tracked.modelWeightsResolvedAt = nil
 	r.mu.Unlock()
+	r.recordReleasedUse(ctx, tracked.spec)
 	if r.store == nil {
 		return
 	}
@@ -1538,6 +1539,24 @@ func (r *ReplicaReconciler) forgetRuntime(ctx context.Context, tracked *trackedR
 		}
 		r.logError("could not clear the replica's runtime",
 			"replica_id", replicaID, "error", err.Error())
+	}
+}
+
+// recordReleasedUse stamps the cached filesets and model images a released
+// replica used with the time of its release. A failure costs only the
+// stamp, never the release: it is logged in full.
+func (r *ReplicaReconciler) recordReleasedUse(ctx context.Context, spec *ReplicaSpec) {
+	if r.recordLastUsed == nil || spec == nil {
+		return
+	}
+	cachedFilesets := referencedWeightDirectories(spec)
+	modelImageIDs := referencedModelImageIDs(spec)
+	if len(cachedFilesets) == 0 && len(modelImageIDs) == 0 {
+		return
+	}
+	if err := r.recordLastUsed(ctx, cachedFilesets, modelImageIDs, r.clock().Now()); err != nil {
+		r.logError("could not record the last use of the released replica's cached filesets and model images",
+			"replica_id", spec.InferenceServiceReplicaID, "error", err.Error())
 	}
 }
 

@@ -161,6 +161,11 @@ type ReplicaReconcilerDependencies struct {
 	// failure is returned whole and fails the transition loudly. Nil keeps
 	// the store-then-event path.
 	PhaseTransitionRecorder func(ctx context.Context, transition PhaseTransition) error
+	// Optional: records that a replica using these cached filesets
+	// ("<provider>/<cache key>") and model images was released at usedAt,
+	// so an operator sees what has not been used for long. Nil records
+	// nothing (the CLI, bare tests).
+	RecordLastUsed func(ctx context.Context, cachedFilesets []string, modelImageIDs []string, usedAt time.Time) error
 	// Optional: the error-report writer hook. Nil means a failure carries no
 	// error report id on its events, which is what an event without an
 	// error report carries on the wire.
@@ -238,6 +243,7 @@ type ReplicaReconciler struct {
 	consoleLogSend      consolelog.Send
 	consoleLogDirectory string
 	inferenceNodeID     string
+	recordLastUsed      func(ctx context.Context, cachedFilesets []string, modelImageIDs []string, usedAt time.Time) error
 
 	// hold is the node's maintenance as the replicas see it: what the
 	// diff may start, and whether every replica is stopped. The desired
@@ -375,6 +381,7 @@ func NewReplicaReconciler(deps ReplicaReconcilerDependencies) *ReplicaReconciler
 		store:                         deps.Store,
 		consoleLogSend:                deps.ConsoleLogSend,
 		consoleLogDirectory:           deps.ConsoleLogDirectory,
+		recordLastUsed:                deps.RecordLastUsed,
 		inferenceNodeID:               deps.InferenceNodeID,
 		recordEventSink:               recordEventSink,
 		artifactReadiness:             deps.ArtifactReadiness,

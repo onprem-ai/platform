@@ -9397,8 +9397,13 @@ type CachedFileSet struct {
 	// which lets go of a file with its last name). What removing this set frees.
 	// Unset when the node did not measure it (a node of an earlier release).
 	UnsharedSizeBytes *uint64 `protobuf:"varint,9,opt,name=unshared_size_bytes,json=unsharedSizeBytes,proto3,oneof" json:"unshared_size_bytes,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// When a replica that mounted it last stopped on this node (its containers or
+	// engine process removed), by the node's clock. Unset: no replica has stopped
+	// since the node records it, the node did not create the directory, or the
+	// node is of an earlier release.
+	LastUsedAt    *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CachedFileSet) Reset() {
@@ -9494,6 +9499,13 @@ func (x *CachedFileSet) GetUnsharedSizeBytes() uint64 {
 	return 0
 }
 
+func (x *CachedFileSet) GetLastUsedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastUsedAt
+	}
+	return nil
+}
+
 type LocalArtifact struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RelativePath  string                 `protobuf:"bytes,1,opt,name=relative_path,json=relativePath,proto3" json:"relative_path,omitempty"`
@@ -9562,8 +9574,13 @@ type ModelImage struct {
 	SizeBytes      uint64                 `protobuf:"varint,4,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	Phase          ResourcePhase          `protobuf:"varint,5,opt,name=phase,proto3,enum=onprem_ai.platform.v1.ResourcePhase" json:"phase,omitempty"`
 	Error          *ErrorDetail           `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// When a replica that ran it last stopped on this node (its containers
+	// removed), by the node's clock. Unset: no replica has stopped since the node
+	// records it, the node did not pull the image, or the node is of an earlier
+	// release.
+	LastUsedAt    *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ModelImage) Reset() {
@@ -9634,6 +9651,13 @@ func (x *ModelImage) GetPhase() ResourcePhase {
 func (x *ModelImage) GetError() *ErrorDetail {
 	if x != nil {
 		return x.Error
+	}
+	return nil
+}
+
+func (x *ModelImage) GetLastUsedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastUsedAt
 	}
 	return nil
 }
@@ -16453,7 +16477,7 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"size_bytes\x18\x03 \x01(\x04R\tsizeBytes\x12:\n" +
 	"\x05files\x18\x04 \x03(\v2$.onprem_ai.platform.v1.LocalArtifactR\x05files\x12:\n" +
 	"\x05phase\x18\x05 \x01(\x0e2$.onprem_ai.platform.v1.ResourcePhaseR\x05phase\x128\n" +
-	"\x05error\x18\x06 \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\"\xd4\x03\n" +
+	"\x05error\x18\x06 \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\"\x92\x04\n" +
 	"\rCachedFileSet\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1b\n" +
 	"\tcache_key\x18\x02 \x01(\tR\bcacheKey\x12%\n" +
@@ -16464,13 +16488,16 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\x05files\x18\x06 \x03(\v2$.onprem_ai.platform.v1.LocalArtifactR\x05files\x12:\n" +
 	"\x05phase\x18\a \x01(\x0e2$.onprem_ai.platform.v1.ResourcePhaseR\x05phase\x128\n" +
 	"\x05error\x18\b \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\x123\n" +
-	"\x13unshared_size_bytes\x18\t \x01(\x04H\x00R\x11unsharedSizeBytes\x88\x01\x01B\x16\n" +
+	"\x13unshared_size_bytes\x18\t \x01(\x04H\x00R\x11unsharedSizeBytes\x88\x01\x01\x12<\n" +
+	"\flast_used_at\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"lastUsedAtB\x16\n" +
 	"\x14_unshared_size_bytes\"k\n" +
 	"\rLocalArtifact\x12#\n" +
 	"\rrelative_path\x18\x01 \x01(\tR\frelativePath\x12\x1d\n" +
 	"\n" +
 	"size_bytes\x18\x02 \x01(\x04R\tsizeBytes\x12\x16\n" +
-	"\x06sha256\x18\x03 \x01(\tR\x06sha256\"\x83\x02\n" +
+	"\x06sha256\x18\x03 \x01(\tR\x06sha256\"\xc1\x02\n" +
 	"\n" +
 	"ModelImage\x12\x1f\n" +
 	"\vresource_id\x18\x01 \x01(\tR\n" +
@@ -16480,7 +16507,9 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\n" +
 	"size_bytes\x18\x04 \x01(\x04R\tsizeBytes\x12:\n" +
 	"\x05phase\x18\x05 \x01(\x0e2$.onprem_ai.platform.v1.ResourcePhaseR\x05phase\x128\n" +
-	"\x05error\x18\x06 \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\"\x90\x05\n" +
+	"\x05error\x18\x06 \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\x12<\n" +
+	"\flast_used_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"lastUsedAt\"\x90\x05\n" +
 	"\x10TransferProgress\x12\x1f\n" +
 	"\vtransfer_id\x18\x01 \x01(\tR\n" +
 	"transferId\x12\x1f\n" +
@@ -17665,141 +17694,143 @@ var file_onprem_ai_platform_v1_inference_management_proto_depIdxs = []int32{
 	113, // 152: onprem_ai.platform.v1.CachedFileSet.files:type_name -> onprem_ai.platform.v1.LocalArtifact
 	12,  // 153: onprem_ai.platform.v1.CachedFileSet.phase:type_name -> onprem_ai.platform.v1.ResourcePhase
 	143, // 154: onprem_ai.platform.v1.CachedFileSet.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	12,  // 155: onprem_ai.platform.v1.ModelImage.phase:type_name -> onprem_ai.platform.v1.ResourcePhase
-	143, // 156: onprem_ai.platform.v1.ModelImage.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	11,  // 157: onprem_ai.platform.v1.TransferProgress.resource_kind:type_name -> onprem_ai.platform.v1.ResourceKind
-	19,  // 158: onprem_ai.platform.v1.TransferProgress.phase:type_name -> onprem_ai.platform.v1.TransferPhase
-	185, // 159: onprem_ai.platform.v1.TransferProgress.started_at:type_name -> google.protobuf.Timestamp
-	185, // 160: onprem_ai.platform.v1.TransferProgress.updated_at:type_name -> google.protobuf.Timestamp
-	143, // 161: onprem_ai.platform.v1.TransferProgress.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	185, // 162: onprem_ai.platform.v1.TransferProgress.next_retry_at:type_name -> google.protobuf.Timestamp
-	24,  // 163: onprem_ai.platform.v1.InferenceServiceReplicaStatus.phase:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaPhase
-	118, // 164: onprem_ai.platform.v1.InferenceServiceReplicaStatus.gpu_allocations:type_name -> onprem_ai.platform.v1.GpuAllocation
-	119, // 165: onprem_ai.platform.v1.InferenceServiceReplicaStatus.port_allocations:type_name -> onprem_ai.platform.v1.PortAllocation
-	143, // 166: onprem_ai.platform.v1.InferenceServiceReplicaStatus.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	120, // 167: onprem_ai.platform.v1.InferenceServiceReplicaStatus.containers:type_name -> onprem_ai.platform.v1.ContainerStatus
-	117, // 168: onprem_ai.platform.v1.InferenceServiceReplicaStatus.inference_gateway_route:type_name -> onprem_ai.platform.v1.InferenceGatewayRouteStatus
-	117, // 169: onprem_ai.platform.v1.InferenceServiceReplicaStatus.inference_gateway_routes:type_name -> onprem_ai.platform.v1.InferenceGatewayRouteStatus
-	21,  // 170: onprem_ai.platform.v1.InferenceGatewayRouteStatus.phase:type_name -> onprem_ai.platform.v1.InferenceGatewayRoutePhase
-	185, // 171: onprem_ai.platform.v1.InferenceGatewayRouteStatus.changed_at:type_name -> google.protobuf.Timestamp
-	143, // 172: onprem_ai.platform.v1.InferenceGatewayRouteStatus.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	17,  // 173: onprem_ai.platform.v1.PortAllocation.protocol:type_name -> onprem_ai.platform.v1.TransportProtocol
-	16,  // 174: onprem_ai.platform.v1.PortAllocation.exposure:type_name -> onprem_ai.platform.v1.IngressExposure
-	22,  // 175: onprem_ai.platform.v1.ContainerStatus.state:type_name -> onprem_ai.platform.v1.ContainerState
-	23,  // 176: onprem_ai.platform.v1.ContainerStatus.health:type_name -> onprem_ai.platform.v1.ContainerHealth
-	185, // 177: onprem_ai.platform.v1.ContainerStatus.started_at:type_name -> google.protobuf.Timestamp
-	185, // 178: onprem_ai.platform.v1.ContainerStatus.finished_at:type_name -> google.protobuf.Timestamp
-	185, // 179: onprem_ai.platform.v1.AnnouncedControlPlaneEndpointCheck.checked_at:type_name -> google.protobuf.Timestamp
-	143, // 180: onprem_ai.platform.v1.AnnouncedControlPlaneEndpointCheck.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	25,  // 181: onprem_ai.platform.v1.ConnectionStatus.kind:type_name -> onprem_ai.platform.v1.ConnectionKind
-	26,  // 182: onprem_ai.platform.v1.ConnectionStatus.phase:type_name -> onprem_ai.platform.v1.ConnectionPhase
-	185, // 183: onprem_ai.platform.v1.ConnectionStatus.changed_at:type_name -> google.protobuf.Timestamp
-	143, // 184: onprem_ai.platform.v1.ConnectionStatus.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	122, // 185: onprem_ai.platform.v1.ConnectionStatus.inference_gateway_connections:type_name -> onprem_ai.platform.v1.ConnectionStatus
-	185, // 186: onprem_ai.platform.v1.NodeEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	115, // 187: onprem_ai.platform.v1.NodeEvent.transfer:type_name -> onprem_ai.platform.v1.TransferProgress
-	116, // 188: onprem_ai.platform.v1.NodeEvent.inference_service_replica:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaStatus
-	122, // 189: onprem_ai.platform.v1.NodeEvent.connection:type_name -> onprem_ai.platform.v1.ConnectionStatus
-	139, // 190: onprem_ai.platform.v1.NodeEvent.inference_service_replica_event:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaEvent
-	145, // 191: onprem_ai.platform.v1.NodeEvent.error_report:type_name -> onprem_ai.platform.v1.ErrorReport
-	124, // 192: onprem_ai.platform.v1.NodeEvent.software_update:type_name -> onprem_ai.platform.v1.SoftwareUpdateNotice
-	185, // 193: onprem_ai.platform.v1.NodeTelemetry.observed_at:type_name -> google.protobuf.Timestamp
-	128, // 194: onprem_ai.platform.v1.NodeTelemetry.host:type_name -> onprem_ai.platform.v1.HostTelemetry
-	130, // 195: onprem_ai.platform.v1.NodeTelemetry.gpu_devices:type_name -> onprem_ai.platform.v1.GpuTelemetry
-	127, // 196: onprem_ai.platform.v1.NodeTelemetry.containers:type_name -> onprem_ai.platform.v1.ContainerTelemetry
-	126, // 197: onprem_ai.platform.v1.NodeTelemetry.replica_gpu_usage:type_name -> onprem_ai.platform.v1.ReplicaGpuUsage
-	118, // 198: onprem_ai.platform.v1.ReplicaGpuUsage.gpu_allocations:type_name -> onprem_ai.platform.v1.GpuAllocation
-	129, // 199: onprem_ai.platform.v1.HostTelemetry.filesystem_usage:type_name -> onprem_ai.platform.v1.FilesystemUsage
-	143, // 200: onprem_ai.platform.v1.FilesystemUsage.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	20,  // 201: onprem_ai.platform.v1.GpuTelemetry.health:type_name -> onprem_ai.platform.v1.GpuHealth
-	131, // 202: onprem_ai.platform.v1.GpuTelemetry.mig_devices:type_name -> onprem_ai.platform.v1.MigDeviceTelemetry
-	133, // 203: onprem_ai.platform.v1.ModelStorageRequest.list_files:type_name -> onprem_ai.platform.v1.ModelStorageListFilesRequest
-	134, // 204: onprem_ai.platform.v1.ModelStorageRequest.access:type_name -> onprem_ai.platform.v1.ModelStorageAccessRequest
-	143, // 205: onprem_ai.platform.v1.ModelStorageResponse.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	136, // 206: onprem_ai.platform.v1.ModelStorageResponse.file_list:type_name -> onprem_ai.platform.v1.ModelStorageFileList
-	138, // 207: onprem_ai.platform.v1.ModelStorageResponse.access:type_name -> onprem_ai.platform.v1.ModelStorageAccess
-	137, // 208: onprem_ai.platform.v1.ModelStorageFileList.objects:type_name -> onprem_ai.platform.v1.ModelStorageFile
-	185, // 209: onprem_ai.platform.v1.ModelStorageAccess.expires_at:type_name -> google.protobuf.Timestamp
-	180, // 210: onprem_ai.platform.v1.ModelStorageAccess.checksums:type_name -> onprem_ai.platform.v1.ModelStorageAccess.ChecksumsEntry
-	181, // 211: onprem_ai.platform.v1.ModelStorageAccess.required_headers:type_name -> onprem_ai.platform.v1.ModelStorageAccess.RequiredHeadersEntry
-	185, // 212: onprem_ai.platform.v1.InferenceServiceReplicaEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	24,  // 213: onprem_ai.platform.v1.InferenceServiceReplicaEvent.phase_from:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaPhase
-	24,  // 214: onprem_ai.platform.v1.InferenceServiceReplicaEvent.phase_to:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaPhase
-	143, // 215: onprem_ai.platform.v1.InferenceServiceReplicaEvent.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	182, // 216: onprem_ai.platform.v1.InferenceServiceReplicaEvent.context:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaEvent.ContextEntry
-	27,  // 217: onprem_ai.platform.v1.FileTransferRequest.direction:type_name -> onprem_ai.platform.v1.FileTransferDirection
-	185, // 218: onprem_ai.platform.v1.FileTransferRequest.deadline:type_name -> google.protobuf.Timestamp
-	143, // 219: onprem_ai.platform.v1.FileTransferCompleted.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	183, // 220: onprem_ai.platform.v1.ErrorDetail.context:type_name -> onprem_ai.platform.v1.ErrorDetail.ContextEntry
-	185, // 221: onprem_ai.platform.v1.ErrorReport.occurred_at:type_name -> google.protobuf.Timestamp
-	28,  // 222: onprem_ai.platform.v1.ErrorReport.plane:type_name -> onprem_ai.platform.v1.ErrorReportPlane
-	143, // 223: onprem_ai.platform.v1.ErrorReport.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	184, // 224: onprem_ai.platform.v1.ErrorReport.involved_object_ids:type_name -> onprem_ai.platform.v1.ErrorReport.InvolvedObjectIdsEntry
-	144, // 225: onprem_ai.platform.v1.ErrorReport.package_files:type_name -> onprem_ai.platform.v1.ErrorReportPackageFile
-	185, // 226: onprem_ai.platform.v1.ErrorReport.last_occurred_at:type_name -> google.protobuf.Timestamp
-	29,  // 227: onprem_ai.platform.v1.ErrorReport.package_state:type_name -> onprem_ai.platform.v1.ErrorReportPackageState
-	30,  // 228: onprem_ai.platform.v1.ComputeDeviceProcess.attribution:type_name -> onprem_ai.platform.v1.DeviceProcessAttribution
-	185, // 229: onprem_ai.platform.v1.ComputeDeviceProcess.started_at:type_name -> google.protobuf.Timestamp
-	31,  // 230: onprem_ai.platform.v1.ComputeDeviceProcess.ownership:type_name -> onprem_ai.platform.v1.ComputeDeviceProcessOwnership
-	185, // 231: onprem_ai.platform.v1.ComputeDeviceProcessResult.observed_at:type_name -> google.protobuf.Timestamp
-	147, // 232: onprem_ai.platform.v1.ComputeDeviceProcessResult.processes:type_name -> onprem_ai.platform.v1.ComputeDeviceProcess
-	143, // 233: onprem_ai.platform.v1.ComputeDeviceProcessResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	186, // 234: onprem_ai.platform.v1.TerminateComputeDeviceProcessRequest.term_grace:type_name -> google.protobuf.Duration
-	186, // 235: onprem_ai.platform.v1.TerminateComputeDeviceProcessRequest.kill_grace:type_name -> google.protobuf.Duration
-	32,  // 236: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult.outcome:type_name -> onprem_ai.platform.v1.TerminationOutcome
-	33,  // 237: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult.mechanism:type_name -> onprem_ai.platform.v1.TerminationMechanism
-	148, // 238: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult.device_after:type_name -> onprem_ai.platform.v1.ComputeDeviceProcessResult
-	143, // 239: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	143, // 240: onprem_ai.platform.v1.ChangeCachedFileSetDirectoryResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	143, // 241: onprem_ai.platform.v1.RestartLifecycleManagerResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	185, // 242: onprem_ai.platform.v1.ContainerInspectResult.observed_at:type_name -> google.protobuf.Timestamp
-	159, // 243: onprem_ai.platform.v1.ContainerInspectResult.processes:type_name -> onprem_ai.platform.v1.ContainerProcessRow
-	160, // 244: onprem_ai.platform.v1.ContainerInspectResult.mounts:type_name -> onprem_ai.platform.v1.ContainerMount
-	143, // 245: onprem_ai.platform.v1.ContainerInspectResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	34,  // 246: onprem_ai.platform.v1.HostLogReadRequest.host_log:type_name -> onprem_ai.platform.v1.HostLog
-	185, // 247: onprem_ai.platform.v1.HostLogReadRequest.since:type_name -> google.protobuf.Timestamp
-	185, // 248: onprem_ai.platform.v1.HostLogReadRequest.until:type_name -> google.protobuf.Timestamp
-	185, // 249: onprem_ai.platform.v1.HostLogReadResult.observed_at:type_name -> google.protobuf.Timestamp
-	143, // 250: onprem_ai.platform.v1.HostLogReadResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	35,  // 251: onprem_ai.platform.v1.ConsoleLogChunk.console_log_source:type_name -> onprem_ai.platform.v1.ConsoleLogSource
-	36,  // 252: onprem_ai.platform.v1.ConsoleLogChunk.stream_finished:type_name -> onprem_ai.platform.v1.ConsoleLogStreamOutcome
-	163, // 253: onprem_ai.platform.v1.ConsoleLogFollowRequest.inference_service_replica:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaOutputTarget
-	185, // 254: onprem_ai.platform.v1.ConsoleLogFollowRequest.follow_until:type_name -> google.protobuf.Timestamp
-	166, // 255: onprem_ai.platform.v1.InferenceServiceReplicaJobRequest.start:type_name -> onprem_ai.platform.v1.StartInferenceServiceReplicaJob
-	167, // 256: onprem_ai.platform.v1.InferenceServiceReplicaJobRequest.read:type_name -> onprem_ai.platform.v1.ReadInferenceServiceReplicaJob
-	168, // 257: onprem_ai.platform.v1.InferenceServiceReplicaJobRequest.cancel:type_name -> onprem_ai.platform.v1.CancelInferenceServiceReplicaJob
-	81,  // 258: onprem_ai.platform.v1.StartInferenceServiceReplicaJob.deployment_plan:type_name -> onprem_ai.platform.v1.DeploymentPlanReference
-	170, // 259: onprem_ai.platform.v1.InferenceServiceReplicaJobResult.job:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaJob
-	143, // 260: onprem_ai.platform.v1.InferenceServiceReplicaJobResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	37,  // 261: onprem_ai.platform.v1.InferenceServiceReplicaJob.state:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaJobState
-	185, // 262: onprem_ai.platform.v1.InferenceServiceReplicaJob.started_at:type_name -> google.protobuf.Timestamp
-	185, // 263: onprem_ai.platform.v1.InferenceServiceReplicaJob.finished_at:type_name -> google.protobuf.Timestamp
-	171, // 264: onprem_ai.platform.v1.InferenceServiceReplicaJob.output_lines:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaJobOutputLine
-	143, // 265: onprem_ai.platform.v1.InferenceServiceReplicaJob.failure:type_name -> onprem_ai.platform.v1.ErrorDetail
-	143, // 266: onprem_ai.platform.v1.InferenceServiceReplicaJob.cancellation:type_name -> onprem_ai.platform.v1.ErrorDetail
-	38,  // 267: onprem_ai.platform.v1.NodeMaintenance.phase:type_name -> onprem_ai.platform.v1.MaintenancePhase
-	39,  // 268: onprem_ai.platform.v1.NodeMaintenance.reason:type_name -> onprem_ai.platform.v1.MaintenanceReason
-	173, // 269: onprem_ai.platform.v1.NodeMaintenance.requester:type_name -> onprem_ai.platform.v1.MaintenanceRequester
-	185, // 270: onprem_ai.platform.v1.NodeMaintenance.grace_period_ends_at:type_name -> google.protobuf.Timestamp
-	185, // 271: onprem_ai.platform.v1.NodeMaintenance.changed_at:type_name -> google.protobuf.Timestamp
-	174, // 272: onprem_ai.platform.v1.MaintenanceRequester.control_plane_request:type_name -> onprem_ai.platform.v1.ControlPlaneMaintenanceRequest
-	175, // 273: onprem_ai.platform.v1.MaintenanceRequester.node_automatic:type_name -> onprem_ai.platform.v1.NodeAutomaticMaintenance
-	177, // 274: onprem_ai.platform.v1.MaintenanceRequest.start:type_name -> onprem_ai.platform.v1.StartMaintenance
-	178, // 275: onprem_ai.platform.v1.MaintenanceRequest.end:type_name -> onprem_ai.platform.v1.EndMaintenance
-	186, // 276: onprem_ai.platform.v1.StartMaintenance.grace_period:type_name -> google.protobuf.Duration
-	172, // 277: onprem_ai.platform.v1.MaintenanceResult.maintenance:type_name -> onprem_ai.platform.v1.NodeMaintenance
-	143, // 278: onprem_ai.platform.v1.MaintenanceResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	45,  // 279: onprem_ai.platform.v1.InferenceManagementService.Connect:input_type -> onprem_ai.platform.v1.InferenceNodeMessage
-	41,  // 280: onprem_ai.platform.v1.InferenceNodeEnrollmentService.EnrollInferenceNode:input_type -> onprem_ai.platform.v1.EnrollInferenceNodeRequest
-	43,  // 281: onprem_ai.platform.v1.InferenceNodeEnrollmentService.LeaveInferenceNode:input_type -> onprem_ai.platform.v1.LeaveInferenceNodeRequest
-	46,  // 282: onprem_ai.platform.v1.InferenceManagementService.Connect:output_type -> onprem_ai.platform.v1.ControlPlaneMessage
-	42,  // 283: onprem_ai.platform.v1.InferenceNodeEnrollmentService.EnrollInferenceNode:output_type -> onprem_ai.platform.v1.EnrollInferenceNodeResponse
-	44,  // 284: onprem_ai.platform.v1.InferenceNodeEnrollmentService.LeaveInferenceNode:output_type -> onprem_ai.platform.v1.LeaveInferenceNodeResponse
-	282, // [282:285] is the sub-list for method output_type
-	279, // [279:282] is the sub-list for method input_type
-	279, // [279:279] is the sub-list for extension type_name
-	279, // [279:279] is the sub-list for extension extendee
-	0,   // [0:279] is the sub-list for field type_name
+	185, // 155: onprem_ai.platform.v1.CachedFileSet.last_used_at:type_name -> google.protobuf.Timestamp
+	12,  // 156: onprem_ai.platform.v1.ModelImage.phase:type_name -> onprem_ai.platform.v1.ResourcePhase
+	143, // 157: onprem_ai.platform.v1.ModelImage.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	185, // 158: onprem_ai.platform.v1.ModelImage.last_used_at:type_name -> google.protobuf.Timestamp
+	11,  // 159: onprem_ai.platform.v1.TransferProgress.resource_kind:type_name -> onprem_ai.platform.v1.ResourceKind
+	19,  // 160: onprem_ai.platform.v1.TransferProgress.phase:type_name -> onprem_ai.platform.v1.TransferPhase
+	185, // 161: onprem_ai.platform.v1.TransferProgress.started_at:type_name -> google.protobuf.Timestamp
+	185, // 162: onprem_ai.platform.v1.TransferProgress.updated_at:type_name -> google.protobuf.Timestamp
+	143, // 163: onprem_ai.platform.v1.TransferProgress.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	185, // 164: onprem_ai.platform.v1.TransferProgress.next_retry_at:type_name -> google.protobuf.Timestamp
+	24,  // 165: onprem_ai.platform.v1.InferenceServiceReplicaStatus.phase:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaPhase
+	118, // 166: onprem_ai.platform.v1.InferenceServiceReplicaStatus.gpu_allocations:type_name -> onprem_ai.platform.v1.GpuAllocation
+	119, // 167: onprem_ai.platform.v1.InferenceServiceReplicaStatus.port_allocations:type_name -> onprem_ai.platform.v1.PortAllocation
+	143, // 168: onprem_ai.platform.v1.InferenceServiceReplicaStatus.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	120, // 169: onprem_ai.platform.v1.InferenceServiceReplicaStatus.containers:type_name -> onprem_ai.platform.v1.ContainerStatus
+	117, // 170: onprem_ai.platform.v1.InferenceServiceReplicaStatus.inference_gateway_route:type_name -> onprem_ai.platform.v1.InferenceGatewayRouteStatus
+	117, // 171: onprem_ai.platform.v1.InferenceServiceReplicaStatus.inference_gateway_routes:type_name -> onprem_ai.platform.v1.InferenceGatewayRouteStatus
+	21,  // 172: onprem_ai.platform.v1.InferenceGatewayRouteStatus.phase:type_name -> onprem_ai.platform.v1.InferenceGatewayRoutePhase
+	185, // 173: onprem_ai.platform.v1.InferenceGatewayRouteStatus.changed_at:type_name -> google.protobuf.Timestamp
+	143, // 174: onprem_ai.platform.v1.InferenceGatewayRouteStatus.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	17,  // 175: onprem_ai.platform.v1.PortAllocation.protocol:type_name -> onprem_ai.platform.v1.TransportProtocol
+	16,  // 176: onprem_ai.platform.v1.PortAllocation.exposure:type_name -> onprem_ai.platform.v1.IngressExposure
+	22,  // 177: onprem_ai.platform.v1.ContainerStatus.state:type_name -> onprem_ai.platform.v1.ContainerState
+	23,  // 178: onprem_ai.platform.v1.ContainerStatus.health:type_name -> onprem_ai.platform.v1.ContainerHealth
+	185, // 179: onprem_ai.platform.v1.ContainerStatus.started_at:type_name -> google.protobuf.Timestamp
+	185, // 180: onprem_ai.platform.v1.ContainerStatus.finished_at:type_name -> google.protobuf.Timestamp
+	185, // 181: onprem_ai.platform.v1.AnnouncedControlPlaneEndpointCheck.checked_at:type_name -> google.protobuf.Timestamp
+	143, // 182: onprem_ai.platform.v1.AnnouncedControlPlaneEndpointCheck.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	25,  // 183: onprem_ai.platform.v1.ConnectionStatus.kind:type_name -> onprem_ai.platform.v1.ConnectionKind
+	26,  // 184: onprem_ai.platform.v1.ConnectionStatus.phase:type_name -> onprem_ai.platform.v1.ConnectionPhase
+	185, // 185: onprem_ai.platform.v1.ConnectionStatus.changed_at:type_name -> google.protobuf.Timestamp
+	143, // 186: onprem_ai.platform.v1.ConnectionStatus.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	122, // 187: onprem_ai.platform.v1.ConnectionStatus.inference_gateway_connections:type_name -> onprem_ai.platform.v1.ConnectionStatus
+	185, // 188: onprem_ai.platform.v1.NodeEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	115, // 189: onprem_ai.platform.v1.NodeEvent.transfer:type_name -> onprem_ai.platform.v1.TransferProgress
+	116, // 190: onprem_ai.platform.v1.NodeEvent.inference_service_replica:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaStatus
+	122, // 191: onprem_ai.platform.v1.NodeEvent.connection:type_name -> onprem_ai.platform.v1.ConnectionStatus
+	139, // 192: onprem_ai.platform.v1.NodeEvent.inference_service_replica_event:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaEvent
+	145, // 193: onprem_ai.platform.v1.NodeEvent.error_report:type_name -> onprem_ai.platform.v1.ErrorReport
+	124, // 194: onprem_ai.platform.v1.NodeEvent.software_update:type_name -> onprem_ai.platform.v1.SoftwareUpdateNotice
+	185, // 195: onprem_ai.platform.v1.NodeTelemetry.observed_at:type_name -> google.protobuf.Timestamp
+	128, // 196: onprem_ai.platform.v1.NodeTelemetry.host:type_name -> onprem_ai.platform.v1.HostTelemetry
+	130, // 197: onprem_ai.platform.v1.NodeTelemetry.gpu_devices:type_name -> onprem_ai.platform.v1.GpuTelemetry
+	127, // 198: onprem_ai.platform.v1.NodeTelemetry.containers:type_name -> onprem_ai.platform.v1.ContainerTelemetry
+	126, // 199: onprem_ai.platform.v1.NodeTelemetry.replica_gpu_usage:type_name -> onprem_ai.platform.v1.ReplicaGpuUsage
+	118, // 200: onprem_ai.platform.v1.ReplicaGpuUsage.gpu_allocations:type_name -> onprem_ai.platform.v1.GpuAllocation
+	129, // 201: onprem_ai.platform.v1.HostTelemetry.filesystem_usage:type_name -> onprem_ai.platform.v1.FilesystemUsage
+	143, // 202: onprem_ai.platform.v1.FilesystemUsage.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	20,  // 203: onprem_ai.platform.v1.GpuTelemetry.health:type_name -> onprem_ai.platform.v1.GpuHealth
+	131, // 204: onprem_ai.platform.v1.GpuTelemetry.mig_devices:type_name -> onprem_ai.platform.v1.MigDeviceTelemetry
+	133, // 205: onprem_ai.platform.v1.ModelStorageRequest.list_files:type_name -> onprem_ai.platform.v1.ModelStorageListFilesRequest
+	134, // 206: onprem_ai.platform.v1.ModelStorageRequest.access:type_name -> onprem_ai.platform.v1.ModelStorageAccessRequest
+	143, // 207: onprem_ai.platform.v1.ModelStorageResponse.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	136, // 208: onprem_ai.platform.v1.ModelStorageResponse.file_list:type_name -> onprem_ai.platform.v1.ModelStorageFileList
+	138, // 209: onprem_ai.platform.v1.ModelStorageResponse.access:type_name -> onprem_ai.platform.v1.ModelStorageAccess
+	137, // 210: onprem_ai.platform.v1.ModelStorageFileList.objects:type_name -> onprem_ai.platform.v1.ModelStorageFile
+	185, // 211: onprem_ai.platform.v1.ModelStorageAccess.expires_at:type_name -> google.protobuf.Timestamp
+	180, // 212: onprem_ai.platform.v1.ModelStorageAccess.checksums:type_name -> onprem_ai.platform.v1.ModelStorageAccess.ChecksumsEntry
+	181, // 213: onprem_ai.platform.v1.ModelStorageAccess.required_headers:type_name -> onprem_ai.platform.v1.ModelStorageAccess.RequiredHeadersEntry
+	185, // 214: onprem_ai.platform.v1.InferenceServiceReplicaEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	24,  // 215: onprem_ai.platform.v1.InferenceServiceReplicaEvent.phase_from:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaPhase
+	24,  // 216: onprem_ai.platform.v1.InferenceServiceReplicaEvent.phase_to:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaPhase
+	143, // 217: onprem_ai.platform.v1.InferenceServiceReplicaEvent.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	182, // 218: onprem_ai.platform.v1.InferenceServiceReplicaEvent.context:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaEvent.ContextEntry
+	27,  // 219: onprem_ai.platform.v1.FileTransferRequest.direction:type_name -> onprem_ai.platform.v1.FileTransferDirection
+	185, // 220: onprem_ai.platform.v1.FileTransferRequest.deadline:type_name -> google.protobuf.Timestamp
+	143, // 221: onprem_ai.platform.v1.FileTransferCompleted.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	183, // 222: onprem_ai.platform.v1.ErrorDetail.context:type_name -> onprem_ai.platform.v1.ErrorDetail.ContextEntry
+	185, // 223: onprem_ai.platform.v1.ErrorReport.occurred_at:type_name -> google.protobuf.Timestamp
+	28,  // 224: onprem_ai.platform.v1.ErrorReport.plane:type_name -> onprem_ai.platform.v1.ErrorReportPlane
+	143, // 225: onprem_ai.platform.v1.ErrorReport.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	184, // 226: onprem_ai.platform.v1.ErrorReport.involved_object_ids:type_name -> onprem_ai.platform.v1.ErrorReport.InvolvedObjectIdsEntry
+	144, // 227: onprem_ai.platform.v1.ErrorReport.package_files:type_name -> onprem_ai.platform.v1.ErrorReportPackageFile
+	185, // 228: onprem_ai.platform.v1.ErrorReport.last_occurred_at:type_name -> google.protobuf.Timestamp
+	29,  // 229: onprem_ai.platform.v1.ErrorReport.package_state:type_name -> onprem_ai.platform.v1.ErrorReportPackageState
+	30,  // 230: onprem_ai.platform.v1.ComputeDeviceProcess.attribution:type_name -> onprem_ai.platform.v1.DeviceProcessAttribution
+	185, // 231: onprem_ai.platform.v1.ComputeDeviceProcess.started_at:type_name -> google.protobuf.Timestamp
+	31,  // 232: onprem_ai.platform.v1.ComputeDeviceProcess.ownership:type_name -> onprem_ai.platform.v1.ComputeDeviceProcessOwnership
+	185, // 233: onprem_ai.platform.v1.ComputeDeviceProcessResult.observed_at:type_name -> google.protobuf.Timestamp
+	147, // 234: onprem_ai.platform.v1.ComputeDeviceProcessResult.processes:type_name -> onprem_ai.platform.v1.ComputeDeviceProcess
+	143, // 235: onprem_ai.platform.v1.ComputeDeviceProcessResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	186, // 236: onprem_ai.platform.v1.TerminateComputeDeviceProcessRequest.term_grace:type_name -> google.protobuf.Duration
+	186, // 237: onprem_ai.platform.v1.TerminateComputeDeviceProcessRequest.kill_grace:type_name -> google.protobuf.Duration
+	32,  // 238: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult.outcome:type_name -> onprem_ai.platform.v1.TerminationOutcome
+	33,  // 239: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult.mechanism:type_name -> onprem_ai.platform.v1.TerminationMechanism
+	148, // 240: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult.device_after:type_name -> onprem_ai.platform.v1.ComputeDeviceProcessResult
+	143, // 241: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	143, // 242: onprem_ai.platform.v1.ChangeCachedFileSetDirectoryResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	143, // 243: onprem_ai.platform.v1.RestartLifecycleManagerResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	185, // 244: onprem_ai.platform.v1.ContainerInspectResult.observed_at:type_name -> google.protobuf.Timestamp
+	159, // 245: onprem_ai.platform.v1.ContainerInspectResult.processes:type_name -> onprem_ai.platform.v1.ContainerProcessRow
+	160, // 246: onprem_ai.platform.v1.ContainerInspectResult.mounts:type_name -> onprem_ai.platform.v1.ContainerMount
+	143, // 247: onprem_ai.platform.v1.ContainerInspectResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	34,  // 248: onprem_ai.platform.v1.HostLogReadRequest.host_log:type_name -> onprem_ai.platform.v1.HostLog
+	185, // 249: onprem_ai.platform.v1.HostLogReadRequest.since:type_name -> google.protobuf.Timestamp
+	185, // 250: onprem_ai.platform.v1.HostLogReadRequest.until:type_name -> google.protobuf.Timestamp
+	185, // 251: onprem_ai.platform.v1.HostLogReadResult.observed_at:type_name -> google.protobuf.Timestamp
+	143, // 252: onprem_ai.platform.v1.HostLogReadResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	35,  // 253: onprem_ai.platform.v1.ConsoleLogChunk.console_log_source:type_name -> onprem_ai.platform.v1.ConsoleLogSource
+	36,  // 254: onprem_ai.platform.v1.ConsoleLogChunk.stream_finished:type_name -> onprem_ai.platform.v1.ConsoleLogStreamOutcome
+	163, // 255: onprem_ai.platform.v1.ConsoleLogFollowRequest.inference_service_replica:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaOutputTarget
+	185, // 256: onprem_ai.platform.v1.ConsoleLogFollowRequest.follow_until:type_name -> google.protobuf.Timestamp
+	166, // 257: onprem_ai.platform.v1.InferenceServiceReplicaJobRequest.start:type_name -> onprem_ai.platform.v1.StartInferenceServiceReplicaJob
+	167, // 258: onprem_ai.platform.v1.InferenceServiceReplicaJobRequest.read:type_name -> onprem_ai.platform.v1.ReadInferenceServiceReplicaJob
+	168, // 259: onprem_ai.platform.v1.InferenceServiceReplicaJobRequest.cancel:type_name -> onprem_ai.platform.v1.CancelInferenceServiceReplicaJob
+	81,  // 260: onprem_ai.platform.v1.StartInferenceServiceReplicaJob.deployment_plan:type_name -> onprem_ai.platform.v1.DeploymentPlanReference
+	170, // 261: onprem_ai.platform.v1.InferenceServiceReplicaJobResult.job:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaJob
+	143, // 262: onprem_ai.platform.v1.InferenceServiceReplicaJobResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	37,  // 263: onprem_ai.platform.v1.InferenceServiceReplicaJob.state:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaJobState
+	185, // 264: onprem_ai.platform.v1.InferenceServiceReplicaJob.started_at:type_name -> google.protobuf.Timestamp
+	185, // 265: onprem_ai.platform.v1.InferenceServiceReplicaJob.finished_at:type_name -> google.protobuf.Timestamp
+	171, // 266: onprem_ai.platform.v1.InferenceServiceReplicaJob.output_lines:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaJobOutputLine
+	143, // 267: onprem_ai.platform.v1.InferenceServiceReplicaJob.failure:type_name -> onprem_ai.platform.v1.ErrorDetail
+	143, // 268: onprem_ai.platform.v1.InferenceServiceReplicaJob.cancellation:type_name -> onprem_ai.platform.v1.ErrorDetail
+	38,  // 269: onprem_ai.platform.v1.NodeMaintenance.phase:type_name -> onprem_ai.platform.v1.MaintenancePhase
+	39,  // 270: onprem_ai.platform.v1.NodeMaintenance.reason:type_name -> onprem_ai.platform.v1.MaintenanceReason
+	173, // 271: onprem_ai.platform.v1.NodeMaintenance.requester:type_name -> onprem_ai.platform.v1.MaintenanceRequester
+	185, // 272: onprem_ai.platform.v1.NodeMaintenance.grace_period_ends_at:type_name -> google.protobuf.Timestamp
+	185, // 273: onprem_ai.platform.v1.NodeMaintenance.changed_at:type_name -> google.protobuf.Timestamp
+	174, // 274: onprem_ai.platform.v1.MaintenanceRequester.control_plane_request:type_name -> onprem_ai.platform.v1.ControlPlaneMaintenanceRequest
+	175, // 275: onprem_ai.platform.v1.MaintenanceRequester.node_automatic:type_name -> onprem_ai.platform.v1.NodeAutomaticMaintenance
+	177, // 276: onprem_ai.platform.v1.MaintenanceRequest.start:type_name -> onprem_ai.platform.v1.StartMaintenance
+	178, // 277: onprem_ai.platform.v1.MaintenanceRequest.end:type_name -> onprem_ai.platform.v1.EndMaintenance
+	186, // 278: onprem_ai.platform.v1.StartMaintenance.grace_period:type_name -> google.protobuf.Duration
+	172, // 279: onprem_ai.platform.v1.MaintenanceResult.maintenance:type_name -> onprem_ai.platform.v1.NodeMaintenance
+	143, // 280: onprem_ai.platform.v1.MaintenanceResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	45,  // 281: onprem_ai.platform.v1.InferenceManagementService.Connect:input_type -> onprem_ai.platform.v1.InferenceNodeMessage
+	41,  // 282: onprem_ai.platform.v1.InferenceNodeEnrollmentService.EnrollInferenceNode:input_type -> onprem_ai.platform.v1.EnrollInferenceNodeRequest
+	43,  // 283: onprem_ai.platform.v1.InferenceNodeEnrollmentService.LeaveInferenceNode:input_type -> onprem_ai.platform.v1.LeaveInferenceNodeRequest
+	46,  // 284: onprem_ai.platform.v1.InferenceManagementService.Connect:output_type -> onprem_ai.platform.v1.ControlPlaneMessage
+	42,  // 285: onprem_ai.platform.v1.InferenceNodeEnrollmentService.EnrollInferenceNode:output_type -> onprem_ai.platform.v1.EnrollInferenceNodeResponse
+	44,  // 286: onprem_ai.platform.v1.InferenceNodeEnrollmentService.LeaveInferenceNode:output_type -> onprem_ai.platform.v1.LeaveInferenceNodeResponse
+	284, // [284:287] is the sub-list for method output_type
+	281, // [281:284] is the sub-list for method input_type
+	281, // [281:281] is the sub-list for extension type_name
+	281, // [281:281] is the sub-list for extension extendee
+	0,   // [0:281] is the sub-list for field type_name
 }
 
 func init() { file_onprem_ai_platform_v1_inference_management_proto_init() }

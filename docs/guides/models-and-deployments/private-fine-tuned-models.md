@@ -5,8 +5,7 @@ description: Serve a LoRA adapter or merged weights you fine-tuned from a privat
 ---
 
 Weights in a private Hugging Face repository, read with a token that reads nothing else; a
-profile in a catalog of your own pins the commit. Never build the adapter into an image: such an
-image runs only where it was built, and publishing it publishes the adapter.
+profile in a catalog of your own pins the commit.
 
 Merged weights (adapter folded into the base): the same, as the profile's only weights entry.
 

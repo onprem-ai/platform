@@ -35,12 +35,12 @@ var updateRemovedFlags = removedFlags{
 // update: the release server names it.
 const replacedByReleaseServer = "the release server names the next release: run onprem-ai-ctl update without it"
 
-// The release is chosen in the one-line installer, and the proxy is taken from
+// The release is named in the one-line installer's address, and the proxy is taken from
 // the standard variables (docs/architecture/installation.md). The addresses and
 // the ports are options of their own.
 const (
-	replacedByOneLineInstaller = "this program installs only its own release; choose the release in the one-line installer: " +
-		"curl -fsSL https://get.onprem.ai/control-plane | sh -s -- --release X.Y.Z"
+	replacedByOneLineInstaller = "this program installs only its own release; name the release in the one-line installer's address: " +
+		"curl -fsSL https://get.onprem.ai/control-plane/vX.Y.Z | sh"
 	settingsLocation          = "before the command at a new install, or as a line in /etc/onprem-ai/control-plane/config.env"
 	replacedByProxySetting    = "set the variable HTTPS_PROXY=URL " + settingsLocation
 	replacedByProxyExceptions = "set the variable NO_PROXY=LIST " + settingsLocation

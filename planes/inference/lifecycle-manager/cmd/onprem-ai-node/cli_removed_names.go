@@ -20,7 +20,7 @@ const (
 	replacedByControlPlaneAddresses = "use --control-plane-addresses HOST[:PORT][,HOST[:PORT]...]"
 	replacedBySoftwareRelease       = "use --software-release-url URL"
 	replacedByRootCertificate       = "use --control-plane-root-certificate-sha256 HEX"
-	replacedByRelease               = "use --release X.Y.Z"
+	replacedByRelease               = "this program installs only its own release; name the release in the one-line installer's address: curl -fsSL https://get.onprem.ai/node/vX.Y.Z | sh"
 	replacedByReleaseManifest       = "use --release-manifest-sha256 DIGEST"
 	replacedByProxyVariable         = "set the variable HTTPS_PROXY=http://HOST:PORT for the install command"
 	replacedByNoProxyVariable       = "set the variable NO_PROXY=LIST for the install command"

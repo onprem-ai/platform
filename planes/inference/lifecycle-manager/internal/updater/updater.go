@@ -29,6 +29,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -93,6 +94,14 @@ type manifest struct {
 	BuiltAt        string                 `json:"built_at"`
 	Files          []manifestFile         `json:"files"`
 	Images         []imageRef             `json:"images"`
+}
+
+// IsBuildOf says whether this manifest and another publish the same build:
+// the same files with the same digests. A promotion builds nothing, it
+// publishes a candidate's files again under the stable release's name, so a
+// stable manifest that is the build of a candidate's shows the promotion.
+func (m *manifest) IsBuildOf(other *manifest) bool {
+	return slices.Equal(m.Files, other.Files)
 }
 
 // markerFile is the pending-switch marker beside the `current` symlink: it
@@ -1170,39 +1179,6 @@ func orNone(active version.ReleaseVersion) string {
 		return "none"
 	}
 	return active.Exact()
-}
-
-// latestPointer is the stable pointer at platform/latest.json: the stable
-// version and, per target, the inference-node file and its digest. Its
-// manifest_sha256 field, when present, lets a first install verify the
-// manifest against a digest read from a different object.
-type latestPointer struct {
-	Version        version.ReleaseVersion `json:"version"`
-	ManifestSHA256 string                 `json:"manifest_sha256"`
-}
-
-// LatestStable reads the stable pointer and returns the release it names
-// with the digest the manifest must match.
-func (e *Executor) LatestStable(ctx context.Context) (version.ReleaseVersion, string, error) {
-	body, err := e.download(ctx, e.paths().root+"/platform/latest.json",
-		"the latest-release pointer", documentDownloadLimit)
-	if err != nil {
-		return version.ReleaseVersion{}, "", err
-	}
-	var pointer latestPointer
-	if err := json.Unmarshal(body, &pointer); err != nil || pointer.Version.IsZero() {
-		return version.ReleaseVersion{}, "", unexpectedFailure("latest-pointer-unreadable",
-			"the latest-release pointer at %s/platform/latest.json is not readable by this installer (%v): the pointer file is published in a format the installer does not understand. This is a defect on the distribution service; an error report has the detail; contact support with the error report id.",
-			e.paths().root, err)
-	}
-	digest := pointer.ManifestSHA256
-	if digest == "" {
-		digest, err = e.ManifestDigestOf(ctx, pointer.Version)
-		if err != nil {
-			return version.ReleaseVersion{}, "", err
-		}
-	}
-	return pointer.Version, digest, nil
 }
 
 // ManifestDigestOf reads the published manifest digest beside the manifest

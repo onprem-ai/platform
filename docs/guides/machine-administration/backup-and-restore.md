@@ -67,7 +67,7 @@ Onto the same machine or a new one, with the same release as the backup (the rel
 1. Install the control plane of that release:
 
    ```sh
-   curl -fsSL https://get.onprem.ai/control-plane | sh -s -- --release <release>
+   curl -fsSL https://get.onprem.ai/control-plane/v<release> | sh
    ```
 
 2. Stop it and put back the secrets, the settings and the machine's identity:

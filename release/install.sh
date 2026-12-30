@@ -7,15 +7,13 @@
 #   curl -fsSL https://get.onprem.ai/node | sh -s -- uninstall       remove the inference node
 #
 # One file for every release, published three times (/node and /control-plane set
-# MODE below). It runs as you: it checks the arguments, chooses the release (the
-# one installed here; for a new machine the one the release server names; or
-# --release), fetches the release's programs and verifies them against the
-# release manifest's digests. Then it names what it does as root and asks sudo
-# once: root copies the verified programs into its own directory, checks them
-# again, and hands over to onprem-ai-ctl and onprem-ai-node.
+# MODE below), and per release with it written in (get.onprem.ai/<namespace>/vX.Y.Z).
+# It runs as you: it checks the arguments, chooses the release (that one; else the one
+# installed here; else the release server's), fetches the programs, verifies them against the
+# release manifest's digests, names what it does as root and asks sudo once: root copies
+# them into its own directory, checks them again and hands over to onprem-ai-ctl and onprem-ai-node.
 #
-# This is the one place a release is chosen: the programs install only themselves.
-# The options for addresses, ports and TLS files go on to them as they are; every
+# The programs install only themselves; the options for addresses, ports and TLS files go on to them as they are; every
 # other setting is in their config files. The outbound proxy is never an option: the
 # downloads here and both programs read HTTPS_PROXY, HTTP_PROXY, NO_PROXY, ALL_PROXY.
 set -eu
@@ -25,7 +23,7 @@ MIRROR_VARIABLE=${SOFTWARE_RELEASE_URL:-${DISTRIBUTION_BASE_URL:-}}
 SOFTWARE_RELEASE_URL=${MIRROR_VARIABLE:-https://get.onprem.ai} SOFTWARE_RELEASE_URL_OPTION=
 RELEASE= # a release's own published copy (get.onprem.ai/<namespace>/v<release>) sets its release here
 PASSTHROUGH='' CTL_FLAGS='' UNINSTALL_FLAGS='' # for onprem-ai-node install, onprem-ai-ctl install, onprem-ai-node uninstall
-CTL_OPTION='' NODE_OPTION='' OPTION_FROM_5_10_9='' # the last option given of the kind
+CTL_OPTION='' NODE_OPTION='' OPTION_FROM_5_10_9='' RELEASE_OPTION='' # the last option given of the kind
 GATEWAY_ADDRESS='' GATEWAY_ADMIN_ADDRESS=''         # the two address options of releases before 5.10.9
 MODE=both # the published node/ and control-plane/ copies set this to their own word
 
@@ -34,11 +32,11 @@ BLUE='' RED='' RESET=''
 if [ -z "${NO_COLOR:-}" ] && [ -t 1 ] && [ -t 2 ]; then BLUE=$(printf '\033[34m') RED=$(printf '\033[31m') RESET=$(printf '\033[0m'); fi
 fail() { printf '%sError: %s%s\n' "$RED" "$*" "$RESET" >&2; exit 1; }
 usage() {
-  printf 'Usage: install.sh [node | control-plane] [--release X.Y.Z[-rc.N]] [--container-engine docker|podman] [--if-installed restart|reinstall|reset] [--software-release-url URL] [-y|--yes]\n'
+  printf 'Usage: install.sh [node | control-plane] [--container-engine docker|podman] [--if-installed restart|reinstall|reset] [--software-release-url URL] [-y|--yes]\n'
   printf '       install.sh uninstall [--remove-data] [--dry-run] [-y|--yes]\n'
   printf '  no word installs the control plane and an inference node on this machine\n'
   printf '  behind an outbound proxy, set the usual variables first: export HTTPS_PROXY=http://proxy:3128 NO_PROXY=10.0.0.0/8,.example.com; the downloads, the control plane and the node use them, and a new install saves them\n'
-  printf '  --release  the release to install on a new machine; without it, the one the release server names. An installed control plane is installed again as the release it runs\n'
+  printf '  one release: its own copy of this script, https://get.onprem.ai/<platform|node|control-plane>/vX.Y.Z; without it, a new machine gets the release the release server names, and an installed control plane is installed again as the release it runs\n'
   printf '  --software-release-url  a mirror: where this script and the programs download releases from\n'
   printf 'The control plane:\n'
   printf '  --api-address HOST, --api-https-port PORT      where API clients reach it; default: the addresses of this machine, port 443\n'
@@ -70,7 +68,7 @@ while [ $# -gt 0 ]; do
     --if-installed) [ $# -ge 2 ] || usage_error "$1 needs a value."
       [ "$2" != update ] || fail "--if-installed update is removed: an inference node is updated only from its control plane (Updates page). To install it again, use --if-installed reinstall."
       PASSTHROUGH="$PASSTHROUGH $1 $2"; shift 2 ;;
-    --release) [ $# -ge 2 ] || usage_error "$1 needs a value."; RELEASE=$2; shift 2 ;;
+    --release|--release=*|-v|--version) RELEASE_OPTION=$1; shift; [ "${RELEASE_OPTION#*=}" != "$RELEASE_OPTION" ] || [ $# -eq 0 ] || shift ;;
     --software-release-url) [ $# -ge 2 ] || usage_error "$1 needs a value."; SOFTWARE_RELEASE_URL_OPTION=$2; shift 2 ;;
     --control-plane-addresses) [ $# -ge 2 ] || usage_error "$1 needs a value."; NODE_OPTION=$1 OPTION_FROM_5_10_9=$1; PASSTHROUGH="$PASSTHROUGH $1 $2"; shift 2 ;;
     --api-address|--api-https-port|--api-tls-mode|--api-http-port|--node-connect-address|--node-connect-https-port|--admin-address|--admin-https-port)
@@ -82,7 +80,7 @@ while [ $# -gt 0 ]; do
     --container-engine) [ $# -ge 2 ] || usage_error "$1 needs a value."; CONTAINER_ENGINE=$2; PASSTHROUGH="$PASSTHROUGH $1 $2"; [ "$MODE" = node ] || CTL_FLAGS="$CTL_FLAGS $1 $2"; shift 2 ;;
     --join-token) [ $# -ge 2 ] || usage_error "$1 needs a value."; JOIN_TOKEN=$2; shift 2 ;;
     --control-plane-root-certificate-sha256) [ $# -ge 2 ] || usage_error "$1 needs a value."; ROOT_CERTIFICATE_SHA256=$2; shift 2 ;;
-    -v|--version) renamed "$1" --release ;; --base-url) renamed "$1" --software-release-url ;;
+    --base-url) renamed "$1" --software-release-url ;;
     -cp|--control-plane-address) renamed "$1" --control-plane-addresses ;; --api-gateway-public-base-url) renamed "$1" --api-address ;;
     --ca-sha256) renamed "$1" --control-plane-root-certificate-sha256 ;; --takeover) renamed "$1" '--if-installed reinstall' ;;
     --action) renamed "$1" --if-installed ;;
@@ -92,6 +90,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 # The flags are checked here, before root, so a mistyped command fails unprivileged.
+# Only the address names a release, so a copy with its release written in installs that one.
+[ -z "$RELEASE_OPTION" ] || { NAMESPACE=$MODE; case "$MODE" in both) NAMESPACE=platform ;; uninstall) NAMESPACE=node ;; esac
+  fail "${RELEASE_OPTION%%=*} is not an option: a release is named in the installer's address. Nothing was changed. Run the same command with https://get.onprem.ai/$NAMESPACE/vX.Y.Z (for an inference node, copy the whole command from Servers, Add Inference Node)."; }
 case "$MODE:${JOIN_TOKEN:+t}${ROOT_CERTIFICATE_SHA256:+c}" in
   uninstall:?*) fail "uninstall takes no join token; it removes this machine's inference node." ;;
   *:t|*:c) fail "--join-token and --control-plane-root-certificate-sha256 come together: copy the whole install command from Servers, Add Inference Node." ;;
@@ -105,7 +106,7 @@ esac
 case "$MODE:$PASSTHROUGH" in control-plane:*--if-installed*) fail "--if-installed is the inference node's: use install.sh node, or no word to install both." ;; esac
 case "$MODE:${GATEWAY_ADDRESS:+g}$PASSTHROUGH" in
   uninstall:g*|uninstall:*--if-installed*|uninstall:*--control-plane-addresses*)
-    fail "uninstall takes only --remove-data, --dry-run and --yes (and --release and --software-release-url for the build to run)." ;;
+    fail "uninstall takes only --remove-data, --dry-run and --yes (and --software-release-url for the build to run)." ;;
 esac
 [ "${MIRROR_VARIABLE:-$SOFTWARE_RELEASE_URL_OPTION}" = "${SOFTWARE_RELEASE_URL_OPTION:-$MIRROR_VARIABLE}" ] ||
   fail "--software-release-url $SOFTWARE_RELEASE_URL_OPTION and the variable SOFTWARE_RELEASE_URL (or DISTRIBUTION_BASE_URL), $MIRROR_VARIABLE, name two servers. Nothing was changed. Run the same command without one of them."
@@ -260,10 +261,9 @@ if [ "$MODE" != node ] && [ "$MODE" != uninstall ]; then
   [ -n "$RELEASE" ] || RELEASE=$INSTALLED_CONTROL_PLANE
 fi
 if [ -z "$RELEASE" ] && [ "$MODE" = node ]; then
-  # An inference node is installed at the release its control plane names
-  # (--release in the command from Servers, Add Inference Node). A control plane
-  # up to 5.7.0 names none: the frozen pointer then names the newest 5.7.x.
-  [ -z "$OPTION_FROM_5_10_9" ] || fail "$OPTION_FROM_5_10_9 needs the release of your control plane beside it. Nothing was changed. Copy the whole command from Servers, Add Inference Node, or add --release X.Y.Z, the release your control plane runs."
+  # A node is installed at its control plane's release, named by the address of the command
+  # from Servers, Add Inference Node. Up to 5.7.0 none is named: the newest 5.7.x then.
+  [ -z "$OPTION_FROM_5_10_9" ] || fail "$OPTION_FROM_5_10_9 needs the release of your control plane. Nothing was changed. Copy the whole command from Servers, Add Inference Node: its address, https://get.onprem.ai/node/vX.Y.Z, names the release your control plane runs."
   fetch_or_fail "$(downloads_url platform/latest.json)" "$WORKDIR/latest.json" \
     "could not read the latest-release pointer from $(downloads_url platform/latest.json). Check the network (or pass --software-release-url for a mirror) and retry."
   RELEASE=$(json_value version "$WORKDIR/latest.json")
@@ -281,7 +281,7 @@ if [ -z "$RELEASE" ]; then
   RELEASE=$(json_value next_release "$WORKDIR/next-update.json")
   case "$RELEASE" in [0-9]*.[0-9]*.[0-9]*) ;; *) RELEASE= ;; esac
   [ -n "$RELEASE" ] ||
-    fail "the release server names no release to install ($NEXT_UPDATE_URL answered: $(head -c 500 "$WORKDIR/next-update.json")). Retry in a moment, or name the release with --release."
+    fail "the release server names no release to install ($NEXT_UPDATE_URL answered: $(head -c 500 "$WORKDIR/next-update.json")). Retry in a moment, or name the release in the address: https://get.onprem.ai/<platform|node|control-plane>/vX.Y.Z."
 fi
 # How the older programs are called, decided by the release and never by a probe:
 # - Up to 5.8 the control plane's program takes its release and every setting as
@@ -304,7 +304,7 @@ elif [ -n "$GATEWAY_ADDRESS" ]; then
 elif [ -n "$GATEWAY_ADMIN_ADDRESS" ]; then renamed --control-plane-admin-address "--admin-address HOST, and --admin-https-port PORT for another port than 3443"; fi
 MANIFEST_KEY="platform/releases/v$RELEASE/manifest.json"
 fetch_or_fail "$(downloads_url "$MANIFEST_KEY")" "$WORKDIR/manifest.json" \
-  "could not read the release manifest at $(downloads_url "$MANIFEST_KEY"). If you pinned --release $RELEASE, check that this release exists; otherwise the release may not be published yet. Retry in a moment."
+  "could not read the release manifest at $(downloads_url "$MANIFEST_KEY"). If the address named release $RELEASE, check that this release exists; otherwise the release may not be published yet. Retry in a moment."
 
 MANIFEST_SHA=$(sha256_of "$WORKDIR/manifest.json")
 # fetch_program COMPONENT PROGRAM: the release's build of COMPONENT for this
@@ -319,7 +319,7 @@ fetch_program() {
   ' "$WORKDIR/manifest.json")
   file=$(printf '%s\n' "$entry" | sed -n 1p); sha=$(printf '%s\n' "$entry" | sed -n 2p)
   [ -n "$file" ] && [ -n "$sha" ] ||
-    fail "release $RELEASE publishes no $TARGET build of $2. Choose another release with --release; if this is the latest, report it with this output."
+    fail "release $RELEASE publishes no $TARGET build of $2. Choose another release in the address (https://get.onprem.ai/<platform|node|control-plane>/vX.Y.Z); if this is the latest, report it with this output."
   printf '%s==>%s Fetching %s %s for %s\n' "$BLUE" "$RESET" "$2" "$RELEASE" "$TARGET"
   fetch_or_fail "$(downloads_url "platform/components/$1/v$RELEASE/$file")" "$WORKDIR/$1.tar.gz" \
     "could not download $2 of $RELEASE. Check the network (or pass --software-release-url for a mirror) and retry."

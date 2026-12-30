@@ -51,7 +51,7 @@ func TestInstallJoinsBeforeItDownloads(t *testing.T) {
 	fixture.ownership.assertOneOwnerPerTree(t, fixture.ownershipRunner, "the install with a join")
 	out := fixture.stdout.String()
 	joinedAt := strings.Index(out, "==> Joined: this machine is inference node")
-	fetchedAt := strings.Index(out, "Fetching the latest-release pointer")
+	fetchedAt := strings.Index(out, "Fetching the published digest of the release manifest")
 	if joinedAt < 0 || fetchedAt < 0 || joinedAt > fetchedAt {
 		t.Fatalf("the join did not come before the download:\n%s", out)
 	}
@@ -305,7 +305,7 @@ func TestInstallWithAnotherControlPlanesIdentityRefusesBeforeDownloading(t *test
 			t.Fatalf("the refusal does not say %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "Fetching the latest-release pointer") || strings.Contains(out, "downloading:") {
+	if strings.Contains(out, "Fetching the published digest") || strings.Contains(out, "downloading:") {
 		t.Fatalf("the refused install downloaded:\n%s", out)
 	}
 	if len(fake.Enrollments()) != 0 {

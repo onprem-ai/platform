@@ -261,8 +261,6 @@ func newInstallFixture(t *testing.T, release string) *installFixture {
 			fixture.downloads.Add(1)
 		}
 		switch {
-		case r.URL.Path == "/v1/downloads/platform/latest.json":
-			_, _ = fmt.Fprintf(w, `{"version":%q,"manifest_sha256":%q}`, release, fixture.manifestSHA)
 		case strings.HasSuffix(r.URL.Path, "/manifest.json"):
 			_, _ = w.Write(manifestBody)
 		case strings.HasSuffix(r.URL.Path, "/manifest.json.sha256"):
@@ -312,6 +310,15 @@ func (f *installFixture) run(t *testing.T, args ...string) int {
 	return f.runWith(t, config.Settings{SoftwareReleaseURL: f.distribution.URL, Version: "0.0.0-test"}, args...)
 }
 
+// program is the release of the program under test: the fixture's release,
+// as its stable name or, for a candidate, its candidate name.
+func (f *installFixture) program() programRelease {
+	if stable, _, isCandidate := strings.Cut(f.release, "-rc."); isCandidate {
+		return programRelease{stable: stable, candidate: f.release}
+	}
+	return programRelease{stable: f.release}
+}
+
 func (f *installFixture) runWith(t *testing.T, settings config.Settings, args ...string) int {
 	t.Helper()
 	// The node's health endpoint is the fake distribution server itself: the
@@ -358,6 +365,7 @@ func (f *installFixture) runWith(t *testing.T, settings config.Settings, args ..
 		interactive:    func() bool { return f.terminal },
 		stdin:          strings.NewReader(f.answers),
 		resetDocker:    func() (uninstallDocker, error) { return docker, nil },
+		program:        f.program(),
 		hostname:       func() string { return "___probe___-gpu-host" },
 	})
 }
@@ -473,10 +481,20 @@ func TestInstallFirstVersionUnhealthyKeepsTheBytesAndNamesTheConfiguration(t *te
 	}
 }
 
-func TestInstallRefusesABadVersionAndANonRootCaller(t *testing.T) {
+func TestInstallRefusesABadVersionAnotherReleaseAndANonRootCaller(t *testing.T) {
 	fixture := newJoinedInstallFixture(t, "3.2.0")
 	if code := fixture.run(t, "--release", "3.1"); code != 1 || !strings.Contains(fixture.stderr.String(), "is not a release version") {
 		t.Fatalf("exit %d, stderr %s", code, fixture.stderr.String())
+	}
+	fixture.stderr.Reset()
+	if code := fixture.run(t, "--release", "3.3.0"); code != 1 ||
+		!strings.Contains(fixture.stderr.String(), "This program does not install release 3.3.0") ||
+		!strings.Contains(fixture.stderr.String(), "installs only release 3.2.0") ||
+		!strings.Contains(fixture.stderr.String(), "curl -fsSL https://get.onprem.ai/node/v3.3.0 | sh") {
+		t.Fatalf("another release: exit %d, stderr %s", code, fixture.stderr.String())
+	}
+	if fixture.downloads.Load() != 0 {
+		t.Fatalf("a refused release downloaded %d files", fixture.downloads.Load())
 	}
 	fixture.stderr.Reset()
 	settings := config.Settings{SoftwareReleaseURL: fixture.distribution.URL}

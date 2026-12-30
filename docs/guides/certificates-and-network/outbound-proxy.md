@@ -173,7 +173,7 @@ Each inference node, with the command from **Servers**, **Add Inference Node**:
 
 ```sh
 curl -fsSL https://get.onprem.ai/node/v<release> | sh -s -- \
-  --release <release> --control-plane-addresses 192.168.0.250 \
+  --control-plane-addresses 192.168.0.250 \
   --control-plane-root-certificate-sha256 <fingerprint> --join-token <token>
 ```
 

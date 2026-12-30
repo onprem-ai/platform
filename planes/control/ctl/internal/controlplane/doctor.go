@@ -159,7 +159,7 @@ func Doctor(ctx context.Context, stack engine.Stack, machine Machine, layout Lay
 		}
 	} else {
 		checks = append(checks, Check{Name: "release", Detail: fmt.Sprintf("the installed release is not recorded (%v)", err),
-			Fix: "Run curl -fsSL https://get.onprem.ai/control-plane | sh -s -- --release X.Y.Z with the release this machine runs, to record it again; the data is kept."})
+			Fix: "Run curl -fsSL https://get.onprem.ai/control-plane/vX.Y.Z | sh, with X.Y.Z the release this machine runs, to record it again; the data is kept."})
 	}
 	if err := CheckEngine(ctx, stack); err != nil {
 		report.Checks = append(checks, Check{Name: "container engine", Detail: err.Error(), Fix: "Fix it as said, then run onprem-ai-ctl doctor again."})

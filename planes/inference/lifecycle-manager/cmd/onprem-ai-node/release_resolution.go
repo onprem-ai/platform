@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -15,33 +16,98 @@ import (
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/version"
 )
 
-// resolveRelease is the release to lay down: the pinned version, or the
-// latest stable from the distribution's pointer. The manifest digest comes
-// from the pointer when the caller did not supply one, so the manifest is
-// always verified against a digest read from a different object than the
-// manifest itself.
-func resolveRelease(ctx context.Context, executor *updater.Executor, versionFlag, manifestSHA string, stdout io.Writer) (version.ReleaseVersion, updater.Pin, error) {
-	if versionFlag != "" {
-		release, err := version.ParseReleaseVersion(versionFlag)
-		if err != nil {
-			return version.ReleaseVersion{}, updater.Pin{}, &installer.Failure{Code: "release-version-invalid", Expected: true, Message: fmt.Sprintf(
-				"the --release value %s is not a release version: the vocabulary is X.Y.Z (a stable release, for example 3.1.0) or X.Y.Z-rc.N (a release candidate, for example 3.1.0-rc.2); anything else is refused.", versionFlag)}
-		}
-		if manifestSHA == "" {
-			digest, err := executor.ManifestDigestOf(ctx, release)
-			if err != nil {
-				return version.ReleaseVersion{}, updater.Pin{}, err
-			}
-			manifestSHA = digest
-		}
-		return release, updater.Pin{Version: release, ManifestSHA256: manifestSHA}, nil
+// programRelease is the release this program is: the stable release it
+// becomes when it is promoted, and the release candidate it was built as
+// (empty in a build that is not a candidate, such as a development build).
+// A promotion builds nothing, so one program is both, and only the release
+// server says which one is published as its build.
+type programRelease struct {
+	stable    string
+	candidate string
+}
+
+// ownProgramRelease is this build's release.
+func ownProgramRelease() programRelease {
+	return programRelease{stable: version.StableReleaseVersion, candidate: version.ReleaseCandidateVersion}
+}
+
+// names says which releases this program can be, in a refusal.
+func (p programRelease) names() string {
+	if p.candidate == "" {
+		return "release " + p.stable
 	}
-	_, _ = fmt.Fprintln(stdout, "==> Fetching the latest-release pointer")
-	release, digest, err := executor.LatestStable(ctx)
+	return fmt.Sprintf("its release candidate %s or its stable release %s", p.candidate, p.stable)
+}
+
+// is says whether a release is one of this program's two names.
+func (p programRelease) is(release version.ReleaseVersion) bool {
+	return release.Exact() == p.stable || (p.candidate != "" && release.Exact() == p.candidate)
+}
+
+// resolveRelease is the release to lay down: always this program's own. The
+// one-line installer names it with --release, which must be one of the
+// program's two names; any other release is refused, because that release's
+// own program installs it. Run by hand without --release, it is the stable
+// release when the release server publishes it as this program's build,
+// otherwise the candidate. The manifest digest is the caller's, or the one
+// published beside the manifest, so the manifest is always verified against a
+// digest read from a different object than the manifest itself.
+func resolveRelease(ctx context.Context, executor *updater.Executor, program programRelease, releaseFlag, manifestSHA string, stdout io.Writer) (version.ReleaseVersion, updater.Pin, error) {
+	release, err := releaseOfThisProgram(ctx, executor, program, releaseFlag, stdout)
 	if err != nil {
 		return version.ReleaseVersion{}, updater.Pin{}, err
 	}
-	return release, updater.Pin{Version: release, ManifestSHA256: digest}, nil
+	if manifestSHA == "" {
+		_, _ = fmt.Fprintf(stdout, "==> Fetching the published digest of the release manifest for %s\n", release.Exact())
+		if manifestSHA, err = executor.ManifestDigestOf(ctx, release); err != nil {
+			return version.ReleaseVersion{}, updater.Pin{}, err
+		}
+	}
+	return release, updater.Pin{Version: release, ManifestSHA256: manifestSHA}, nil
+}
+
+func releaseOfThisProgram(ctx context.Context, executor *updater.Executor, program programRelease, releaseFlag string, stdout io.Writer) (version.ReleaseVersion, error) {
+	if releaseFlag != "" {
+		release, err := version.ParseReleaseVersion(releaseFlag)
+		if err != nil {
+			return version.ReleaseVersion{}, &installer.Failure{Code: "release-version-invalid", Expected: true, Message: fmt.Sprintf(
+				"the --release value %s is not a release version: the vocabulary is X.Y.Z (a stable release, for example 3.1.0) or X.Y.Z-rc.N (a release candidate, for example 3.1.0-rc.2); anything else is refused.", releaseFlag)}
+		}
+		if !program.is(release) {
+			return version.ReleaseVersion{}, &installer.Failure{Code: "release-of-another-program", Expected: true, Message: fmt.Sprintf(
+				"This program does not install release %s.\nCause: this onprem-ai-node installs only %s. Nothing was changed.\nFix: run the one-line installer of release %s, it downloads that release's own program: curl -fsSL https://get.onprem.ai/node/v%s | sh",
+				release.Exact(), program.names(), release.Exact(), release.Exact())}
+		}
+		return release, nil
+	}
+	stable, err := version.ParseReleaseVersion(program.stable)
+	if err != nil {
+		return version.ReleaseVersion{}, fmt.Errorf("this program's stable release %q is not a release version: %w", program.stable, err)
+	}
+	if program.candidate == "" {
+		return stable, nil
+	}
+	candidate, err := version.ParseReleaseVersion(program.candidate)
+	if err != nil {
+		return version.ReleaseVersion{}, fmt.Errorf("this program's release candidate %q is not a release version: %w", program.candidate, err)
+	}
+	_, _ = fmt.Fprintf(stdout, "==> Checking whether release %s is this program's build (release candidate %s)\n", stable.Exact(), candidate.Exact())
+	candidateManifest, err := executor.FetchPublishedManifest(ctx, candidate)
+	if err != nil {
+		return version.ReleaseVersion{}, err
+	}
+	stableManifest, err := executor.FetchPublishedManifest(ctx, stable)
+	var failure *updater.Failure
+	if errors.As(err, &failure) && failure.Code == "download-not-available" {
+		return candidate, nil
+	}
+	if err != nil {
+		return version.ReleaseVersion{}, err
+	}
+	if stableManifest.IsBuildOf(candidateManifest) {
+		return stable, nil
+	}
+	return candidate, nil
 }
 
 // releaseSwitch is one switch to an installed release: the installer that

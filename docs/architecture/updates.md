@@ -14,7 +14,7 @@ can change at any time answers the next step.
 
 **An update has one defined next step. Nobody picks a target.**
 
-This is one of the two principles of install and update (`AGENTS.md`); the other one,
+This is one of the two principles of install and update; the other one,
 "a program installs itself, and only itself", is in
 [installation.md](installation.md). Both are binding for every change to the platform.
 
@@ -237,15 +237,16 @@ The control plane asks, for itself and every registered inference node, in one r
   (`POST /api/v1/inference-nodes/request-software-update`), which asks again before it
   changes anything;
 - `onprem-ai-ctl update` on the control plane's machine, and `onprem-ai-ctl update --dry-run [--json]`, which asks the same and changes nothing: the one way a program outside the control plane (an account server, an automation) learns whether an update is available, so it never asks the update API itself;
-- a fresh `onprem-ai-ctl install` and `install.sh` with no `--release`, which ask with
+- a fresh `onprem-ai-ctl install` and `install.sh` with no release in its address, which ask with
   only the machine's operating system and architecture and install the release named
   for a new machine.
 
 An inference node never asks. It is updated only from its control plane, to the release
 pinned in its desired state. At install time, `install.sh node` installs the release
-`--release` names: the install command from Servers, Add Inference Node names the control
-plane's own release. Without `--release`, as the command of a control plane up to 5.7.0
-runs it, it installs the release the frozen `platform/latest.json` names (below).
+its address names: the install command from Servers, Add Inference Node names the control
+plane's own release (`get.onprem.ai/node/vX.Y.Z`). Without a release in its address, as
+the command of a control plane up to 5.7.0 runs it, it installs the release the frozen
+`platform/latest.json` names (below).
 
 ## The request and the answer
 
@@ -268,7 +269,7 @@ grows; the answer is never cached. The request carries:
   range: 1, 2, 3-4, 5-8, 9-16, 17-32, 33-64, 65-128, 129-256, 257-512, 513-1024,
   1025-2048, more than 2048.
 
-A fresh machine (`install.sh` and `onprem-ai-ctl install` with no `--release`) sends one
+A fresh machine (`install.sh` with no release in its address, and `onprem-ai-ctl install`) sends one
 `control_planes` entry with only `operating_system` and `architecture`, and gets the
 newest release of its channel. `inference_nodes` absent means not known, as for
 `onprem-ai-ctl update` on the machine, which cannot see the inference nodes: the answer
@@ -402,7 +403,7 @@ change on the release server. Every installation gets it the next time it asks.
   the machine's build target, so the update job, a Linux container also on macOS,
   places the program built for the machine.
 - **An installed control plane is never installed at another release.**
-  `install.sh --release` chooses the release of a fresh install only, by fetching that
+  A release's own copy of `install.sh` (`get.onprem.ai/control-plane/vX.Y.Z`) chooses the release of a fresh install only, by fetching that
   release's own `onprem-ai-ctl`: each program installs itself, and only itself (the
   release candidate it was built as, or the stable release that candidate was promoted
   to; [installation.md](installation.md)). An install takes up the data folder only with the release that wrote
@@ -458,8 +459,8 @@ cannot change. The files stay published, frozen, for them:
 - `platform/latest.json`, with its copies `node/latest.json` and
   `control-plane/latest.json`: frozen on the newest 5.7.x. Control planes up to 5.7.0
   read it for their offer, so they are offered 5.7.x and never a later release.
-  `install.sh node` without `--release` (the install command from Servers, Add Inference
-  Node names none) reads it too and installs that 5.7.x. The publish workflow
+  `install.sh node` without a release in its address (the install command of a control
+  plane up to 5.7.0) reads it too and installs that 5.7.x. The publish workflow
   writes it only for a 5.7.x release.
 - `update-paths.json` and `update-steps.json` (under `platform/`, `node/` and
   `control-plane/`): frozen as published, read by control planes 5.4 to 5.7.0 for their

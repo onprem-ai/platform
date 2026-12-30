@@ -94,15 +94,17 @@ def test_the_join_token_never_reaches_a_redacted_log_line(
     assert "--control-plane-root-certificate-sha256 " + "ab" * 32 in caplog.text
 
 
-def test_the_install_command_names_the_control_planes_own_release(monkeypatch) -> None:
-    """An inference node is installed at its control plane's release."""
+def test_the_install_command_names_the_control_planes_own_release_once(monkeypatch) -> None:
+    """An inference node is installed at its control plane's release: the installer's
+    address names it, and no option names it again."""
     import control_plane.build_version as build_version
 
     monkeypatch.setattr(build_version, "installed_build_version", lambda: "5.7.1")
     command = install_command(
         "https://get.onprem.ai", "192.0.2.10:8443", "a" * 64, SecretStr("___probe___-token")
     )
-    assert "--release 5.7.1 " in command
+    assert command.startswith("curl -fsSL https://get.onprem.ai/node/v5.7.1 | sh -s -- ")
+    assert "--release" not in command
 
 
 @pytest.mark.parametrize("release", ["5.10.9", "5.10.9-rc.2"])

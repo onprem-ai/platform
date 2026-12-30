@@ -66,7 +66,8 @@ var installRemovedFlags = joinRemovedFlags.with(removedFlags{
 
 // The help texts of the flags install, update and connect share.
 const (
-	releaseUsage               = "the exact release to install, X.Y.Z or X.Y.Z-rc.N; without it, the latest stable release"
+	releaseUsage = "the release this program is, as the one-line installer names it (X.Y.Z or X.Y.Z-rc.N); " +
+		"this program installs only its own release and refuses any other"
 	releaseManifestSHA256Usage = "the SHA-256 of that release's manifest. The manifest is checked against it, " +
 		"and the command stops when it differs; without it, the digest published beside the manifest is used"
 	softwareReleaseURLUsage = "where this inference node's software and its release manifests come from (a mirror); " +
@@ -112,6 +113,8 @@ type installSeams struct {
 	// engineFacts asks the container engine on a socket about itself; nil is
 	// the real engine.
 	engineFacts func(ctx context.Context, socket string) (containers.DaemonFacts, error)
+	// program is the release this program is; empty is this build's own.
+	program programRelease
 }
 
 func runInstallCommand(settings config.Settings, args []string) int {
@@ -343,10 +346,14 @@ func installCommand(settings config.Settings, args []string, seams installSeams)
 	}
 	// The download goes into the cache directory the node itself uses, so
 	// the first update after this install finds the release already cached.
+	program := seams.program
+	if program.stable == "" {
+		program = ownProgramRelease()
+	}
 	executor := newExecutor(baseURL, filepath.Join(seams.fsRoot, layout.InstallRoot), filepath.Join(seams.fsRoot, layout.CacheDirectory))
 	releases := releaseSteps{install: install, executor: executor, stdout: stdout, stderr: stderr}
 
-	release, pin, err := resolveRelease(ctx, executor, *versionFlag, *manifestShaFlag, stdout)
+	release, pin, err := resolveRelease(ctx, executor, program, *versionFlag, *manifestShaFlag, stdout)
 	if err != nil {
 		return installFailureExit(stderr, err)
 	}

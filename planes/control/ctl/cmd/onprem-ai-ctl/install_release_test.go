@@ -357,7 +357,7 @@ func TestTheProgramOfAnotherVersionRefusesTheMachineAndNamesTheUpdate(t *testing
 			t.Errorf("the refusal lacks %q:\n%s", want, stderr.String())
 		}
 	}
-	if strings.Contains(stderr.String(), "--release 4.5.1") {
+	if strings.Contains(stderr.String(), "control-plane/v4.5.1") {
 		t.Errorf("the refusal names an install of another release:\n%s", stderr.String())
 	}
 	if release, _ := installedOn(t, root); release != "4.5.0" {

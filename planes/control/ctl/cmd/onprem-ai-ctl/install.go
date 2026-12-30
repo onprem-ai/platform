@@ -28,9 +28,9 @@ const installUsage = `Usage: onprem-ai-ctl install [options]
   open.
 
   The release: this program installs itself, and only itself. It takes no
-  release. The release is chosen in the one-line installer, which downloads
-  that release's own program and runs it:
-    curl -fsSL https://get.onprem.ai/control-plane | sh -s -- --release X.Y.Z
+  release. The release is named in the one-line installer's address, which
+  downloads that release's own program and runs it:
+    curl -fsSL https://get.onprem.ai/control-plane/vX.Y.Z | sh
   On a machine where the control plane is installed, or where an uninstall
   kept its data, the install puts the same release back and starts it: the
   data, the secrets and the settings stay. It refuses data that a release of

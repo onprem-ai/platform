@@ -10,7 +10,7 @@ An inference node is a machine with GPUs that runs models for the control plane.
 
 ```sh
 curl -fsSL https://get.onprem.ai/node/v<release> | sh -s -- \
-  --release <release> --control-plane-addresses 192.168.0.250 \
+  --control-plane-addresses 192.168.0.250 \
   --control-plane-root-certificate-sha256 <fingerprint> --join-token <token>
 ```
 
@@ -19,7 +19,7 @@ Run it as your own user. The installer checks the arguments and downloads and ch
 - `--control-plane-addresses` lists the machines of your control plane that the inference node connects to: an IP address or a name each. A control plane on several machines has one address per machine, separated by commas (`--control-plane-addresses 10.0.0.5,10.0.0.6:8443,[fd00::10]`); the command the control plane gives you names all of them. One address is enough to join, and every address is more robust: the install works when one machine is down. When a machine uses another inference port than 443, the port follows its address (`--control-plane-addresses 192.168.0.250:8444`). An IPv6 address is written as it is (`--control-plane-addresses fd00::250`), and in brackets when a port follows it (`--control-plane-addresses [fd00::250]:8444`).
 - `--control-plane-root-certificate-sha256` is the fingerprint of your control plane's root certificate, in hexadecimal (colons are optional). Before the machine sends anything, it checks the certificate the control plane presents: it must name the address it dialled from `--control-plane-addresses`, and it must come from this root certificate (or from a certificate authority the machine already trusts, when you gave the control plane a certificate of your own). A machine in between cannot pose as your control plane.
 - `--join-token` is the control plane's permission to add one inference node. It works once and for 15 minutes; opening **Add Inference Node** again gives a new one without cancelling earlier ones.
-- `--release` is the release of your control plane, and the installer script comes from the same release (`https://get.onprem.ai/node/v<release>`). The command from **Servers**, **Add Inference Node** names both: an inference node runs its control plane's release or an older one, never a newer one.
+- The installer's address names the release of your control plane (`https://get.onprem.ai/node/v<release>`), and that release is what the machine installs. The command from **Servers**, **Add Inference Node** names it: an inference node runs its control plane's release or an older one, never a newer one.
 
 The machine reaches the control plane on one port, 443 unless the address in the install command names another, for everything: joining, its connection to the control plane, model traffic and metrics. That one port must be open from the machine to the control plane; nothing on the machine needs to be reachable from outside.
 
@@ -65,7 +65,7 @@ Where the machine reaches the internet and the control plane only through a prox
 ```sh
 export HTTPS_PROXY=http://proxy.example.com:3128 NO_PROXY=192.168.0.0/16
 curl -fsSL https://get.onprem.ai/node/v<release> | sh -s -- \
-  --release <release> --control-plane-addresses 192.168.0.250 \
+  --control-plane-addresses 192.168.0.250 \
   --control-plane-root-certificate-sha256 <fingerprint> --join-token <token>
 ```
 

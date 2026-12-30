@@ -35,18 +35,16 @@ from control_plane.permissions import Role
 
 
 
-def _release_option() -> str:
-    """The install command names the control plane's own release."""
+def _installer_url() -> str:
+    """The installer script of the release the command installs: the control plane's own."""
     from control_plane.build_version import installed_build_version
     from control_plane.software_updates.compatibility import release_of_build
 
     release = release_of_build(installed_build_version())
-    return f"--release {release.exact} " if release is not None else ""
+    return "https://get.onprem.ai/node" + (f"/v{release.exact}" if release is not None else "")
 
 
-_RELEASE_OPTION = _release_option()
-#: The installer script of the release the command installs.
-_INSTALLER_URL = "https://get.onprem.ai/node" + _RELEASE_OPTION.replace("--release ", "/v").strip()
+_INSTALLER_URL = _installer_url()
 
 
 @pytest.fixture
@@ -275,7 +273,7 @@ class TestJoinTokens:
         token, fingerprint = payload["join_token"], payload["ca_sha256"]
         assert payload["install_command"] == (
             f"curl -fsSL {_INSTALLER_URL} | sh -s -- "
-            f"{_RELEASE_OPTION}--control-plane-addresses {address} "
+            f"--control-plane-addresses {address} "
             f"--control-plane-root-certificate-sha256 {fingerprint} --join-token {token}"
         )
         assert payload["connect_command"] == (
@@ -507,7 +505,7 @@ class TestJoinTokens:
         # plane downloads from is named for every download after the start.
         assert payload["install_command"].startswith(
             f"curl -fsSL {_INSTALLER_URL} | sh -s -- "
-            f"{_RELEASE_OPTION}--software-release-url 'https://mirror.example/a b' --control-plane-addresses "
+            f"--software-release-url 'https://mirror.example/a b' --control-plane-addresses "
         )
 
 

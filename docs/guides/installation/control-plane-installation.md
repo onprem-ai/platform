@@ -28,7 +28,7 @@ The control plane runs on x86-64 and on ARM64 machines (an Apple silicon Mac inc
 
 Give the control plane at least 4 CPU cores and 8 GB of RAM. When the same machine is also an inference node (the install without a word), add the inference node's RAM: 4 GB for its software, plus the host RAM of the models it runs ([Installing an inference node](inference-node-installation.md), What the machine needs).
 
-On a new machine, the installer installs the release the release server names for a new machine; `--release 5.7.1` installs one exact release instead. `--release` chooses the release of a new installation only. Without a word, the same machine gets the control plane and becomes an inference node connected to it.
+On a new machine, the installer installs the release the release server names for a new machine; `https://get.onprem.ai/platform/v5.7.1` (or `/control-plane/v5.7.1`) installs one exact release instead: each release has its own copy of the installer, which installs that release only. Without a word, the same machine gets the control plane and becomes an inference node connected to it.
 
 ### Through a proxy server (optional)
 

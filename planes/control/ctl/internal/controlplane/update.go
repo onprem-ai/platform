@@ -446,7 +446,7 @@ func (u *Updater) carryOut(ctx context.Context) error {
 		placed := true
 		if err := u.placeProgram(program); err != nil {
 			placed = false
-			u.log("The control plane runs %s, but its command line was not replaced: %v. Run curl -fsSL https://get.onprem.ai/control-plane | sh -s -- --release %s on this machine to place it.", release.Name, err, release.Name)
+			u.log("The control plane runs %s, but its command line was not replaced: %v. Run curl -fsSL https://get.onprem.ai/control-plane/v%s | sh on this machine to place it.", release.Name, err, release.Name)
 		}
 		message := fmt.Sprintf("The control plane runs %s", release.Name)
 		if u.previous != "" {

@@ -344,22 +344,22 @@ func TestScenarioIfInstalledReinstallReinstallsWithoutAsking(t *testing.T) {
 // the refusal names its replacement, and nothing changes.
 func TestScenarioTheRemovedInstallFlagsAreRefusedWithTheirReplacement(t *testing.T) {
 	for flag, replacement := range map[string]string{
-		"--takeover":              "--if-installed reinstall",
-		"--action":                "--if-installed restart|reinstall|reset",
-		"--version":               "--release X.Y.Z",
-		"-v":                      "--release X.Y.Z",
-		"--manifest-sha256":       "--release-manifest-sha256 DIGEST",
-		"--base-url":              "--software-release-url URL",
-		"--control-plane-address": "--control-plane-addresses HOST[:PORT]",
-		"-cp":                     "--control-plane-addresses HOST[:PORT]",
-		"--ca-sha256":             "--control-plane-root-certificate-sha256 HEX",
+		"--takeover":              "use --if-installed reinstall",
+		"--action":                "use --if-installed restart|reinstall|reset",
+		"--version":               "this program installs only its own release; name the release in the one-line installer's address: curl -fsSL https://get.onprem.ai/node/vX.Y.Z | sh",
+		"-v":                      "this program installs only its own release; name the release in the one-line installer's address: curl -fsSL https://get.onprem.ai/node/vX.Y.Z | sh",
+		"--manifest-sha256":       "use --release-manifest-sha256 DIGEST",
+		"--base-url":              "use --software-release-url URL",
+		"--control-plane-address": "use --control-plane-addresses HOST[:PORT]",
+		"-cp":                     "use --control-plane-addresses HOST[:PORT]",
+		"--ca-sha256":             "use --control-plane-root-certificate-sha256 HEX",
 	} {
 		t.Run(flag, func(t *testing.T) {
 			fixture := installedNodeScenario(t, "3.1.0", "3.2.0")
 			if code := fixture.run(t, flag, "x"); code != 2 {
 				t.Fatalf("exit %d, want 2", code)
 			}
-			if want := "no longer takes " + flag + ": use " + replacement; !strings.Contains(fixture.stderr.String(), want) {
+			if want := "no longer takes " + flag + ": " + replacement; !strings.Contains(fixture.stderr.String(), want) {
 				t.Fatalf("the refusal lacks %q:\n%s", want, fixture.stderr.String())
 			}
 			fixture.assertNothingChanged(t, "3.1.0")

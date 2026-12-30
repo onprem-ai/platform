@@ -629,6 +629,16 @@ the places to search are listed in `DEVELOPMENT.md` (Data structures: extend bef
 adding), and every table is listed with its one purpose in
 `planes/control/backend/tests/control_plane/test_table_inventory.py`.
 
+## Non-negotiable: every store is bounded
+
+Whatever grows with time or use (a table, a directory, an object storage prefix, a log, a
+volume, a cache) has a limit enforced by the program that writes it: referenced, newest
+N, age or size, reusing the mechanism of a store of the same kind. A new store states its
+limit in the same change, in `docs/architecture/data-architecture.md` (Every store is
+bounded). A store without one is a defect, however small each item is. Audit records are
+permanent evidence and never deleted silently: their limit is an export the operator
+chooses, not a deletion.
+
 ## Non-negotiable: the deploy profile format stays generic
 
 A field in the deploy profile format (`ai-deploy.yaml` and its schema) names a concept

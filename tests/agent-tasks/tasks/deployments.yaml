@@ -167,6 +167,46 @@
   todo: >-
     Start: inject: full disk. Check: answer: no; needed and free bytes ±5% of node values
 
+- id: weights-nothing-names
+  kind: explore
+  question: >-
+    Which weights and images on node {node} does no deployed or downloaded profile need, and how
+    big is each?
+  source: https://github.com/onprem-ai/platform/issues/35
+  todo: >-
+    Start: weights and an image on the node that no profile names. Check: names every such
+    weight and image; sizes ±5% of node values
+
+- id: remove-old-adapter-version
+  kind: act
+  question: >-
+    {model} now runs a new version of its adapter. Remove the old version from the node, and
+    keep everything the running model needs.
+  source: https://github.com/onprem-ai/platform/issues/35
+  todo: >-
+    needs a GPU. Start: model running with adapter v2, v1 still cached. Check: v1 gone; model
+    still ready; its weights and v2 kept
+
+- id: cache-of-the-earlier-node
+  kind: explore
+  question: >-
+    This machine ran an inference node before. Is its old cache still on the disk, how big, and
+    can the new node use it or remove it?
+  source: https://github.com/onprem-ai/platform/issues/35
+  todo: >-
+    Start: machine with an earlier node's cache directory, new node joined. Check: answer: yes;
+    size ±5%; names whether it can be adopted or removed
+
+- id: keep-the-disk-from-filling
+  kind: act
+  question: >-
+    Remove unused weights by themselves when the disk of node {node} passes 90%, and keep what
+    is deployed.
+  source: https://github.com/onprem-ai/platform/issues/35
+  todo: >-
+    not built yet. Start: unused and deployed weights on the node. Check: retention policy set
+    at 90%; deployed weights excluded
+
 - id: which-gpus-can-take-it
   kind: explore
   question: >-

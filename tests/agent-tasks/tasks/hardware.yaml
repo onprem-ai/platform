@@ -81,3 +81,23 @@
     - date: '2026-12-25'
       change: https://github.com/onprem-ai/platform/pull/202
       what: a short read of the live use of each node
+
+
+- id: what-fills-the-disk
+  kind: explore
+  question: >-
+    The disk of node {node} is almost full. What uses it: how much is the platform's (weights,
+    images, logs) and how much is not?
+  source: https://github.com/onprem-ai/platform/issues/35
+  todo: >-
+    not built yet. Start: inject: large file outside the platform. Check: each part and "other"
+    ±5% of node values
+
+- id: logs-fill-the-disk
+  kind: explore
+  question: >-
+    Are the containers' logs on node {node} filling its disk, and are they limited?
+  source: https://github.com/onprem-ai/platform/issues/35
+  todo: >-
+    Start: running replica. Check: answer: limited, 5 files of 20 MiB per container; used bytes
+    ±5% of node values

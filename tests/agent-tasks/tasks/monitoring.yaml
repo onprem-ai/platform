@@ -88,3 +88,13 @@
   source: docs/guides/integrations/alert-notifications.md
   todo: >-
     needs a firing alert and a runner that ends the silence after each run; then write the facts
+
+
+- id: warn-before-the-disk-is-full
+  kind: act
+  question: >-
+    Warn me before the disk of any inference node is full.
+  source: https://github.com/onprem-ai/platform/issues/35
+  todo: >-
+    not built yet. Start: webhook stub. Check: an alert on low free disk of every node routes
+    to the stub

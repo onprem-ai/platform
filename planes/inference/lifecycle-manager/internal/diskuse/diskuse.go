@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,10 +59,17 @@ type Sampler struct {
 
 	mu     sync.Mutex
 	latest *Measurement
-	// streakReportID is the error report of the failures in a row; empty
-	// while measurements succeed.
-	streakReportID string
+	// streakReportIDs is the error report of each source's failures in a
+	// row (the engine, the console logs); a source that measures again
+	// without failure has none.
+	streakReportIDs map[string]string
 }
+
+// The sources a measurement reads, each with its own streak of failures.
+const (
+	sourceEngine      = "container engine"
+	sourceConsoleLogs = "console logs"
+)
 
 // Dependencies are what the sampler measures with. Engine nil: the node has
 // no container engine and reports only its console logs.
@@ -85,6 +93,7 @@ func New(deps Dependencies) *Sampler {
 		logger:              deps.Logger,
 		recordFailure:       deps.RecordFailure,
 		countOccurrence:     deps.CountOccurrence,
+		streakReportIDs:     map[string]string{},
 	}
 	if sampler.now == nil {
 		sampler.now = time.Now
@@ -122,34 +131,29 @@ func (s *Sampler) Latest() *Measurement {
 	return s.latest
 }
 
-// Measure measures once and keeps the result as the latest.
+// Measure measures once and keeps the result as the latest. A failed
+// source carries the id of its streak's error report on its types.
 func (s *Sampler) Measure(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, measureTimeout)
 	defer cancel()
 	measuredAt := s.now().UTC()
 	measurement := &Measurement{MeasuredAt: measuredAt}
-	var failures []string
 
 	if s.engine != nil {
 		uses, images, err := s.measureEngine(ctx, measuredAt)
-		measurement.Uses = append(measurement.Uses, uses...)
 		measurement.Images = images
-		if err != nil {
-			failures = append(failures, err.Error())
-		}
+		s.attachStreakReport(ctx, sourceEngine, err, uses)
+		measurement.Uses = append(measurement.Uses, uses...)
 	}
 	consoleLogs, err := s.measureConsoleLogs(measuredAt)
+	s.attachStreakReport(ctx, sourceConsoleLogs, err, []*platformv1.DiskUse{consoleLogs})
 	measurement.Uses = append(measurement.Uses, consoleLogs)
-	if err != nil {
-		failures = append(failures, err.Error())
-	}
-	if ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled) {
+	if errors.Is(ctx.Err(), context.Canceled) {
 		return // the node is stopping; the half measurement is not kept
 	}
 	s.mu.Lock()
 	s.latest = measurement
 	s.mu.Unlock()
-	s.reportStreak(ctx, failures)
 }
 
 func (s *Sampler) measureEngine(ctx context.Context, measuredAt time.Time) ([]*platformv1.DiskUse, []containers.EngineImageUsage, error) {
@@ -160,9 +164,12 @@ func (s *Sampler) measureEngine(ctx context.Context, measuredAt time.Time) ([]*p
 		platformv1.DiskUseType_DISK_USE_TYPE_CONTAINER_BUILD_CACHE,
 	}
 	device := ""
-	if facts, err := s.engine.DaemonFacts(ctx); err == nil && facts.DataRootDirectory != "" && s.deviceOf != nil {
-		// The engine's stores live under its data root; a failed trace leaves
-		// the device empty, which the contract reads as not traced.
+	if facts, err := s.engine.DaemonFacts(ctx); err == nil && facts.DataRootDirectory != "" && s.deviceOf != nil &&
+		!strings.Contains(facts.StorageDriverType, "containerd") {
+		// The engine's stores live under its data root, except with Docker's
+		// containerd image store, which keeps images and container layers in
+		// containerd's own folder: there, and when the trace fails, the
+		// device stays empty, which the contract reads as not traced.
 		device, _ = s.deviceOf(facts.DataRootDirectory)
 	}
 	usage, err := s.engine.DiskUsage(ctx)
@@ -210,12 +217,20 @@ func (s *Sampler) measureConsoleLogs(measuredAt time.Time) (*platformv1.DiskUse,
 		use.Device, _ = s.deviceOf(s.consoleLogDirectory)
 	}
 	var total int64
-	err := filepath.WalkDir(s.consoleLogDirectory, func(_ string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(s.consoleLogDirectory, func(path string, entry fs.DirEntry, err error) error {
+		// A log the retention sweep removed during the walk is simply gone;
+		// only the folder itself missing means no log was written yet.
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) && path != s.consoleLogDirectory {
+				return nil
+			}
 			return err
 		}
 		if entry.Type().IsRegular() {
 			info, err := entry.Info()
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -239,38 +254,48 @@ func (s *Sampler) measureConsoleLogs(measuredAt time.Time) (*platformv1.DiskUse,
 	return use, nil
 }
 
-// reportStreak writes one error report for a streak of failed measurements
-// and counts every later failure of the streak on it; a measurement without
+// attachStreakReport writes one error report for a source's streak of
+// failed measurements, counts every later failure of the streak on it, and
+// puts its id on the failed types; a measurement of the source without
 // failure ends the streak.
-func (s *Sampler) reportStreak(ctx context.Context, failures []string) {
+func (s *Sampler) attachStreakReport(ctx context.Context, source string, failure error, uses []*platformv1.DiskUse) {
 	s.mu.Lock()
-	reportID := s.streakReportID
+	reportID := s.streakReportIDs[source]
+	if failure == nil {
+		delete(s.streakReportIDs, source)
+	}
 	s.mu.Unlock()
-	if len(failures) == 0 {
-		s.mu.Lock()
-		s.streakReportID = ""
-		s.mu.Unlock()
+	if failure == nil {
 		return
 	}
-	message := failures[0]
-	for _, failure := range failures[1:] {
-		message += "\n" + failure
-	}
-	s.logger.Error("could not measure what this inference node holds on disk", "error", message)
+	s.logger.Error("could not measure what this inference node holds on disk",
+		"source", source, "error", failure.Error())
 	if reportID != "" {
 		s.countOccurrence(reportID)
-		return
+	} else {
+		reportID = s.recordFailure(context.WithoutCancel(ctx), errorreports.ReconciliationFailure{
+			Domain:    "disk-use",
+			Operation: "measure " + source,
+			Error: errorreports.ErrorDetail{
+				Code:      unreadableCode,
+				Message:   failure.Error(),
+				Retryable: true,
+			},
+		})
+		s.mu.Lock()
+		s.streakReportIDs[source] = reportID
+		s.mu.Unlock()
 	}
-	reportID = s.recordFailure(context.WithoutCancel(ctx), errorreports.ReconciliationFailure{
-		Domain:    "disk-use",
-		Operation: "measure",
-		Error: errorreports.ErrorDetail{
-			Code:      unreadableCode,
-			Message:   message,
-			Retryable: true,
-		},
-	})
-	s.mu.Lock()
-	s.streakReportID = reportID
-	s.mu.Unlock()
+	if reportID == "" {
+		return // no error report writer: nothing to point at
+	}
+	for _, use := range uses {
+		if use.GetError() == nil {
+			continue
+		}
+		if use.Error.Context == nil {
+			use.Error.Context = map[string]string{}
+		}
+		use.Error.Context["error_report_id"] = reportID
+	}
 }

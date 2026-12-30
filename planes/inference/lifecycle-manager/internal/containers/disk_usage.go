@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/redaction"
 )
 
 // EngineDiskUsage is what the container engine's stores hold on disk, as
@@ -87,12 +89,21 @@ func decodeDiskUsage(payload []byte) (EngineDiskUsage, error) {
 		return EngineDiskUsage{}, &dockerAPIError{
 			Method: http.MethodGet,
 			Path:   "/system/df",
-			Detail: fmt.Sprintf("malformed JSON: %s; response=%s", err.Error(), strings.TrimSpace(string(payload))),
+			// The answer of a large store is megabytes: its start shows what
+			// broke, and the error travels in every snapshot until it passes.
+			Detail: fmt.Sprintf("malformed JSON: %s; response=%s", err.Error(),
+				redaction.RedactSensitiveText(strings.TrimSpace(string(payload)), diskUsageAnswerLimit)),
 		}
 	}
 	var usage EngineDiskUsage
 	var imagesSize int64
+	seen := map[string]bool{}
 	for _, image := range answer.Images {
+		// Podman lists an image once per tag: one image counts once.
+		if image.ID != "" && seen[image.ID] {
+			continue
+		}
+		seen[image.ID] = true
 		size := measured(image.Size)
 		unique := size - measured(image.SharedSize)
 		if unique < 0 {
@@ -121,7 +132,7 @@ func decodeDiskUsage(payload []byte) (EngineDiskUsage, error) {
 	for _, container := range answer.Containers {
 		size := measured(container.SizeRw)
 		usage.Containers.SizeBytes += size
-		if container.State != "running" {
+		if reclaimableContainerStates[container.State] {
 			usage.Containers.ReclaimableBytes += size
 		}
 	}
@@ -144,6 +155,13 @@ func decodeDiskUsage(payload []byte) (EngineDiskUsage, error) {
 	}
 	return usage, nil
 }
+
+// diskUsageAnswerLimit bounds the part of a malformed answer an error keeps.
+const diskUsageAnswerLimit = 2000
+
+// reclaimableContainerStates are the states of a container nothing runs in:
+// a paused or restarting one is still in use.
+var reclaimableContainerStates = map[string]bool{"created": true, "exited": true, "dead": true}
 
 // measured is a size the engine computed; -1 (not computed) counts as 0.
 func measured(size int64) int64 {

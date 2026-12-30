@@ -108,6 +108,9 @@ func TestAFailingEngineWritesOneReportPerStreak(t *testing.T) {
 	if containersUse.GetError() == nil || !strings.Contains(containersUse.GetError().GetMessage(), "context deadline exceeded") {
 		t.Fatalf("containers = %v, want the engine's reason", containersUse)
 	}
+	if containersUse.GetError().GetContext()["error_report_id"] != "report-1" {
+		t.Fatalf("containers' error = %v, want the streak's error report id", containersUse.GetError())
+	}
 	if len(recorded.written) != 1 || len(recorded.occurrences) != 1 {
 		t.Fatalf("reports written %d, repeats %d; want 1 and 1", len(recorded.written), len(recorded.occurrences))
 	}
@@ -134,5 +137,21 @@ func TestANodeWithoutAnEngineMeasuresItsConsoleLogs(t *testing.T) {
 	}
 	if len(recorded.written) != 0 {
 		t.Fatalf("a missing console log folder wrote %v", recorded.written)
+	}
+}
+
+// TestEachSourceKeepsItsOwnStreak: a console log failure during an engine
+// streak writes its own report, never a count on the engine's.
+func TestEachSourceKeepsItsOwnStreak(t *testing.T) {
+	engine := &fakeEngine{err: errors.New("engine down")}
+	recorded := &reports{}
+	notAFolder := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notAFolder, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sampler := newSampler(t, engine, filepath.Join(notAFolder, "logs"), recorded)
+	sampler.Measure(context.Background())
+	if len(recorded.written) != 2 || len(recorded.occurrences) != 0 {
+		t.Fatalf("reports written %v, repeats %v; want one per source", recorded.written, recorded.occurrences)
 	}
 }

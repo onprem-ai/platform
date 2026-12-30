@@ -163,8 +163,7 @@
       ],
       "LogConfig": {
         "Config": {
-          "max-file": "5",
-          "max-size": "20m"
+          "max-size": "100m"
         },
         "Type": "k8s-file"
       },

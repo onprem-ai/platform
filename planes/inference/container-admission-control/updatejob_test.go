@@ -171,6 +171,10 @@ func TestAnUpdateJobIsCreatedFromTheProxysOwnDescription(t *testing.T) {
 			SecurityOpt []string `json:"SecurityOpt"`
 			NetworkMode string   `json:"NetworkMode"`
 			ExtraHosts  []string `json:"ExtraHosts"`
+			LogConfig   struct {
+				Type   string            `json:"Type"`
+				Config map[string]string `json:"Config"`
+			} `json:"LogConfig"`
 		} `json:"HostConfig"`
 	}
 	if err := json.Unmarshal(docker.createBody, &created); err != nil {
@@ -196,6 +200,10 @@ func TestAnUpdateJobIsCreatedFromTheProxysOwnDescription(t *testing.T) {
 	}
 	if strings.Join(created.HostConfig.ExtraHosts, ",") != "distribution.example.invalid:192.0.2.7" {
 		t.Fatalf("ExtraHosts = %q, want the machine's entries", created.HostConfig.ExtraHosts)
+	}
+	if logConfig := created.HostConfig.LogConfig; logConfig.Type != "json-file" ||
+		logConfig.Config["max-size"] != "50m" || logConfig.Config["max-file"] != "3" {
+		t.Fatalf("LogConfig = %+v, want json-file capped at 3 files of 50m", logConfig)
 	}
 	wantEnv := []string{
 		"UPDATE_TARGET_RELEASE=3.3.0-rc.2",

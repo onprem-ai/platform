@@ -867,6 +867,9 @@ async def lifespan(application: FastAPI):
                     document_object_store=document_object_store,
                     observed_progress_cache=inference_node_observed_progress_cache,
                     telemetry_cache=inference_node_telemetry_cache,
+                    # The redeploy keeps what already runs; no operator reads its disk
+                    # warnings, so start-up asks no registry.
+                    image_registry_client=None,
                 ),
                 _announce_node,
             )

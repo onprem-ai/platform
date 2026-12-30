@@ -61,6 +61,7 @@ class FakeVictoriaMetrics:
         start: datetime,
         end: datetime,
         step: str,
+        latency_offset: str,
         timeout: float = 10.0,
         bypass_result_cache: bool = False,
     ) -> list[dict]:

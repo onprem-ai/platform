@@ -48,6 +48,7 @@ from control_plane.metrics_usage import (
 )
 from control_plane.permissions import Permission
 from control_plane.socketio_server import API_GATEWAY_SPARKLINES_CHANNEL
+from control_plane.victoria_metrics import SETTLED_DATA_LATENCY_OFFSET
 
 router = APIRouter(prefix="/api/v1/usage", tags=["usage"])
 
@@ -501,7 +502,12 @@ async def _unsuccessful_minutes(request: Request, days: int) -> list[dict]:
         ):
             try:
                 series += await queries.query_range(
-                    query, start=start + timedelta(minutes=1), end=end, step="1m", timeout=30.0
+                    query,
+                    start=start + timedelta(minutes=1),
+                    end=end,
+                    step="1m",
+                    latency_offset=SETTLED_DATA_LATENCY_OFFSET,
+                    timeout=30.0,
                 )
             except (RuntimeError, httpx.HTTPError) as error:
                 raise HTTPException(

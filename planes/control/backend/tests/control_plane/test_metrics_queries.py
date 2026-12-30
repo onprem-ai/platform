@@ -62,6 +62,8 @@ async def test_a_range_query_passes_the_window_and_answers_series() -> None:
     assert response.status_code == 200, response.text
     assert seen[0].url.path == "/api/v1/query_range"
     assert seen[0].url.params["step"] == "30s"
+    # Stated on the query, never left to the store's own setting.
+    assert seen[0].url.params["latency_offset"] == "30s"
     assert response.json() == {
         "series": [
             {

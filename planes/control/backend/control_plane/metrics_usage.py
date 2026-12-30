@@ -65,6 +65,7 @@ from control_plane.telemetry import (
     read_latest_telemetry,
 )
 from control_plane.victoria_metrics import (
+    SETTLED_DATA_LATENCY_OFFSET,
     USAGE_QUERY_TIMEOUT_SECONDS,
     VictoriaMetricsQueries,
     get_victoria_metrics_queries,
@@ -165,6 +166,7 @@ async def query_victoria_metrics_or_502(
             start=window.query_start_utc,
             end=window.query_end_utc,
             step=window.step,
+            latency_offset=SETTLED_DATA_LATENCY_OFFSET,
             timeout=USAGE_QUERY_TIMEOUT_SECONDS,
             bypass_result_cache=window.query_needs_unaligned_steps,
         )

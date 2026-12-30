@@ -130,7 +130,15 @@ class FakeSmokeTestMetricsStore:
         return [{"metric": {label: key}, "value": [0, str(value)]} for key, value in totals.items()]
 
     async def query_range(
-        self, query: str, *, start, end, step, timeout: float = 10.0, bypass_result_cache=False
+        self,
+        query: str,
+        *,
+        start,
+        end,
+        step,
+        latency_offset: str,
+        timeout: float = 10.0,
+        bypass_result_cache=False,
     ) -> list[dict]:
         """The Status page's client 2xx answers per model per segment: one point per
         traffic record, stamped at the end of the segment it fell in."""

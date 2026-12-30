@@ -8,8 +8,7 @@ byte in memory, so it also counts them into fixed 2-second buckets and appends e
 bucket to a Redis Stream the moment the bucket closes.
 
 One stream per gateway instance, one entry per closed bucket, the entry id the bucket's
-start time: the same shape as each inference node's telemetry window
-(``control_plane/telemetry.py``). Every append trims the stream by time in the same
+start time. Every append trims the stream by time in the same
 command (``XADD ... MINID``), so Redis keeps the window and this process holds only the
 open bucket and any closed bucket Redis has not taken yet. An entry is written for every
 closed bucket, quiet ones included, so a bucket with no entry means "not measured"

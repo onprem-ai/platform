@@ -132,8 +132,9 @@ the download fails.
    after the test. Capability tests check the
    engine, not the adapter: they send the base's name.
 6. Old adapter unused: remove only its row under **Downloads**
-   (`POST /api/v1/inference-nodes/cached-file-sets/remove`; refused while a replica uses it).
-   Not `deploy_profiles_remove`: it is for a whole profile, refused while the profile runs.
+   (`inference_nodes_cached_file_sets_change`, operation `remove`; refused while a replica
+   uses it). Not `deploy_profiles_remove`: it is for a whole profile, refused while the
+   profile runs.
 
 Back: deploy the profile's previous revision; nothing to re-pin ([Catalogs](./catalogs.md),
 "The revisions of a profile"). One profile per adapter, every version a revision.

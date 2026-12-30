@@ -67,6 +67,11 @@ replaced by a read made for them, made for agents only, or not for agents. The c
 not built when a read declares nothing. A call to a replaced read is refused with the name
 of its replacement.
 
+**A route named in text is named as its operation.** Descriptions, schemas and refusals
+are written for the API; wherever one names a route MCP offers, an agent reads
+``<area>.<operation>`` (a replaced read: its replacement). Only an operation's own route
+line stays a route.
+
 The transport: MCP's streamable HTTP may answer with an SSE-shaped response
 stream. This endpoint runs with JSON responses, and in any case MCP is a
 protocol for agent clients -- not a frontend real-time transport; the frontend's
@@ -426,24 +431,45 @@ def _checked_declaration(
     return declaration
 
 
-def _naming_the_replacement(value: Any, replaced_routes: Mapping[str, str]) -> Any:
-    """A description, or a schema with every description in it, that names the operation
-    agents have wherever it names the route of a replaced read."""
+#: A route as text names it: an optional method, then the path. A path ends before the
+#: first character no route path holds, so a sentence's full stop is not part of it.
+_ROUTE_IN_TEXT = re.compile(r"(?:\b(GET|POST|PUT|PATCH|DELETE)\s+)?(/api/[A-Za-z0-9_{}/-]*[A-Za-z0-9_}])")
+
+#: Route path -> method -> the ``<area>.<operation>`` an agent calls for it.
+RouteNames = Mapping[str, Mapping[str, str]]
+
+
+def _naming_operations(value: Any, route_names: RouteNames) -> Any:
+    """A description, a schema with every description in it, or a refusal, that names
+    the operation agents call wherever it names a route MCP offers: the text is written
+    for the API, and an agent would map each route to a tool by hand. A route named
+    without its method is renamed only when the path has one method; a route MCP does
+    not offer keeps its path."""
     if isinstance(value, dict):
-        return {key: _naming_the_replacement(each, replaced_routes) for key, each in value.items()}
+        return {key: _naming_operations(each, route_names) for key, each in value.items()}
     if isinstance(value, list):
-        return [_naming_the_replacement(each, replaced_routes) for each in value]
-    if isinstance(value, str):
-        for path, replacement in replaced_routes.items():
-            value = re.sub(rf"(?:GET\s+)?{re.escape(path)}(?![\w/-])", replacement, value)
-    return value
+        return [_naming_operations(each, route_names) for each in value]
+    if not isinstance(value, str):
+        return value
+
+    def renamed(found: re.Match[str]) -> str:
+        method, path = found.group(1), found.group(2)
+        names = route_names.get(path, {})
+        if method is not None:
+            return names.get(method, found.group(0))
+        if len(names) == 1:
+            return next(iter(names.values()))
+        return found.group(0)
+
+    return _ROUTE_IN_TEXT.sub(renamed, value)
 
 
 def _route_operations(
     application: ControlPlaneApplication,
-) -> tuple[list[McpOperation], dict[tuple[str, str], str]]:
-    """Every command route a control plane API key may reach, as an operation, and the
-    replaced reads: ``(area, operation)`` -> the ``<area>.<operation>`` to call instead.
+) -> tuple[list[McpOperation], dict[tuple[str, str], str], RouteNames]:
+    """Every command route a control plane API key may reach, as an operation; the
+    replaced reads: ``(area, operation)`` -> the ``<area>.<operation>`` to call instead;
+    and the name agents call for each route, which every description here uses.
 
     Eligibility is read from what the route already declares -- its dependencies, its
     response type and, for a read, who it answers -- so no route is ever listed here by
@@ -453,7 +479,7 @@ def _route_operations(
     definitions = specification.get("components", {}).get("schemas", {})
     operations: list[McpOperation] = []
     replaced: dict[tuple[str, str], str] = {}
-    replaced_routes: dict[str, str] = {}
+    route_names: dict[str, dict[str, str]] = {}
     for route_context in iter_route_contexts(application.router.routes):
         route = route_context.route
         if not isinstance(route, APIRoute) or not route.include_in_schema:
@@ -491,8 +517,9 @@ def _route_operations(
                 continue
             if isinstance(declaration, ReplacedForAgents):
                 replaced[(area, name)] = declaration.replacement
-                replaced_routes[path] = declaration.replacement
+                route_names.setdefault(path, {})[method] = declaration.replacement
                 continue
+            route_names.setdefault(path, {})[method] = f"{area}.{name}"
             summary = (
                 specification_operation.get("description")
                 or specification_operation.get("summary")
@@ -528,17 +555,21 @@ def _route_operations(
                     short_rows=bool((route.openapi_extra or {}).get(SHORT_ROWS_KEY)),
                 )
             )
-    if replaced_routes:
-        operations = [
+    named: list[McpOperation] = []
+    for operation in operations:
+        summary = _naming_operations(operation.summary, route_names)
+        named.append(
             operation.model_copy(
                 update={
-                    name: _naming_the_replacement(getattr(operation, name), replaced_routes)
-                    for name in ("summary", "description", "input_schema", "output_schema")
+                    "summary": summary,
+                    # Its own route stays a route: it says what the operation calls.
+                    "description": f"{summary}\n\n{operation.method} {operation.path}".strip(),
+                    "input_schema": _naming_operations(operation.input_schema, route_names),
+                    "output_schema": _naming_operations(operation.output_schema, route_names),
                 }
             )
-            for operation in operations
-        ]
-    return operations, replaced
+        )
+    return named, replaced, route_names
 
 
 class McpCatalog:
@@ -551,8 +582,11 @@ class McpCatalog:
         operations: list[McpOperation],
         skills: list[SkillPlacement] | None = None,
         replaced: Mapping[tuple[str, str], str] | None = None,
+        route_names: RouteNames | None = None,
     ) -> None:
         self.operations = operations
+        #: Route path -> method -> the ``<area>.<operation>`` agents call for it.
+        self.route_names: RouteNames = route_names or {}
         self.skills: list[SkillPlacement] = list(skills or [])
         self.by_flat_name: dict[str, McpOperation] = {}
         self.by_area: dict[str, dict[str, McpOperation]] = {}
@@ -705,9 +739,12 @@ def generate_mcp_catalog(
     snapshots, and a ``how_to`` per area that has a skill. ``skills`` defaults to the
     skills the control plane ships."""
     placements = list_skill_placements() if skills is None else skills
-    route_operations, replaced = _route_operations(application)
+    route_operations, replaced, route_names = _route_operations(application)
     return McpCatalog(
-        route_operations + _how_to_operations(route_operations, placements), placements, replaced
+        route_operations + _how_to_operations(route_operations, placements),
+        placements,
+        replaced,
+        route_names,
     )
 
 
@@ -2180,7 +2217,7 @@ class ControlPlaneMcpServer:
         fact. A long read answered whole
         says how to read less next time."""
         if not response.is_success:
-            return self._result_of(response)
+            return self._result_of(response, self.catalog().route_names)
         if expression is None:
             result = self._result_of(response)
             if operation.kind == "read":
@@ -2243,9 +2280,12 @@ class ControlPlaneMcpServer:
         )
 
     @staticmethod
-    def _result_of(response: httpx.Response) -> types.CallToolResult:
-        """The route's answer as a tool result: the JSON body on success; on a
-        refusal, the status and the route's own complete reason, unchanged."""
+    def _result_of(
+        response: httpx.Response, route_names: RouteNames | None = None
+    ) -> types.CallToolResult:
+        """The route's answer as a tool result: the JSON body on success, unchanged; on a
+        refusal, the status and the route's own complete reason, with each route it
+        names given as the operation agents call (``route_names``)."""
         try:
             payload: Any = response.json()
         except ValueError:
@@ -2253,7 +2293,10 @@ class ControlPlaneMcpServer:
         if response.is_success:
             return _text_result(payload)
         detail = payload.get("detail", payload) if isinstance(payload, dict) else payload
-        result: dict[str, Any] = {"status": response.status_code, "detail": detail}
+        result: dict[str, Any] = {
+            "status": response.status_code,
+            "detail": _naming_operations(detail, route_names or {}),
+        }
         # The refusal's stable code, which a route sends in the X-Refusal-Code
         # header: an agent decides on it, not on the sentence.
         refusal_code = response.headers.get(REFUSAL_CODE_HEADER)

@@ -73,7 +73,7 @@ class RunCapabilityTestsRequest(BaseModel):
         description=(
             "Test this inference service through the API gateway by its model name, "
             "the way a client reaches it: an inference_service_id from "
-            "POST /api/v1/inference-services/list. It needs a replica that serves; "
+            "GET /api/v1/inference-services/list. It needs a replica that serves; "
             "with several replicas the gateway chooses one per request."
         ),
     )
@@ -83,7 +83,7 @@ class RunCapabilityTestsRequest(BaseModel):
         max_length=64,
         description=(
             "Test exactly this replica, through the API gateway's path to one replica: "
-            "an inference_service_replica_id from POST /api/v1/inference-services/list. "
+            "an inference_service_replica_id from GET /api/v1/inference-services/list. "
             "Use it when one replica answers differently from the others."
         ),
     )
@@ -214,7 +214,7 @@ async def _deployed_service(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=(
                 f"No inference service {inference_service_id!r}; "
-                "POST /api/v1/inference-services/list lists every deployed one."
+                "GET /api/v1/inference-services/list lists every deployed one."
             ),
         )
     name = row.routing_model_id or inference_service_id
@@ -285,7 +285,7 @@ async def _replica_target(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=(
                 f"No replica {inference_service_replica_id!r}; "
-                "POST /api/v1/inference-services/list lists every service's replicas."
+                "GET /api/v1/inference-services/list lists every service's replicas."
             ),
         )
     service = await _deployed_service(request, database_session, replica.inference_service_id)

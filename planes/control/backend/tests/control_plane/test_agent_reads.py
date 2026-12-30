@@ -8,7 +8,7 @@ import json
 
 import httpx
 import pytest
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 from pydantic import BaseModel
 
 from control_plane.admin_ui import admin_ui
@@ -57,6 +57,12 @@ def _application() -> ControlPlaneApplication:
         """The page's column widths."""
         return EveryRow(rows=[])
 
+    @application.post("/api/v1/usage/reset")
+    async def reset(_user=Depends(require_user)) -> EveryRow:
+        """Start the totals again. Before: GET /api/v1/usage/totals, and
+        /api/v1/usage/verdict. Not offered: GET /api/v1/usage/layout or POST /api/v1/usage/totals."""
+        raise HTTPException(status_code=409, detail="Read /api/v1/usage/totals first.")
+
     @application.get("/api/auth/me")
     async def me() -> dict[str, list[str]]:
         """What the caller may do."""
@@ -80,7 +86,8 @@ def no_skills(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_agents_get_the_shared_reads_and_the_ones_made_for_them() -> None:
     catalog = generate_mcp_catalog(_application())
-    assert set(catalog.by_area["usage"]) == {"totals", "verdict"}
+    reads = {name for name, each in catalog.by_area["usage"].items() if each.kind == "read"}
+    assert reads == {"totals", "verdict"}
     # Described like every other operation, though no public document holds it.
     verdict = catalog.by_area["usage"]["verdict"]
     assert verdict.summary == "Which model is slowest."
@@ -95,6 +102,7 @@ def test_the_openapi_document_leaves_out_the_reads_made_for_agents() -> None:
         "/api/v1/usage/totals",
         "/api/v1/usage/everything",
         "/api/v1/usage/layout",
+        "/api/v1/usage/reset",
     }
     assert "Verdict" not in document["components"]["schemas"]
     assert application.openapi() is document
@@ -110,6 +118,23 @@ def test_the_openapi_document_leaves_out_the_reads_made_for_agents() -> None:
 def test_a_description_names_the_replacement_of_a_replaced_route() -> None:
     summary = generate_mcp_catalog(_application()).by_area["usage"]["totals"].summary
     assert summary == "The totals. Every row: usage.verdict; not /everything-else."
+
+
+def test_a_description_names_the_operation_of_every_route_agents_can_call() -> None:
+    reset = generate_mcp_catalog(_application()).by_area["usage"]["reset"]
+    assert reset.summary == (
+        "Start the totals again. Before: usage.totals, and\nusage.verdict. Not offered: "
+        "GET /api/v1/usage/layout or POST /api/v1/usage/totals."
+    )
+    assert reset.description.endswith("\n\nPOST /api/v1/usage/reset")
+
+
+async def test_a_refusal_names_the_operation_of_a_route_it_names() -> None:
+    result = await _server(_application(), hierarchical=True).call_tool_with_credential(
+        "usage_change", {"operation": "reset"}, CREDENTIAL
+    )
+    assert result.is_error
+    assert json.loads(result.content[0].text)["detail"] == "Read usage.totals first."
 
 
 async def test_an_agent_calls_a_read_made_for_it() -> None:

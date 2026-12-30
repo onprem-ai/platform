@@ -193,4 +193,5 @@ async def test_overview_get_and_list_answer_the_same_nodes_over_mcp(harness) -> 
     assert json.loads(_text_of(got)) == listed.json()["inference_nodes"][0]
     assert missing.is_error
     assert json.loads(_text_of(missing))["status"] == status.HTTP_404_NOT_FOUND
-    assert "/api/v1/inference-nodes/overview" in _text_of(missing)
+    # The route the refusal names is given as the operation an agent calls.
+    assert "inference_nodes.overview lists every node" in _text_of(missing)

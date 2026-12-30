@@ -152,7 +152,7 @@ _REPLICA_ID_FIELD = Field(
     max_length=64,
     description=(
         "The replica: the inference_service_replica_id of a ready replica from "
-        "POST /api/v1/inference-services/list."
+        "GET /api/v1/inference-services/list."
     ),
 )
 
@@ -707,7 +707,7 @@ async def _benchmark_target(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=(
                 f"Inference service replica {inference_service_replica_id} is not deployed. "
-                "Take the id of a running replica from POST /api/v1/inference-services/list "
+                "Take the id of a running replica from GET /api/v1/inference-services/list "
                 "(the replicas of an inference service)."
             ),
         )

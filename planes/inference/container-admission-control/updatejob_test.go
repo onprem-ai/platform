@@ -43,7 +43,7 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/_ping":
 		_, _ = w.Write([]byte("OK"))
 	case r.URL.Path == "/system/df":
-		_, _ = w.Write([]byte(`{"LayersSize":1000}`))
+		_, _ = w.Write([]byte(`{"LayersSize":1000,"Containers":[{"SizeRw":5,"State":"exited","Command":"run --password=___probe___","Labels":{"a":"b"}}]}`))
 	case r.URL.Path == "/images/create":
 		_, _ = w.Write([]byte(d.pullStream))
 	case r.URL.Path == "/containers/create":
@@ -518,9 +518,10 @@ func TestTheUpdateJobMountsTheEngineSocketFromTheHost(t *testing.T) {
 	}
 }
 
-// TestTheEnginesDiskUsageIsForwarded: the control plane reads what the
-// engine's stores hold; a query is not passed on.
-func TestTheEnginesDiskUsageIsForwarded(t *testing.T) {
+// TestTheEnginesDiskUsageIsAnsweredInItsSizesOnly: the control plane reads
+// what the engine's stores hold; a container's command, labels and the like
+// never leave the proxy, and a query is not passed on.
+func TestTheEnginesDiskUsageIsAnsweredInItsSizesOnly(t *testing.T) {
 	docker := newFakeDocker()
 	proxy := newUpdateJobProxy(t, docker)
 	response, err := http.Get(proxy.URL + "/system/df?verbose=1")
@@ -529,8 +530,18 @@ func TestTheEnginesDiskUsageIsForwarded(t *testing.T) {
 	}
 	defer func() { _ = response.Body.Close() }()
 	body, _ := io.ReadAll(response.Body)
-	if response.StatusCode != http.StatusOK || string(body) != `{"LayersSize":1000}` {
-		t.Fatalf("answer = %d %s, want the engine's", response.StatusCode, body)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("answer = %d %s, want the engine's sizes", response.StatusCode, body)
+	}
+	var usage engineDiskUsage
+	if err := json.Unmarshal(body, &usage); err != nil {
+		t.Fatal(err)
+	}
+	if usage.LayersSize != 1000 || len(usage.Containers) != 1 || usage.Containers[0].SizeRw != 5 || usage.Containers[0].State != "exited" {
+		t.Fatalf("usage = %+v, want the engine's sizes and states", usage)
+	}
+	if strings.Contains(string(body), "___probe___") || strings.Contains(string(body), "Labels") {
+		t.Fatalf("the answer %s carries more than sizes and states", body)
 	}
 	if seen := docker.seen(); len(seen) != 1 || seen[0] != "GET /system/df" {
 		t.Fatalf("the engine saw %v, want GET /system/df only", seen)

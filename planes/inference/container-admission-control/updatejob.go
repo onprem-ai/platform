@@ -249,9 +249,7 @@ func (h *updateJobHandler) ServeHTTP(response http.ResponseWriter, request *http
 	case request.Method == http.MethodGet && request.URL.Path == "/_ping":
 		h.forward(response, request, http.MethodGet, "/_ping", nil)
 	case request.Method == http.MethodGet && request.URL.Path == "/system/df":
-		// What the engine's stores hold on disk, for the control plane's disk
-		// usage read: a read the engine computes, without a query.
-		h.forward(response, request, http.MethodGet, "/system/df", nil)
+		h.diskUsage(response, request)
 	case request.Method == http.MethodPost && request.URL.Path == "/update-jobs/create":
 		h.create(response, request)
 	case request.Method == http.MethodPost && strings.HasPrefix(request.URL.Path, "/update-jobs/") &&
@@ -474,4 +472,62 @@ func pullStreamError(stream []byte) string {
 			return line.Error
 		}
 	}
+}
+
+// engineDiskUsage is the part of the engine's GET /system/df answer the
+// control plane's disk usage read adds up: sizes, states and the control
+// plane's own volume names. Everything else the engine answers (container
+// commands, labels, mounts, image tags) stays here: every service on the
+// compose network reaches this proxy.
+type engineDiskUsage struct {
+	LayersSize int64 `json:"LayersSize"`
+	Images     []struct {
+		ID         string `json:"Id"`
+		Size       int64  `json:"Size"`
+		SharedSize int64  `json:"SharedSize"`
+		Containers int64  `json:"Containers"`
+	} `json:"Images"`
+	Containers []struct {
+		SizeRw int64  `json:"SizeRw"`
+		State  string `json:"State"`
+	} `json:"Containers"`
+	Volumes []struct {
+		Name      string `json:"Name"`
+		UsageData struct {
+			Size     int64 `json:"Size"`
+			RefCount int64 `json:"RefCount"`
+		} `json:"UsageData"`
+	} `json:"Volumes"`
+	BuildCache []struct {
+		Size   int64 `json:"Size"`
+		InUse  bool  `json:"InUse"`
+		Shared bool  `json:"Shared"`
+	} `json:"BuildCache"`
+}
+
+// diskUsage answers what the engine's stores hold on disk, for the control
+// plane's disk usage read, in the fields it adds up only.
+func (h *updateJobHandler) diskUsage(response http.ResponseWriter, request *http.Request) {
+	answer, err := h.dockerRequest(request, http.MethodGet, "/system/df", nil)
+	if err != nil {
+		h.refuse(response, request, http.StatusBadGateway, "the Docker socket did not answer: "+err.Error())
+		return
+	}
+	defer func() { _ = answer.Body.Close() }()
+	body, err := io.ReadAll(answer.Body)
+	if err != nil {
+		h.refuse(response, request, http.StatusBadGateway, "could not read the engine's disk usage: "+err.Error())
+		return
+	}
+	if answer.StatusCode != http.StatusOK {
+		h.relayDockerRefusal(response, request, "reading the engine's disk usage", answer.StatusCode, body)
+		return
+	}
+	var usage engineDiskUsage
+	if err := json.Unmarshal(body, &usage); err != nil {
+		h.refuse(response, request, http.StatusBadGateway, "the engine's disk usage is not the JSON it documents: "+err.Error())
+		return
+	}
+	response.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(response).Encode(usage)
 }

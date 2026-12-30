@@ -301,3 +301,28 @@ async def test_an_engine_that_does_not_answer_writes_one_report_every_type_names
     assert "connection refused" in message
     assert "admission" not in message.lower()
     assert measurement.filesystems and measurement.filesystem_error_message is None
+
+
+async def test_two_registrations_on_one_machine_count_its_engine_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    inventory = await _inventory(monkeypatch)
+    old_node = InferenceNodeRow(
+        inference_node_id=uuid.uuid4(), hostname="node-a", first_seen_at=MEASURED_AT, storage_inventory=None
+    )
+    old_images = _disk_use("container-images", 40, 0)
+    old_images.inference_node_id = old_node.inference_node_id
+    old_images.measured_at = datetime(2026, 12, 1, tzinfo=UTC)
+    [machine] = machines_of(
+        nodes=[_node(), old_node],
+        machine_ids={INFERENCE_NODE_ID: "abc", old_node.inference_node_id: "abc"},
+        disk_uses=[_disk_use("container-images", 40, 0), old_images],
+        cached_filesets=[],
+        mounted=set(),
+        control_plane_nodes=[],
+        inventory=inventory,
+        this_measurement=_measurement(),
+        this_control_plane_node_id=CONTROL_PLANE_NODE_ID,
+    )
+    images = [each for f in machine.filesystems for each in f.types if each.type == "container-images"]
+    assert [(each.inference_node_id, each.size_bytes) for each in images] == [(INFERENCE_NODE_ID, 40)]

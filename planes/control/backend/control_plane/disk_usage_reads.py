@@ -248,6 +248,9 @@ def _error_of(stored: dict | None) -> tuple[str | None, str | None]:
 
 
 async def _assemble(database_session: AsyncSession) -> list[DiskUsageMachine]:
+    # Measured before the first query: the engine may take minutes to answer, and no
+    # database transaction waits for it.
+    this_measurement = await _this_control_plane_machine()
     # A removed registration's last report is not what the machine holds now: a node
     # installed again on the same machine reports it anew.
     nodes = (
@@ -299,7 +302,7 @@ async def _assemble(database_session: AsyncSession) -> list[DiskUsageMachine]:
         mounted=mounted,
         control_plane_nodes=control_plane_nodes,
         inventory=inventory,
-        this_measurement=await _this_control_plane_machine(),
+        this_measurement=this_measurement,
         this_control_plane_node_id=settings.control_plane_node_id,
     )
 
@@ -368,8 +371,15 @@ def machines_of(
                     filesystem.total_bytes,
                     filesystem.used_bytes,
                     filesystem.available_bytes,
-                    round(100 * filesystem.used_bytes / filesystem.total_bytes, 1)
-                    if filesystem.total_bytes
+                    # As the inference node computes it: of what an unprivileged
+                    # writer can use, without the blocks reserved for root.
+                    round(
+                        100
+                        * filesystem.used_bytes
+                        / (filesystem.used_bytes + filesystem.available_bytes),
+                        1,
+                    )
+                    if filesystem.used_bytes + filesystem.available_bytes
                     else 0.0,
                 )
         for measured in this_measurement.types:
@@ -407,6 +417,20 @@ def machines_of(
     for fileset in cached_filesets:
         filesets_by_node[fileset.inference_node_id].append(fileset)
 
+    # One engine per machine: of several inference node registrations on one machine,
+    # the one that measured the engine last answers for it.
+    engine_reporter: dict[str, uuid.UUID] = {}
+    newest_engine_measurement: dict[str, datetime] = {}
+    for node in nodes:
+        key = _machine_key(machine_ids.get(node.inference_node_id), node.inference_node_id)
+        for disk_use in disk_uses_by_node[node.inference_node_id]:
+            if disk_use.type in ENGINE_TYPES and (
+                key not in newest_engine_measurement
+                or disk_use.measured_at > newest_engine_measurement[key]
+            ):
+                newest_engine_measurement[key] = disk_use.measured_at
+                engine_reporter[key] = node.inference_node_id
+
     for node in nodes:
         node_id = node.inference_node_id
         machine_id = machine_ids.get(node_id)
@@ -433,6 +457,10 @@ def machines_of(
                         round(filesystem.used_percent, 1),
                     )
         for disk_use in disk_uses_by_node[node_id]:
+            if disk_use.type in ENGINE_TYPES and engine_reporter.get(key) != node_id:
+                # Another registration on the same machine (a node installed again
+                # beside an old registration) reported the same engine more recently.
+                continue
             if disk_use.type in engine_types_measured.get(key, set()):
                 # The control plane node's figure stands; the inference node traced the
                 # engine's filesystem, which the control plane node cannot see.

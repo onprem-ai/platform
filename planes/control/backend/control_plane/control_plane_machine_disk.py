@@ -97,6 +97,17 @@ def _read_machine_id() -> str | None:
         # A machine without /etc/machine-id: the container engine then makes the mount
         # point an empty directory.
         return None
+    except OSError as error:
+        # The control plane runs without it: the machine then answers as its own in
+        # the disk usage read, apart from an inference node on it.
+        logger.warning(
+            "The machine id at %s could not be read (%s): %s; this control plane node "
+            "registers without one.",
+            settings.machine_id_file,
+            type(error).__name__,
+            error,
+        )
+        return None
     return value or None
 
 

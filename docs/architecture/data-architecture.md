@@ -91,6 +91,11 @@ with use (records, files, images, logs) therefore has a limit, enforced by the p
 that writes it. A store without a limit is a defect, even when each item is small:
 storage creep is noticed only when the disk is full, and then everything on it stops.
 
+A limit is generous: it stops growth without end, it does not save disk. It is sized so
+that normal operation never reaches it, and when in doubt the larger value is chosen. A
+limit that is too tight removes what a person still needs (evidence of a failure, the log
+of a start, a version to roll back to) and costs more than the disk it frees.
+
 A limit is one of four kinds. A new store names its kind, and reuses the mechanism of a
 store of the same kind below, so the platform has one way to do each:
 
@@ -126,7 +131,7 @@ machine, per filesystem and per kind of data, is planned as a read of its own ([
 | Node software versions | inference node | referenced: the running version and one to roll back to, after a healthy switch; a failed switch can leave more: none yet ([#35](https://github.com/onprem-ai/platform/issues/35)) |
 | Container logs: replicas and jobs | inference node | size: Docker `local` driver, 5 files of 20 MB; Podman `k8s-file`, one file |
 | Container logs: control plane services and update jobs | control plane | size: `json-file` driver, 3 files of 50 MB; Podman keeps one file |
-| Replica start console logs | inference node | newest 20 per replica, and age: 30 days |
+| Replica start console logs | inference node | newest 20 per replica, and age: 90 days |
 | Console log archives | control plane, object storage | newest 1000 |
 | Error report packages | inference node, control plane | size: a setting on each side, 2 GiB by default; the report records stay: none yet ([#290](https://github.com/onprem-ai/platform/issues/290)) |
 | Database backups before a migration | inference node | newest 1 per database |

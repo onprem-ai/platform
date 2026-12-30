@@ -233,9 +233,9 @@ const consoleLogRetentionCount = 20
 // consoleLogRetentionAge is how long any run log stays, whichever replica
 // wrote it: a removed replica starts no new run, so the count above never
 // reaches its files. Each finished file is uploaded to the control plane as
-// its console log archive, so the copy here is only the node's own. 30 days,
-// as the metrics and the smoke test failures are kept.
-const consoleLogRetentionAge = 30 * 24 * time.Hour
+// its console log archive, so the copy here is only the node's own. 90 days:
+// generous, so a replica running for months still has the log of its start.
+const consoleLogRetentionAge = 90 * 24 * time.Hour
 
 // sweepConsoleLogFiles bounds the durable run logs: every file older than
 // consoleLogRetentionAge goes, and of this replica's files the newest

@@ -635,7 +635,10 @@ Whatever grows with time or use (a table, a directory, an object storage prefix,
 volume, a cache) has a limit enforced by the program that writes it: referenced, newest
 N, age or size, reusing the mechanism of a store of the same kind. A new store states its
 limit in the same change, in `docs/architecture/data-architecture.md` (Every store is
-bounded). A store without one is a defect, however small each item is. Audit records are
+bounded). A store without one is a defect, however small each item is. A limit is generous: sized so normal
+operation never reaches it, the larger value when in doubt. A limit that removes what a
+person still needs (evidence, a log, a rollback version) is a worse defect than the disk
+it saves. Audit records are
 permanent evidence and never deleted silently: their limit is an export the operator
 chooses, not a deletion.
 

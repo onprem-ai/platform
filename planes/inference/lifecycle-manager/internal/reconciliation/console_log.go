@@ -230,12 +230,20 @@ func (r *ReplicaReconciler) finishReplicaConsoleLog(
 // replica keeps: the newest runs' evidence, a bounded set.
 const consoleLogRetentionCount = 20
 
-// sweepConsoleLogFiles bounds one replica's durable run logs: the newest
-// consoleLogRetentionCount files stay, the rest are removed oldest first.
-// The sweep runs when a new run's file is created, so the bound holds
-// without a timer and without scanning on any other path; a removal
-// failure is logged in full and left for the next sweep — a stale file
-// costs disk, never a deployment.
+// consoleLogRetentionAge is how long any run log stays, whichever replica
+// wrote it: a removed replica starts no new run, so the count above never
+// reaches its files. Each finished file is uploaded to the control plane as
+// its console log archive, so the copy here is only the node's own. 30 days,
+// as the metrics and the smoke test failures are kept.
+const consoleLogRetentionAge = 30 * 24 * time.Hour
+
+// sweepConsoleLogFiles bounds the durable run logs: every file older than
+// consoleLogRetentionAge goes, and of this replica's files the newest
+// consoleLogRetentionCount stay, the rest removed oldest first. The sweep
+// runs when a new run's file is created, so the bound holds without a timer
+// and without scanning on any other path: without new runs nothing grows.
+// A removal failure is logged in full and left for the next sweep — a stale
+// file costs disk, never a deployment.
 func (r *ReplicaReconciler) sweepConsoleLogFiles(replicaID, keeping string) {
 	entries, err := os.ReadDir(r.consoleLogDirectory)
 	if err != nil {
@@ -244,12 +252,19 @@ func (r *ReplicaReconciler) sweepConsoleLogFiles(replicaID, keeping string) {
 		return
 	}
 	prefix := replicaID + "-"
+	expired := time.Now().Add(-consoleLogRetentionAge)
 	var runLogs []os.DirEntry
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) || !strings.HasSuffix(entry.Name(), ".log") {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".log") {
 			continue
 		}
-		runLogs = append(runLogs, entry)
+		if info, err := entry.Info(); err == nil && info.ModTime().Before(expired) {
+			r.removeConsoleLogFile(filepath.Join(r.consoleLogDirectory, entry.Name()), keeping)
+			continue
+		}
+		if strings.HasPrefix(entry.Name(), prefix) {
+			runLogs = append(runLogs, entry)
+		}
 	}
 	if len(runLogs) < consoleLogRetentionCount {
 		return
@@ -264,13 +279,18 @@ func (r *ReplicaReconciler) sweepConsoleLogFiles(replicaID, keeping string) {
 		return leftInfo.ModTime().Compare(rightInfo.ModTime())
 	})
 	for _, stale := range runLogs[:len(runLogs)-consoleLogRetentionCount+1] {
-		stalePath := filepath.Join(r.consoleLogDirectory, stale.Name())
-		if stalePath == keeping {
-			continue // the file this sweep exists to make room for
-		}
-		if err := os.Remove(stalePath); err != nil {
-			r.logger.Error("could not remove a stale deployment console log file in the retention sweep",
-				"path", stalePath, "error", err.Error())
-		}
+		r.removeConsoleLogFile(filepath.Join(r.consoleLogDirectory, stale.Name()), keeping)
+	}
+}
+
+// removeConsoleLogFile removes one run log for the retention sweep, never
+// the file the sweep makes room for.
+func (r *ReplicaReconciler) removeConsoleLogFile(stalePath, keeping string) {
+	if stalePath == keeping {
+		return
+	}
+	if err := os.Remove(stalePath); err != nil {
+		r.logger.Error("could not remove a stale deployment console log file in the retention sweep",
+			"path", stalePath, "error", err.Error())
 	}
 }

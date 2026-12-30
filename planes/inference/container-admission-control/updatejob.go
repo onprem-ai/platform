@@ -212,6 +212,14 @@ func (c updateJobConfiguration) containerCreateBody(request UpdateJobRequest) ([
 			"SecurityOpt":   []string{"no-new-privileges", "label=disable"},
 			"RestartPolicy": map[string]any{"Name": "no"},
 			"ExtraHosts":    c.ExtraHosts,
+			// Capped as every control plane service's log is (the compose
+			// file's x-logging): the job is kept after it exits, and the
+			// engine's default log keeps growing without end. json-file keeps
+			// the cap on Docker and on Podman.
+			"LogConfig": map[string]any{
+				"Type":   "json-file",
+				"Config": map[string]string{"max-size": "50m", "max-file": "3"},
+			},
 			// Kept after it exits: its log is the update's record until the
 			// next update-job replaces it.
 			"AutoRemove": false,

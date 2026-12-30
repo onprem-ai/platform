@@ -81,10 +81,7 @@ func (c ReplicaJobContainer) CreateRequest() ContainerCreateRequest {
 			"HostConfig": map[string]any{
 				"NetworkMode":   network,
 				"RestartPolicy": map[string]any{"Name": restartPolicyName},
-				"LogConfig": map[string]any{
-					"Type":   firstNonEmpty(c.LogDriver, "local"),
-					"Config": map[string]any{"max-size": logMaxSize, "max-file": logMaxFile},
-				},
+				"LogConfig":     logConfigOf(firstNonEmpty(c.LogDriver, "local")),
 			},
 		},
 	}

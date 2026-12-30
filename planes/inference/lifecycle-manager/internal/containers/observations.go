@@ -44,8 +44,8 @@ type DaemonFacts struct {
 	// and names none in its Docker-compatible answer).
 	ReadsCDISpecs bool
 	// LogDriver is the log driver a container's output is kept by on this
-	// daemon, with its rotation: Docker's "local", or Podman's "k8s-file",
-	// which takes the same size limits ("local" is Docker's alone).
+	// daemon: Docker's "local", or Podman's "k8s-file" ("local" is Docker's
+	// alone). logConfigOf gives each its rotation, the same total on both.
 	LogDriver string
 	// OperatingSystem is the daemon's own description of its host.
 	OperatingSystem string

@@ -551,8 +551,10 @@ API_HTTPS_PORT=%d
 ADMIN_HTTPS_PORT=%d
 CONTAINER_ENGINE=%s
 CONTAINER_ENGINE_SOCKET=%s
+CONTAINER_LOG_MAX_SIZE=%s
 `, e.InstallDirectory, e.DataDirectory, e.SoftwareReleaseURL, e.UpdateJobExtraHosts, e.APITrustedProxies,
-		e.AdminTrustedProxies, e.APIHTTPSPort, e.AdminHTTPSPort, e.engineName(), e.ContainerEngine.HostSocket())
+		e.AdminTrustedProxies, e.APIHTTPSPort, e.AdminHTTPSPort, e.engineName(), e.ContainerEngine.HostSocket(),
+		e.ContainerEngine.LogMaxSize())
 	for _, port := range []struct {
 		variable string
 		number   int

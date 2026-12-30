@@ -37,6 +37,17 @@ const (
 	PodmanSocketPath = engine.PodmanSocketPath
 )
 
+// LogMaxSize is the size of one service log file (the compose file's
+// x-logging, CONTAINER_LOG_MAX_SIZE): Docker keeps three files (max-file),
+// Podman keeps one whatever max-file says, so it gets the three as one file
+// and every service keeps 150 MB of log on both engines.
+func (e ContainerEngine) LogMaxSize() string {
+	if e.Name == EnginePodman {
+		return "150m"
+	}
+	return "50m"
+}
+
 // Socket is the engine's socket on this machine.
 func (e ContainerEngine) Socket() string {
 	if e.Name == EnginePodman {

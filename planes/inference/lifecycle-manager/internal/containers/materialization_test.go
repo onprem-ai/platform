@@ -2,6 +2,7 @@ package containers
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -425,5 +426,31 @@ func TestAReplicaKeepsItsLogsWithTheDaemonsOwnLogDriver(t *testing.T) {
 	}
 	if facts := decodeDaemonFacts(map[string]any{"DockerRootDir": "/var/lib/docker"}); facts.LogDriver != "local" || facts.ReadsCDISpecs {
 		t.Fatalf("Docker's answer without CDI dirs = %+v, want local and no CDI", facts)
+	}
+}
+
+// TestAContainerKeepsTheSameLogTotalOnEveryEngine: Podman's "k8s-file" keeps
+// one file whatever max-file says, so it gets Docker's whole total (five files
+// of 20 MB) as one file, and a replica keeps as much output on both.
+func TestAContainerKeepsTheSameLogTotalOnEveryEngine(t *testing.T) {
+	for driver, want := range map[string]map[string]any{
+		"local":    {"max-size": "20m", "max-file": "5"},
+		"k8s-file": {"max-size": "100m"},
+	} {
+		input := testMaterializationInput()
+		input.LogDriver = driver
+		plan, err := materializeReplica(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hostConfig, _ := plan.Containers[0].Request.body["HostConfig"].(map[string]any)
+		logConfig, _ := hostConfig["LogConfig"].(map[string]any)
+		if got := logConfig["Config"]; !reflect.DeepEqual(got, want) {
+			t.Fatalf("log driver %q: rotation = %v, want %v", driver, got, want)
+		}
+		job := ReplicaJobContainer{LogDriver: driver}
+		if got := job.CreateRequest().body["HostConfig"].(map[string]any)["LogConfig"]; !reflect.DeepEqual(got, logConfigOf(driver)) {
+			t.Fatalf("log driver %q: a replica job's LogConfig = %v, want the replica's %v", driver, got, logConfigOf(driver))
+		}
 	}
 }

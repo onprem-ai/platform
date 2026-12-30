@@ -134,14 +134,15 @@
 name: onprem-ai-control-plane
 
 # Every service's log is capped, so a service that logs without end cannot
-# fill the disk (a full disk stops the database): on Docker three files of at
-# most 50 MB, the oldest removed first; on Podman one file of at most 50 MB
-# (Podman ignores max-file). The json-file driver keeps the cap on both, and
-# docker compose logs reads it on both.
+# fill the disk (a full disk stops the database), at the same total on both
+# engines: on Docker three files of at most 50 MB, the oldest removed first;
+# on Podman, which ignores max-file and keeps one file, one of at most 150 MB
+# (onprem-ai-ctl writes CONTAINER_LOG_MAX_SIZE per engine). The json-file
+# driver keeps the cap on both, and docker compose logs reads it on both.
 x-logging: &logging
   driver: json-file
   options:
-    max-size: "50m"
+    max-size: "${CONTAINER_LOG_MAX_SIZE:-50m}"
     max-file: "3"
 
 x-control-plane-image: &control-plane-image "@@IMAGE_BACKEND@@"
@@ -826,6 +827,9 @@ services:
       - ${SOFTWARE_RELEASE_URL:-https://get.onprem.ai}
       - -update-job-extra-hosts
       - ${UPDATE_JOB_EXTRA_HOSTS:-}
+      # The size of one log file, as every service of this file has it.
+      - -update-job-log-max-size
+      - ${CONTAINER_LOG_MAX_SIZE:-50m}
       # The container engine's socket on the host, which the update job is
       # given at the same path inside its container: Docker's, or Podman's
       # Docker-compatible one (onprem-ai-ctl writes CONTAINER_ENGINE_SOCKET).

@@ -97,6 +97,7 @@ func newUpdateJobProxy(t *testing.T, docker *fakeDocker) *httptest.Server {
 		DockerSocket:       "/var/run/docker.sock",
 		SoftwareReleaseURL: "https://distribution.example.invalid",
 		ExtraHosts:         []string{"distribution.example.invalid:192.0.2.7"},
+		LogMaxSize:         "150m",
 	})
 }
 
@@ -202,8 +203,8 @@ func TestAnUpdateJobIsCreatedFromTheProxysOwnDescription(t *testing.T) {
 		t.Fatalf("ExtraHosts = %q, want the machine's entries", created.HostConfig.ExtraHosts)
 	}
 	if logConfig := created.HostConfig.LogConfig; logConfig.Type != "json-file" ||
-		logConfig.Config["max-size"] != "50m" || logConfig.Config["max-file"] != "3" {
-		t.Fatalf("LogConfig = %+v, want json-file capped at 3 files of 50m", logConfig)
+		logConfig.Config["max-size"] != "150m" || logConfig.Config["max-file"] != "3" {
+		t.Fatalf("LogConfig = %+v, want json-file capped at 3 files of the configured 150m", logConfig)
 	}
 	wantEnv := []string{
 		"UPDATE_TARGET_RELEASE=3.3.0-rc.2",

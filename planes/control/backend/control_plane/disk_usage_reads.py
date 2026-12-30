@@ -86,9 +86,8 @@ class DiskUseOfType(BaseModel):
     size_bytes: int
     reclaimable_bytes: int = Field(
         description=(
-            "What nothing uses now. Only the operator, or the cleanup policy when it is on, "
-            "removes it; what is removed is downloaded or made again when needed. Always 0: "
-            "console-logs, database, object-storage, metrics."
+            "What nothing uses now: removing it frees the space, and it is downloaded or made "
+            "again when needed. Always 0: console-logs, database, object-storage, metrics."
         )
     )
     measured_at: datetime
@@ -682,8 +681,9 @@ async def get_disk_usage(
     """What fills one machine: each filesystem with the platform's types on it, by owner,
     and other_bytes, what anything else uses. Exactly one of the three ids.
 
-    The cached filesets and images themselves, one by one:
-    inference_nodes_model_artifacts_read, operation overview.
+    The cached filesets and model images by name, and the deployments using each:
+    inference_nodes_model_artifacts_read, operation overview. Other images, volumes and
+    build cache are answered as totals only.
     """
     given = [value for value in (machine_id, inference_node_id, control_plane_node_id) if value]
     if len(given) != 1:

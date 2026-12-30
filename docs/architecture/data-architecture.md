@@ -127,7 +127,7 @@ machine, per filesystem and per kind of data, is planned as a read of its own ([
 | Model images of replica jobs | inference node | none yet ([#35](https://github.com/onprem-ai/platform/issues/35)) |
 | Partial downloads, the download queue's database | inference node | referenced: a partial download goes when its request is removed; after a cancel that timed out, the partial download and its queue entry stay ([#35](https://github.com/onprem-ai/platform/issues/35)); the download job history has no limit ([#290](https://github.com/onprem-ai/platform/issues/290)) |
 | Deployment plans, the node's copies | inference node | none yet ([#291](https://github.com/onprem-ai/platform/issues/291)) |
-| Volumes of removed containers | inference node | none yet ([#35](https://github.com/onprem-ai/platform/issues/35)) |
+| Anonymous volumes of containers | inference node | referenced: removed with their container |
 | Node software versions | inference node | referenced: the running version and one to roll back to, after a healthy switch; a failed switch can leave more: none yet ([#35](https://github.com/onprem-ai/platform/issues/35)) |
 | Container logs: replicas and jobs | inference node | size: Docker `local` driver, 5 files of 20 MB; Podman `k8s-file`, one file |
 | Container logs: control plane services and update jobs | control plane | size: `json-file` driver, 3 files of 50 MB; Podman keeps one file |

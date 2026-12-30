@@ -47,6 +47,7 @@ ENGINE_MEMORY_UNLIMITED = "engine-memory-unlimited"
 HOST_RAM_INSUFFICIENT = "host-ram-insufficient"
 HOST_RAM_SIZE_UNREPORTED = "host-ram-size-unreported"
 CONTAINER_MEMORY_LIMIT_ABOVE_HOST_RAM = "container-memory-limit-above-host-ram"
+DISK_SPACE_INSUFFICIENT = "disk-space-insufficient"
 
 PLACEMENT_WARNING_HEADLINES: dict[str, str] = {
     GPU_VRAM_INSUFFICIENT: "Not enough VRAM",
@@ -63,6 +64,7 @@ PLACEMENT_WARNING_HEADLINES: dict[str, str] = {
     HOST_RAM_INSUFFICIENT: "Not enough host RAM",
     HOST_RAM_SIZE_UNREPORTED: "Host RAM size unknown",
     CONTAINER_MEMORY_LIMIT_ABOVE_HOST_RAM: "Limit above host RAM",
+    DISK_SPACE_INSUFFICIENT: "Not enough disk space",
 }
 
 # Deploy profile checker findings, by rule id: what the profile says about the GPUs

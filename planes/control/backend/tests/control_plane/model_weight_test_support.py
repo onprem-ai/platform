@@ -4,6 +4,7 @@ import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from control_plane.deployment_plans import (
@@ -406,3 +407,26 @@ async def import_shipped_hardware_catalog(sessions, object_store) -> None:
     async with sessions() as session:
         await import_hardware_catalog(session, object_store, files)
         await session.commit()
+
+
+class FakeRegistry:
+    """An image registry answering one manifest per image digest, and counting calls;
+    an image it does not know answers 404, as a registry does."""
+
+    def __init__(self) -> None:
+        self.layer_sizes_by_digest: dict[str, list[int]] = {}
+        self.calls = 0
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.calls += 1
+        digest = request.url.path.rsplit("/", 1)[-1]
+        sizes = self.layer_sizes_by_digest.get(digest)
+        if sizes is None:
+            return httpx.Response(404, json={"errors": [{"code": "MANIFEST_UNKNOWN"}]})
+        return httpx.Response(
+            200,
+            json={
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "layers": [{"digest": digest, "size": size} for size in sizes],
+            },
+        )

@@ -240,15 +240,13 @@ async def test_two_machines_each_answer_their_own_engine(monkeypatch: pytest.Mon
     assert {"container-images", "container-volumes"} <= types
 
 
-async def test_a_list_row_is_short_and_names_the_fullest_filesystem(
+async def test_a_list_row_is_short(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     inventory = await _inventory(monkeypatch)
     [machine] = _machines(inventory, control_plane_machine_id="abc", node_machine_id="abc")
     row = _list_row(machine, "cached-filesets")
 
-    assert row.fullest_filesystem is not None
-    assert (row.fullest_filesystem.device, row.fullest_filesystem.used_percent) == ("/dev/nvme0n1p3", 90.0)
     assert row.type_sizes is not None
     assert (row.type_sizes.size_bytes, row.type_sizes.reclaimable_bytes) == (500 * GIB, 150 * GIB)
     assert row.measured_at == MEASURED_AT

@@ -158,15 +158,6 @@ class DiskUsageMachine(BaseModel):
     reclaimable_bytes: int
 
 
-class DiskUsageListFilesystem(BaseModel):
-    model_config = _STRICT
-
-    device: str
-    size_bytes: int
-    free_bytes: int
-    used_percent: float
-
-
 class DiskUsageListTypeSizes(BaseModel):
     model_config = _STRICT
 
@@ -184,9 +175,6 @@ class DiskUsageListRow(BaseModel):
     hostname: str
     inference_node_ids: list[uuid.UUID]
     control_plane_node_ids: list[uuid.UUID]
-    fullest_filesystem: DiskUsageListFilesystem | None = Field(
-        description="Its filesystem with the highest used_percent; null before one was measured."
-    )
     size_bytes: int = Field(description="The platform's measured types together, every filesystem.")
     reclaimable_bytes: int = Field(
         description="What of size_bytes nothing uses now; get: by type, with what removing costs."
@@ -584,23 +572,12 @@ def _machine_of_parts(machine: _MachineParts) -> DiskUsageMachine:
 
 def _list_row(machine: DiskUsageMachine, type_name: DiskUsageType | None) -> DiskUsageListRow:
     every_type = [*machine.types_on_untraced_filesystem, *(t for f in machine.filesystems for t in f.types)]
-    fullest = max(machine.filesystems, key=lambda each: each.used_percent, default=None)
     of_type = [each for each in every_type if each.type == type_name]
     return DiskUsageListRow(
         machine_id=machine.machine_id,
         hostname=machine.hostname,
         inference_node_ids=machine.inference_node_ids,
         control_plane_node_ids=machine.control_plane_node_ids,
-        fullest_filesystem=(
-            DiskUsageListFilesystem(
-                device=fullest.device,
-                size_bytes=fullest.size_bytes,
-                free_bytes=fullest.free_bytes,
-                used_percent=fullest.used_percent,
-            )
-            if fullest is not None
-            else None
-        ),
         size_bytes=machine.size_bytes,
         reclaimable_bytes=machine.reclaimable_bytes,
         measured_at=min((each.measured_at for each in every_type), default=None),
@@ -637,18 +614,12 @@ async def list_disk_usage(
     ] = LIST_DEFAULT_LIMIT,
     cursor: Annotated[str | None, Query(description="next_cursor of the previous page.")] = None,
 ) -> DiskUsageListResponse:
-    """Every machine the platform runs on, fullest filesystem first: how full it is, how
-    much the platform's parts hold, and how much of that nothing uses now.
+    """Every machine the platform runs on: how much the platform's parts hold, and how
+    much of that nothing uses now.
 
     One machine in full, by filesystem and type: get, with any id the row carries.
     """
-    machines = sorted(
-        await _assemble(database_session),
-        key=lambda machine: (
-            -max((each.used_percent for each in machine.filesystems), default=-1.0),
-            _key_of(machine),
-        ),
-    )
+    machines = sorted(await _assemble(database_session), key=_key_of)
     start = 0
     if cursor is not None:
         keys = [_key_of(machine) for machine in machines]

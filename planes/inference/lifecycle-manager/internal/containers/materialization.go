@@ -12,12 +12,10 @@ import (
 	"sort"
 )
 
-// The replica naming prefix, the container log rotation bounds, the
-// shared-memory derivation, and the loopback publish address.
+// The replica naming prefix, the shared-memory derivation, and the loopback
+// publish address.
 const (
 	replicaNamePrefix    = "onprem-ai-replica-"
-	logMaxSize           = "20m"
-	logMaxFile           = "5"
 	sharedMemoryDivisor  = 4
 	sharedMemoryCapBytes = int64(32 << 30)
 	loopbackAddress      = "127.0.0.1"
@@ -301,12 +299,9 @@ func materializeReplica(input MaterializationInput) (*materializationPlan, error
 			"Mounts":        mounts,
 			"RestartPolicy": map[string]any{"Name": restartPolicyName},
 			"ShmSize":       containerSharedMemory(container, input.HostMemoryBytes),
-			"LogConfig": map[string]any{
-				"Type":   logDriverOf(input),
-				"Config": map[string]any{"max-size": logMaxSize, "max-file": logMaxFile},
-			},
-			"NetworkMode": networkName,
-			"OomScoreAdj": ReplicaOOMScoreAdjustment,
+			"LogConfig":     logConfigOf(logDriverOf(input)),
+			"NetworkMode":   networkName,
+			"OomScoreAdj":   ReplicaOOMScoreAdjustment,
 		}
 		if input.ReaderGroupID != "" {
 			hostConfig["GroupAdd"] = []string{input.ReaderGroupID}
@@ -419,4 +414,16 @@ func logDriverOf(input MaterializationInput) string {
 		return input.LogDriver
 	}
 	return "local"
+}
+
+// logConfigOf is a container's log driver with its rotation, the same total
+// on every engine: 100 MB a container. Docker's "local" keeps five files of
+// 20 MB; Podman's "k8s-file" keeps one file whatever max-file says, so it
+// gets the whole 100 MB as one file, and a replica that logs a lot keeps as
+// much of its output, the evidence of a failure among it, on both.
+func logConfigOf(driver string) map[string]any {
+	if driver == "k8s-file" {
+		return map[string]any{"Type": driver, "Config": map[string]any{"max-size": "100m"}}
+	}
+	return map[string]any{"Type": driver, "Config": map[string]any{"max-size": "20m", "max-file": "5"}}
 }

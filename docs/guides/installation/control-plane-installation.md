@@ -105,7 +105,7 @@ The first failed start of a part writes an error report. The report keeps what e
 
 It downloads nothing. When nothing of the control plane runs, as at a boot, it applies the config file, as every start does. When it repairs a part of a running control plane, it does not take your edits. It waits while an update, `install`, `start` or `stop` runs. After `sudo onprem-ai-ctl stop` it starts nothing until `sudo onprem-ai-ctl start`, also after a reboot. A part stopped by hand with `docker stop` is started again at the next check: stop the whole control plane with `onprem-ai-ctl stop` instead. At shutdown, the database gets its full shutdown time (60 seconds) to finish writing, on Docker and on Podman. On Docker a second unit, `onprem-ai-control-plane-shutdown.service`, also stops the parts in order, those that use the database first. On Podman, the system stops all parts at the same moment, each with its own shutdown time.
 
-Each part's log is limited to 150 MB on Docker (three files of 50 MB) and 50 MB on Podman, so no part fills the disk; `docker compose logs` shows it, not the system journal.
+Each part's log is limited to 150 MB, on Docker and on Podman, so no part fills the disk; `docker compose logs` shows it, not the system journal.
 
 `sudo onprem-ai-ctl status` shows the last automatic actions, `journalctl -u onprem-ai-control-plane` every one of them, and `sudo onprem-ai-ctl error-reports list` their error reports. A Mac has no systemd: run `sudo onprem-ai-ctl start` after each restart of the Mac or of Docker Desktop.
 

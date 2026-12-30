@@ -133,8 +133,8 @@ once on the machine.
 The keeper undoes `docker stop` of one service on purpose: `onprem-ai-ctl stop` is the
 operator's way to stop the plane.
 
-Each service's container log is capped (`json-file`, 50 MB; three files on Docker, one
-on Podman, which ignores `max-file`).
+Each service's container log is capped at 150 MB on both engines (`json-file`: three
+files of 50 MB on Docker; one file of 150 MB on Podman, which ignores `max-file`).
 
 ### `start`, `stop`, `restart`, `status`
 

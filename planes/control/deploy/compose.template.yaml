@@ -827,6 +827,9 @@ services:
       - ${SOFTWARE_RELEASE_URL:-https://get.onprem.ai}
       - -update-job-extra-hosts
       - ${UPDATE_JOB_EXTRA_HOSTS:-}
+      # The size of one log file, as every service of this file has it.
+      - -update-job-log-max-size
+      - ${CONTAINER_LOG_MAX_SIZE:-50m}
       # The container engine's socket on the host, which the update job is
       # given at the same path inside its container: Docker's, or Podman's
       # Docker-compatible one (onprem-ai-ctl writes CONTAINER_ENGINE_SOCKET).

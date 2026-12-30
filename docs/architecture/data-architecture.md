@@ -129,8 +129,8 @@ machine, per filesystem and per kind of data, is planned as a read of its own ([
 | Deployment plans, the node's copies | inference node | none yet ([#291](https://github.com/onprem-ai/platform/issues/291)) |
 | Anonymous volumes of containers | inference node | referenced: removed with their container |
 | Node software versions | inference node | referenced: the running version and one to roll back to, after a healthy switch; a failed switch can leave more: none yet ([#35](https://github.com/onprem-ai/platform/issues/35)) |
-| Container logs: replicas and jobs | inference node | size: Docker `local` driver, 5 files of 20 MB; Podman `k8s-file`, one file |
-| Container logs: control plane services and update jobs | control plane | size: `json-file` driver, 3 files of 50 MB; Podman keeps one file |
+| Container logs: replicas and jobs | inference node | size: 100 MB each: Docker `local` driver, 5 files of 20 MB; Podman `k8s-file`, one file of 100 MB |
+| Container logs: control plane services and update jobs | control plane | size: 150 MB each: `json-file`, 3 files of 50 MB on Docker; one file of 150 MB on Podman |
 | Replica start console logs | inference node | newest 20 per replica, and age: 90 days |
 | Console log archives | control plane, object storage | newest 1000 |
 | Error report packages | inference node, control plane | size: a setting on each side, 2 GiB by default; the report records stay: none yet ([#290](https://github.com/onprem-ai/platform/issues/290)) |

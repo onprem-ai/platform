@@ -62,6 +62,8 @@ func main() {
 		"control-plane policy only: where the container engine's socket is on the host, which the update-job mounts (Docker's /var/run/docker.sock, or Podman's /run/podman/podman.sock); empty is -docker-socket, for a program that runs on the host")
 	containerEngineFlag := flag.String("container-engine", "",
 		"inference-node policy only: the engine behind -docker-socket, docker or podman. Before it forwards an image pull, this program writes the trusted certificate authorities of /etc/onprem-ai/trusted-certificate-authorities into that engine's certs.d file for the image's registry; empty writes none")
+	logMaxSizeFlag := flag.String("update-job-log-max-size", "50m",
+		"control-plane policy only: the size of one file of the update-job's log, kept in up to 3 files; the control plane's services get the same size (onprem-ai-ctl writes CONTAINER_LOG_MAX_SIZE: 50m on Docker, 150m on Podman, whose log driver keeps one file)")
 	extraHostsFlag := flag.String("update-job-extra-hosts", "",
 		"control-plane policy only: comma-separated name:address host entries the update-job gets, as the control plane's services do")
 	flag.Parse()
@@ -93,6 +95,7 @@ func main() {
 				DockerSocket:       socketOnHost(*dockerHostPathFlag, *dockerFlag),
 				SoftwareReleaseURL: *softwareReleaseFlag,
 				ExtraHosts:         extraHosts,
+				LogMaxSize:         *logMaxSizeFlag,
 				// The operator's forward proxy, which this service's own
 				// environment carries (the compose stack reads .env's
 				// HTTPS_PROXY and NO_PROXY into it), handed on to

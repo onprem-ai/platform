@@ -77,6 +77,10 @@ type updateJobConfiguration struct {
 	// not know), given to the update-job too so it reaches what they reach.
 	// Each is "name:address", validated at startup.
 	ExtraHosts []string
+	// LogMaxSize is the size of one file of the job's log, kept in up to 3
+	// files: 50m on Docker, 150m on Podman, whose log driver keeps one file
+	// whatever max-file says, so the job keeps 150 MB of log on either.
+	LogMaxSize string
 	// HTTPSProxy and NoProxy are the operator's forward proxy, the HTTPS_PROXY
 	// and NO_PROXY settings of the control plane's config file, which compose
 	// gives this service in its own environment, handed on to the update-job:
@@ -214,11 +218,11 @@ func (c updateJobConfiguration) containerCreateBody(request UpdateJobRequest) ([
 			"ExtraHosts":    c.ExtraHosts,
 			// Capped as every control plane service's log is (the compose
 			// file's x-logging): the job is kept after it exits, and the
-			// engine's default log keeps growing without end. json-file keeps
-			// the cap on Docker and on Podman.
+			// engine's default log keeps growing without end. On Podman
+			// json-file is k8s-file, which keeps one file of LogMaxSize.
 			"LogConfig": map[string]any{
 				"Type":   "json-file",
-				"Config": map[string]string{"max-size": "50m", "max-file": "3"},
+				"Config": map[string]string{"max-size": c.LogMaxSize, "max-file": "3"},
 			},
 			// Kept after it exits: its log is the update's record until the
 			// next update-job replaces it.

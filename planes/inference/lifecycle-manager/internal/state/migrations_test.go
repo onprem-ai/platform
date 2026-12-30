@@ -471,8 +471,8 @@ func TestADatabaseFromRelease550KeepsTheOperatorsDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = store.Close() }()
-	if steps := appliedSteps(t, store); strings.Join(steps, ",") != "cached-file-set-directory" {
-		t.Fatalf("the applied migrations = %q, want only cached-file-set-directory", steps)
+	if steps := appliedSteps(t, store); strings.Join(steps, ",") != "cached-file-set-directory,cached-fileset-and-model-image-last-used-at" {
+		t.Fatalf("the applied migrations = %q, want the two steps after release 5.5.0", steps)
 	}
 	directory, err := store.CachedFileSetDirectory(ctx)
 	if err != nil || directory != "/___probe___/weights" {

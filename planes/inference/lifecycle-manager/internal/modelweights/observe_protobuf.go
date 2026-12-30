@@ -52,7 +52,12 @@ func ToProtobufCachedFileSet(directory directoryObservation) (*platformv1.Cached
 		}
 		contentKind = platformv1.ContentKind(value)
 	}
+	var lastUsedAt *timestamppb.Timestamp
+	if directory.LastUsedAt != nil {
+		lastUsedAt = timestamppb.New(*directory.LastUsedAt)
+	}
 	return &platformv1.CachedFileSet{
+		LastUsedAt:        lastUsedAt,
 		Provider:          directory.Provider,
 		CacheKey:          directory.ResourceID,
 		DirectoryName:     directory.DirectoryName,

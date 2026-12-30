@@ -23,7 +23,7 @@ import (
 
 // schemaVersion is the schema's version: PRAGMA user_version carries it, and
 // every database reaches it through the ordered migrations below.
-const schemaVersion = 8
+const schemaVersion = 9
 
 // baselineSchemaVersion is the schema version release 4.4.0 left, the oldest
 // inference node data this release continues: a new database is created at
@@ -110,6 +110,16 @@ var migrations = []migration{
 		statements: []string{
 			`ALTER TABLE model_weights_directory_setting RENAME TO cached_file_set_directory_setting`,
 			`ALTER TABLE cached_file_set_directory_setting RENAME COLUMN model_weights_directory TO cached_file_set_directory`,
+		},
+	}, {
+		// When a replica last used a cached fileset or a model image: set
+		// when a replica that mounted or ran it is released, so an operator
+		// sees what has not been used for long. NULL: no replica has
+		// released it since this column exists.
+		name: "cached-fileset-and-model-image-last-used-at",
+		statements: []string{
+			`ALTER TABLE model_weight_directories ADD COLUMN last_used_at TEXT`,
+			`ALTER TABLE model_images ADD COLUMN last_used_at TEXT`,
 		},
 	},
 }

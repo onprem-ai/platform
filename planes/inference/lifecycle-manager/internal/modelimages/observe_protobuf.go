@@ -26,7 +26,12 @@ func ToProtobufModelImage(image observedImage) (*platformv1.ModelImage, error) {
 		// name here is a defect in the node's own software, named in full.
 		return nil, fmt.Errorf("model image %q carries phase %q: %w", image.ResourceID, image.Phase, err)
 	}
+	var lastUsedAt *timestamppb.Timestamp
+	if image.LastUsedAt != nil {
+		lastUsedAt = timestamppb.New(*image.LastUsedAt)
+	}
 	return &platformv1.ModelImage{
+		LastUsedAt:     lastUsedAt,
 		ResourceId:     image.ResourceID,
 		ImageReference: image.ImageReference,
 		Digest:         image.Digest,

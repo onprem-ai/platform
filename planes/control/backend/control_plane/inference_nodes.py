@@ -1583,6 +1583,11 @@ class InferenceNodeRegistry:
                 error_detail_to_storage(cached_file_set.error) if cached_file_set.HasField("error") else None
             ),
             observed_at=observed_at,
+            last_used_at=(
+                timestamp_to_datetime(cached_file_set.last_used_at)
+                if cached_file_set.HasField("last_used_at")
+                else None
+            ),
         )
 
     @classmethod
@@ -1606,6 +1611,11 @@ class InferenceNodeRegistry:
                 else None
             ),
             observed_at=observed_at,
+            last_used_at=(
+                timestamp_to_datetime(model_image.last_used_at)
+                if model_image.HasField("last_used_at")
+                else None
+            ),
         )
 
     @classmethod

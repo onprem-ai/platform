@@ -1572,6 +1572,11 @@ message CachedFileSet {
   // which lets go of a file with its last name). What removing this set frees.
   // Unset when the node did not measure it (a node of an earlier release).
   optional uint64 unshared_size_bytes = 9;
+  // When a replica that mounted it last stopped on this node (its containers or
+  // engine process removed), by the node's clock. Unset: no replica has stopped
+  // since the node records it, the node did not create the directory, or the
+  // node is of an earlier release.
+  google.protobuf.Timestamp last_used_at = 10;
 }
 
 message LocalArtifact {
@@ -1587,6 +1592,11 @@ message ModelImage {
   uint64 size_bytes = 4;
   ResourcePhase phase = 5;
   ErrorDetail error = 6;
+  // When a replica that ran it last stopped on this node (its containers
+  // removed), by the node's clock. Unset: no replica has stopped since the node
+  // records it, the node did not pull the image, or the node is of an earlier
+  // release.
+  google.protobuf.Timestamp last_used_at = 7;
 }
 
 message TransferProgress {

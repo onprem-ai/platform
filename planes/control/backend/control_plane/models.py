@@ -1549,6 +1549,10 @@ class ObservedInferenceNodeCachedFileSetRow(Base):
     phase: Mapped[str] = mapped_column(String(64))
     error: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # When a replica that mounted it was last released on the node, as the node
+    # reports it. NULL: none since the node records it, a directory the node did not
+    # create, or a node of an earlier release.
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ObservedInferenceNodeModelImageRow(Base):
@@ -1569,6 +1573,10 @@ class ObservedInferenceNodeModelImageRow(Base):
     phase: Mapped[str] = mapped_column(String(64))
     error: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # When a replica that ran it was last released on the node, as the node reports
+    # it. NULL: none since the node records it, an image the node did not pull, or a
+    # node of an earlier release.
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DesiredInferenceServiceRow(Base):

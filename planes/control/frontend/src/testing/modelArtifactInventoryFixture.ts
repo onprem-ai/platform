@@ -160,6 +160,7 @@ export function modelWeightFixture(
     unshared_size_bytes: null,
     error: null,
     observed_at: '2026-09-08T09:05:00Z',
+    last_used_at: null,
     display: {
       org: 'nsloth',
       title: MODEL_WEIGHT_TITLE,
@@ -192,6 +193,7 @@ export function modelImageFixture(
     size_bytes: 21 * 1024 ** 3,
     error: null,
     observed_at: '2026-09-08T09:05:00Z',
+    last_used_at: '2026-09-09T17:40:00Z',
     usage: usageFixture(),
     transfer_ids: [],
     display_state: downloadedStateFixture(21 * 1024 ** 3),

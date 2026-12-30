@@ -1166,6 +1166,7 @@ func runNode(args []string) error {
 		DeploymentPlans:            deploymentPlans,
 		RecordEventSink:            replicaEventSink.record,
 		PhaseTransitionRecorder:    transitionRecorder.record,
+		RecordLastUsed:             recordLastUsedIn(store),
 		// A replica ending FAILED writes one error report naming it — the
 		// reconciler's own ErrorDetail carried whole, the id returned onto
 		// the FAILED event — and only the terminal failure, never a retry

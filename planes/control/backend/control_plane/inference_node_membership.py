@@ -284,17 +284,17 @@ def install_command(
     The installer runs as the operator's user and asks for sudo once, for the steps
     that need root; run as root, it asks for nothing.
 
-    It names ``--release``, this control plane's own release: an inference node is
-    installed at its control plane's release and is updated only from it
+    Its address names this control plane's own release (``/node/v<release>``, the copy
+    of the installer with that release written in): an inference node is installed at
+    its control plane's release and is updated only from it
     (docs/architecture/updates.md, "Carrying out one step"). A development build names none."""
     from control_plane.build_version import installed_build_version
     from control_plane.software_updates.compatibility import release_of_build
 
     release = release_of_build(installed_build_version())
-    installer_url, release_option = INFERENCE_NODE_INSTALLER_URL, ""
+    installer_url = INFERENCE_NODE_INSTALLER_URL
     if release is not None:
         installer_url = f"{INFERENCE_NODE_INSTALLER_URL}/v{release.exact}"
-        release_option = f"--release {shlex.quote(release.exact)} "
     release_url = software_release_url.rstrip("/")
     mirror = (
         f"--software-release-url {shlex.quote(release_url)} "
@@ -303,7 +303,7 @@ def install_command(
     )
     return (
         f"curl -fsSL {shlex.quote(installer_url)} | sh -s -- "
-        f"{release_option}{mirror}--control-plane-addresses {shlex.quote(management_address)} "
+        f"{mirror}--control-plane-addresses {shlex.quote(management_address)} "
         f"{_join_commands_tail(ca_sha256, join_token)}"
     )
 

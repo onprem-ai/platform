@@ -267,7 +267,7 @@ func TestInstallRefusesAnotherReleaseOverAnInstalledControlPlane(t *testing.T) {
 	for _, want := range []string{
 		"written by release 4.5.0",
 		"onprem-ai-ctl update, which takes the steps the release server names",
-		"sh -s -- --release 4.5.0",
+		"curl -fsSL https://get.onprem.ai/control-plane/v4.5.0 | sh",
 		"onprem-ai-ctl uninstall --remove-data, then the same one-line installer",
 		"deletes all of the control plane's data",
 		"nothing was changed",

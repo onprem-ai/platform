@@ -616,7 +616,7 @@ func (i Installer) refuseAnotherRelease(release string) error {
 	}
 	return Expected("another-release-installed", fmt.Sprintf(
 		"The control plane data on this machine was written by release %s, so this program of release %s does not install over it, and nothing was changed. "+
-			"To keep the data: put release %s back with curl -fsSL https://get.onprem.ai/control-plane | sh -s -- --release %s, "+
+			"To keep the data: put release %s back with curl -fsSL https://get.onprem.ai/control-plane/v%s | sh, "+
 			"then update it from the Updates page or with onprem-ai-ctl update, which takes the steps the release server names. "+
 			"To start again with no data: onprem-ai-ctl uninstall --remove-data, then the same one-line installer; "+
 			"this deletes all of the control plane's data (accounts, inference nodes, deployments, history and its root certificate).",

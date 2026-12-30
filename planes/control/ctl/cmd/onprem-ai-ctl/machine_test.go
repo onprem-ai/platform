@@ -426,8 +426,8 @@ func TestRemovedInstallAndUpdateFlagsAreRefusedWithTheirReplacement(t *testing.T
 		args []string
 		want string
 	}{
-		{[]string{"install", "--release", "4.5.0"}, "this program installs only its own release; choose the release in the one-line installer: curl -fsSL https://get.onprem.ai/control-plane | sh -s -- --release X.Y.Z"},
-		{[]string{"install", "--version", "4.5.0"}, "choose the release in the one-line installer"},
+		{[]string{"install", "--release", "4.5.0"}, "this program installs only its own release; name the release in the one-line installer's address: curl -fsSL https://get.onprem.ai/control-plane/vX.Y.Z | sh"},
+		{[]string{"install", "--version", "4.5.0"}, "name the release in the one-line installer's address"},
 		{[]string{"install", "--manifest-sha256=" + strings.Repeat("0", 64)}, "use --release-manifest-sha256 DIGEST"},
 		{[]string{"install", "--base-url", "https://mirror.example.test"}, "use --software-release-url URL"},
 		{[]string{"install", "--control-plane-gateway-address", "192.0.2.10:8443"}, "use --api-address HOST, and --api-https-port PORT for another port than 443"},

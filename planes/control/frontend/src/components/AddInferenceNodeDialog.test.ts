@@ -48,7 +48,7 @@ function joinToken(token: string, expiresAt: Date): InferenceNodeJoinToken {
     ],
     install_command:
       'curl -fsSL https://get.onprem.ai/node/v5.10.9 | sh -s -- '
-      + '--release 5.10.9 --control-plane-addresses 192.168.0.240 '
+      + '--control-plane-addresses 192.168.0.240 '
       + `--control-plane-root-certificate-sha256 ${'ab'.repeat(32)} --join-token ${token}`,
     install_command_with_outbound_proxy: null,
     connect_command:

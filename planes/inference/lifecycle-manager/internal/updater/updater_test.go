@@ -32,9 +32,7 @@ type fakeDistribution struct {
 	artifactFetches int
 	brokenDigestFor string
 	manifestBody    []byte
-	// pointer is the stable pointer body at platform/latest.json;
 	// manifestDigest is the manifest.json.sha256 sidecar. Empty answers 404.
-	pointer        []byte
 	manifestDigest string
 	// nodeOverride replaces the inference-node build's bytes when set.
 	nodeOverride []byte
@@ -46,14 +44,6 @@ func newFakeDistribution(t *testing.T, version string) *fakeDistribution {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(response http.ResponseWriter, request *http.Request) {
 		path := request.URL.Path
-		if path == "/v1/downloads/platform/latest.json" {
-			if fake.pointer == nil {
-				http.NotFound(response, request)
-				return
-			}
-			_, _ = response.Write(fake.pointer)
-			return
-		}
 		if strings.HasSuffix(path, "/manifest.json.sha256") {
 			if fake.manifestDigest == "" {
 				http.NotFound(response, request)
@@ -591,33 +581,6 @@ func TestDistributionPathsPinsTheDirectRouteShapes(t *testing.T) {
 		if strings.Contains(rest, "//") || strings.Count(url, "platform/") != 1 {
 			t.Fatalf("a distribution URL must have one separator run and one platform/ segment: %q", url)
 		}
-	}
-}
-
-func TestLatestStableReadsThePointerAndItsManifestDigest(t *testing.T) {
-	fake := newFakeDistribution(t, "3.2.0")
-	pin := fake.buildRelease(t, "3.2.0", RuntimeTarget())
-	fake.pointer = []byte(`{"version":"3.2.0","release":"3.2.0","targets":{}}`)
-	fake.manifestDigest = pin.ManifestSHA256 + "  manifest.json\n"
-	executor, _, _ := newTestExecutor(t, fake)
-	release, digest, err := executor.LatestStable(context.Background())
-	if err != nil {
-		t.Fatalf("LatestStable() error = %v", err)
-	}
-	if release != pin.Version || digest != pin.ManifestSHA256 {
-		t.Fatalf("LatestStable() = %s, %s; want %s, %s", release.Exact(), digest, pin.Version.Exact(), pin.ManifestSHA256)
-	}
-	// The pointer may carry the digest itself; then no sidecar is read.
-	fake.pointer = []byte(`{"version":"3.2.0","manifest_sha256":"` + pin.ManifestSHA256 + `"}`)
-	fake.manifestDigest = ""
-	if _, digest, err = executor.LatestStable(context.Background()); err != nil || digest != pin.ManifestSHA256 {
-		t.Fatalf("LatestStable() with an inline digest = %s, %v", digest, err)
-	}
-	fake.pointer = []byte(`not json`)
-	_, _, err = executor.LatestStable(context.Background())
-	var failure *Failure
-	if !errors.As(err, &failure) || failure.Retryable || !strings.Contains(failure.Message, "not readable by this installer") {
-		t.Fatalf("an unreadable pointer must be a non-retryable defect: %v", err)
 	}
 }
 

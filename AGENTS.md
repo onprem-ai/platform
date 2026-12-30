@@ -344,15 +344,9 @@ pip-audit and govulncheck in CI enforce the known-malware half.
 
 ## Non-negotiable: the two principles of install and update
 
-1. **A program installs itself, and only itself.** You download version X, so
-   X is what you get.
-2. **An update has one defined next step.** Nobody picks a target.
-
-Every other combination is a path nobody tested. No option, command, API
-field or script may give a person or a program a way around either one. The
-reasons, what each principle forbids, and the rules for release candidates
-and their migrations are in `docs/architecture/installation.md` and
-`docs/architecture/updates.md`.
+Before changing an installer, an update path or an option that names a release,
+read `docs/architecture/installation.md` and `docs/architecture/updates.md`.
+Their two principles are binding.
 
 ## Non-negotiable version compatibility
 

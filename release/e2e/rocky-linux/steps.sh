@@ -163,9 +163,9 @@ no_selinux_denial() {
 on_rocky_linux_with_podman() {
   local output
 
-  log "1. install.sh, piped into sudo sh, installs $RELEASE_A for both planes on Rocky Linux with Podman"
-  output="$(on_rocky "curl -fsSL $DISTRIBUTION_URL/v1/downloads/platform/install.sh |
-    sudo sh -s -- --release $RELEASE_A --software-release-url $DISTRIBUTION_URL ${PORT_OPTIONS[*]}" 2>&1)" ||
+  log "1. $RELEASE_A's own install.sh, piped into sudo sh, installs it for both planes on Rocky Linux with Podman"
+  output="$(on_rocky "curl -fsSL $DISTRIBUTION_URL/platform/v$RELEASE_A |
+    sudo sh -s -- --software-release-url $DISTRIBUTION_URL ${PORT_OPTIONS[*]}" 2>&1)" ||
     fail "the one-line install of $RELEASE_A on Rocky Linux did not finish: $output"
   printf '%s\n' "$output" | grep '^==>' || true
   first_administrator "$RELEASE_A" rc

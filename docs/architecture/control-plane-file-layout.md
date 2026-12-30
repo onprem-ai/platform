@@ -123,8 +123,9 @@ of another version (`release-of-another-version`). On a new machine it installs 
 release candidate it was built as or the stable release that candidate was promoted to;
 the release server's published manifests say which
 (`cmd/onprem-ai-ctl/install_release.go`,
-[installation.md](installation.md)). `install.sh --release X.Y.Z` chooses the release
-of a fresh install by fetching that release's program.
+[installation.md](installation.md)). A release's own `install.sh`
+(`get.onprem.ai/control-plane/vX.Y.Z`) chooses the release of a fresh install by
+fetching that release's program.
 
 ### The install folder: replaceable
 

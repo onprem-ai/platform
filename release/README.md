@@ -180,8 +180,8 @@ curl -fsSL https://get.onprem.ai/control-plane | sh   # the control plane
 
 The command for an inference node comes from the control plane (**Servers**, **Add
 Inference Node**). It starts the script of the control plane's own release,
-`https://get.onprem.ai/node/v<release>`, and names that release (`--release`), the
-control plane's addresses, its root certificate and a join token.
+`https://get.onprem.ai/node/v<release>`, which has that release written in, and names
+the control plane's addresses, its root certificate and a join token.
 
 The bootstrap starts as the operator's user: the argument checks, the release
 lookup, the downloads and the digest checks run unprivileged. Before the steps
@@ -216,8 +216,8 @@ bootstrap, and the publish run fetches each one that way after the upload.
 `license.api.onprem.ai/v1/downloads/<key>` serves the same files for machines that still
 store it; an install or update moves a stored `https://license.api.onprem.ai` to
 `https://get.onprem.ai`, never a mirror. It resolves the release and verifies its
-record: `--release` for an exact pin (a candidate is an exact version pin); without it,
-for a control plane installed on this machine or its kept data, the release that wrote
+record: the release written into a release's own copy for an exact pin (a candidate
+is an exact version pin; no option names a release); otherwise, for a control plane installed on this machine or its kept data, the release that wrote
 the data (`state/installed-release/release.json`); for a fresh control plane, the
 release the release server's update API names for a new machine; and for an inference
 node, the release the frozen `platform/latest.json` names. The control plane's part

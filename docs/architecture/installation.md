@@ -8,7 +8,7 @@ gets. How an installed machine reaches a later release is in [updates.md](update
 **A program installs itself, and only itself. You download version X, so X is what you
 get.**
 
-This is one of the two principles of install and update (`AGENTS.md`); the other one,
+This is one of the two principles of install and update; the other one,
 "an update has one defined next step", is in [updates.md](updates.md). Both are binding
 for every change to the platform.
 
@@ -88,8 +88,8 @@ path given), never replacing a file.
 
 ## How an install runs
 
-1. **`install.sh` decides the release, before it downloads a program.** With
-   `--release X.Y.Z` it is that release. Without it, the script asks the release server,
+1. **`install.sh` decides the release, before it downloads a program.** A release's
+   own copy (`get.onprem.ai/<namespace>/vX.Y.Z`) has it written in. Otherwise the script asks the release server,
    which names the release for a new machine. On a machine where a control plane is
    installed, or where an uninstall kept its data, it is the release that wrote the
    data.
@@ -98,13 +98,17 @@ path given), never replacing a file.
 3. **`install.sh` hands over to the program it downloaded:** `onprem-ai-ctl install` for
    the control plane, `onprem-ai-node install` for the inference node. It passes
    `onprem-ai-ctl install` the digest of the release manifest it checked
-   (`--release-manifest-sha256`), and no release.
+   (`--release-manifest-sha256`), and no release. It passes `onprem-ai-node install`
+   the release and that digest (`--release`, `--release-manifest-sha256`).
 4. **The program installs itself, and only itself.** `onprem-ai-ctl install` takes no
    release as an option. Its options are settings of this machine (below, Settings at an
-   install), `--container-engine` and `--release-manifest-sha256`.
+   install), `--container-engine` and `--release-manifest-sha256`. `onprem-ai-node
+   install` takes `--release` only as one of its own two names, and refuses any other
+   release (`release-of-another-program`).
 
-The release is chosen in one place, `install.sh`: `--release X.Y.Z`, the release
-server's answer, or the installed release. The script then downloads the program of
+The release is chosen in one place, `install.sh`: the release written into its
+copy, the release server's answer, or the installed release. No option names a
+release, so a release's own copy installs that release only. The script then downloads the program of
 that release.
 
 `onprem-ai-ctl install` chooses nothing. It finds the release it installs in this way
@@ -145,6 +149,14 @@ release by its name alone.
 
 Only the answer "no such file" (404) means that a release is not published. Any other
 failed answer of the release server stops the install with that answer.
+
+`onprem-ai-node install` follows the same rule more simply
+(`planes/inference/lifecycle-manager/cmd/onprem-ai-node/release_resolution.go`). With
+`--release`, as `install.sh` runs it, the release must be one of the program's two names;
+the manifest is checked against the digest `install.sh` passes, or the one published
+beside it. Run by hand without `--release`, it is the stable release when the release
+server publishes it with the same files as the candidate's manifest, and the candidate
+otherwise; a build without a candidate version takes its stable release.
 
 **Each program installs only its own plane; the one-line installer combines them.**
 `install.sh` with no word (`get.onprem.ai/platform`) installs both planes on one

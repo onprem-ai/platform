@@ -1252,9 +1252,9 @@ publish_pointer "$RELEASE_A"
 
 # --- 1. The one-line install of both planes ----------------------------------
 
-log "1. install.sh, piped into sudo sh, installs $RELEASE_A for both planes, on ports $API_PORT, $NODE_CONNECT_PORT and $ADMIN_PORT"
-curl -fsSL "$DISTRIBUTION_URL/v1/downloads/platform/install.sh" |
-  sudo sh -s -- --release "$RELEASE_A" --software-release-url "$DISTRIBUTION_URL" "${PORT_OPTIONS[@]}" ||
+log "1. $RELEASE_A's own install.sh, piped into sudo sh, installs it for both planes, on ports $API_PORT, $NODE_CONNECT_PORT and $ADMIN_PORT"
+curl -fsSL "$DISTRIBUTION_URL/platform/v$RELEASE_A" |
+  sudo sh -s -- --software-release-url "$DISTRIBUTION_URL" "${PORT_OPTIONS[@]}" ||
   fail "the one-line install of $RELEASE_A did not finish"
 [[ "$(stat -c %a /opt/onprem-ai)" == 755 ]] ||
   fail "/opt/onprem-ai is $(stat -c %a /opt/onprem-ai), not 755: the inference node cannot reach its own directory"

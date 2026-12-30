@@ -75,8 +75,8 @@ class TrustedCertificateAuthoritiesBundleMarker(BaseModel):
 
 
 _FIX_IMAGE = [
-    "Install the release again to restore its images: sudo onprem-ai-ctl update "
-    "--release <the installed release>",
+    "Install the installed release again to restore its images: curl -fsSL "
+    "https://get.onprem.ai/control-plane/v<the installed release> | sh",
 ]
 _FIX_VOLUME = [
     "Make sure the trusted-certificate-authorities-bundle volume is writable by user 1000.",

@@ -894,6 +894,13 @@ check_file_contains 'already root: no sudo' "$INSTALL_SH" 'if [ "$(id -u)" -ne 0
 
 printf '==> Flags of one program are refused for the other, naming the mode\n'
 refusal_of() { sh "$INSTALL_SH" "$@" 2>&1 || true; }
+# A release's own copy of the script, its release written in the way the publish
+# workflow writes it (get.onprem.ai/<namespace>/v<release>).
+release_copy() {
+  sed "s/^RELEASE= # .*/RELEASE=$1/" "$INSTALL_SH" >"$TEST_WORK/install-$1.sh"
+  grep -qx "RELEASE=$1" "$TEST_WORK/install-$1.sh" || record_failure "install.sh has no 'RELEASE= # ...' line to write $1 into"
+  printf '%s' "$TEST_WORK/install-$1.sh"
+}
 for option in --control-plane-admin-address --api-address --api-https-port --api-tls-mode --api-http-port --node-connect-address --node-connect-https-port --admin-address --admin-https-port; do
   for mode in node uninstall; do
     case "$(refusal_of "$mode" "$option" 3443)" in
@@ -924,32 +931,50 @@ check_fails 'an address without its value is a usage error' sh "$INSTALL_SH" con
 # The addresses of releases before 5.10.9 have their own options, which the command
 # of such a control plane shows. Each release takes its own ones only. A release
 # server that nothing listens on: what is not refused fails at the first download.
-release_options() { SOFTWARE_RELEASE_URL=http://127.0.0.1:9 refusal_of "$@"; }
+release_options() { release=$1; shift; SOFTWARE_RELEASE_URL=http://127.0.0.1:9 sh "$(release_copy "$release")" "$@" 2>&1 || true; }
 for refused in \
-  'node --release 5.10.9 --control-plane-gateway-address 10.0.0.5|--control-plane-gateway-address is renamed: use --control-plane-addresses.' \
-  'control-plane --release 5.10.9 --control-plane-gateway-address 10.0.0.5|--control-plane-gateway-address is renamed: use --api-address HOST, and --api-https-port PORT' \
-  'control-plane --release 6.0.0 --control-plane-admin-address :9443|--control-plane-admin-address is renamed: use --admin-address HOST, and --admin-https-port PORT' \
-  'control-plane --release 5.10.8 --api-address ai.example.com|--api-address is an option of release 5.10.9 and later, and this command installs 5.10.8' \
-  'node --release 5.10.8 --control-plane-addresses 10.0.0.5|For 5.10.8 use --control-plane-gateway-address HOST[:PORT]' \
-  'node --release 5.10.8 --control-plane-gateway-address 10.0.0.5|could not read the release manifest at http://127.0.0.1:9/' \
-  'node --release 5.10.9 --control-plane-addresses 10.0.0.5|could not read the release manifest at http://127.0.0.1:9/' \
-  'control-plane --release 5.9.2 --control-plane-gateway-address 10.0.0.5 --control-plane-admin-address :9443|could not read the release manifest'; do
+  '5.10.9 node --control-plane-gateway-address 10.0.0.5|--control-plane-gateway-address is renamed: use --control-plane-addresses.' \
+  '5.10.9 control-plane --control-plane-gateway-address 10.0.0.5|--control-plane-gateway-address is renamed: use --api-address HOST, and --api-https-port PORT' \
+  '6.0.0 control-plane --control-plane-admin-address :9443|--control-plane-admin-address is renamed: use --admin-address HOST, and --admin-https-port PORT' \
+  '5.10.8 control-plane --api-address ai.example.com|--api-address is an option of release 5.10.9 and later, and this command installs 5.10.8' \
+  '5.10.8 node --control-plane-addresses 10.0.0.5|For 5.10.8 use --control-plane-gateway-address HOST[:PORT]' \
+  '5.10.8 node --control-plane-gateway-address 10.0.0.5|could not read the release manifest at http://127.0.0.1:9/' \
+  '5.10.9 node --control-plane-addresses 10.0.0.5|could not read the release manifest at http://127.0.0.1:9/' \
+  '5.9.2 control-plane --control-plane-gateway-address 10.0.0.5 --control-plane-admin-address :9443|could not read the release manifest'; do
   # shellcheck disable=SC2086 # the arguments are deliberately word-split
   answer=$(release_options ${refused%%|*})
   case "$answer" in
     *"${refused#*|}"*) pass ;;
-    *) record_failure "install.sh ${refused%%|*} must answer [${refused#*|}], got [$answer]" ;;
+    *) record_failure "install.sh of release ${refused%%|*} must answer [${refused#*|}], got [$answer]" ;;
   esac
 done
+# No option names a release: the address does, so a release's own copy installs
+# that release only.
+for release_option in '--release 5.11.0' '--release=5.11.0' '--version 5.11.0' '-v 5.11.0'; do
+  # shellcheck disable=SC2086 # the option and its value are deliberately word-split
+  set +e; answer=$(sh "$(release_copy 5.10.9)" node $release_option --control-plane-addresses 10.0.0.5 2>&1); status=$?; set -e
+  case "$status:$answer" in
+    "1:"*"${release_option%%[ =]*} is not an option: a release is named in the installer's address. Nothing was changed."*'https://get.onprem.ai/node/vX.Y.Z'*) pass ;;
+    *) record_failure "install.sh $release_option must be refused naming the address, got status $status [$answer]" ;;
+  esac
+done
+case "$(refusal_of control-plane --release 5.10.9)" in
+  *'https://get.onprem.ai/control-plane/vX.Y.Z'*) pass ;;
+  *) record_failure "the refusal of --release must name the control plane's address for install.sh control-plane" ;;
+esac
+case "$(refusal_of --release 5.10.9)" in
+  *'https://get.onprem.ai/platform/vX.Y.Z'*) pass ;;
+  *) record_failure "the refusal of --release must name the platform's address without a word" ;;
+esac
 
 printf '==> A mirror named as a variable\n'
 for name in SOFTWARE_RELEASE_URL DISTRIBUTION_BASE_URL; do
-  answer=$(env "$name=http://127.0.0.1:9" sh "$INSTALL_SH" node --release 5.10.9 2>&1 || true)
+  answer=$(env "$name=http://127.0.0.1:9" sh "$(release_copy 5.10.9)" node 2>&1 || true)
   case "$answer" in
     *'at http://127.0.0.1:9/v1/downloads/'*) pass ;;
     *) record_failure "the variable $name must name the server to download from, got [$answer]" ;;
   esac
-  answer=$(env "$name=http://127.0.0.1:9" sh "$INSTALL_SH" node --release 5.10.9 --software-release-url http://127.0.0.1:8 2>&1 || true)
+  answer=$(env "$name=http://127.0.0.1:9" sh "$(release_copy 5.10.9)" node --software-release-url http://127.0.0.1:8 2>&1 || true)
   case "$answer" in
     *'name two servers'*) pass ;;
     *) record_failure "the variable $name and --software-release-url with two servers must be refused, got [$answer]" ;;
@@ -964,7 +989,7 @@ check_equal 'without a mirror the node gets no option for it' '' \
   "$(env -i PATH="$PATH" sh -c ". '$mirror_lines'; printf '%s' \"\$MIRROR\"")"
 
 printf '==> Old flags are usage errors that name the new one, never aliases\n'
-for renamed_pair in -v:--release --version:--release --base-url:--software-release-url \
+for renamed_pair in --base-url:--software-release-url \
   -cp:--control-plane-addresses --control-plane-address:--control-plane-addresses \
   --api-gateway-public-base-url:--api-address --ca-sha256:--control-plane-root-certificate-sha256 \
   --takeover:--if-installed --action:--if-installed; do
@@ -989,7 +1014,7 @@ done
 # --control-plane-addresses: the refusal says what is missing, before any download.
 set +e; no_release_output=$(SOFTWARE_RELEASE_URL=http://127.0.0.1:9 sh "$INSTALL_SH" node --control-plane-addresses 10.0.0.5 2>&1); no_release_status=$?; set -e
 case "$no_release_status:$no_release_output" in
-  "1:"*'--control-plane-addresses needs the release of your control plane'*'add --release X.Y.Z'*) pass ;;
+  "1:"*'--control-plane-addresses needs the release of your control plane'*'https://get.onprem.ai/node/vX.Y.Z'*) pass ;;
   *) record_failure "a node's command without a release must say so, got status $no_release_status [$no_release_output]" ;;
 esac
 check_file_lacks 'the script does not turn an address into settings itself: the program does' "$INSTALL_SH" 'API_GATEWAY_PUBLIC_BASE_URL'

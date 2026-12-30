@@ -782,8 +782,8 @@ later; it always does.
 | An accelerator | compute device | card, accelerator, device |
 | Complete node configuration from the control plane | desired state | config, spec, generation |
 | The name computed from a model weight's source, the same on every inference node, and the directory name of its cached files | model weights cache key (`model_weights_cache_key`) | model weight id, directory name |
-| A pinned set of files from one source an inference node downloads once into its cache and keeps, of any content kind | cached file set | artifact, download, dataset |
-| What a cached file set's files are used for: `model-weights` or `benchmarks` | content kind (`content_kind`) | kind, type, purpose |
+| A pinned set of files from one source an inference node downloads once into its cache and keeps, of any content kind. One word, as in AIX, DFS and RFC 5732. Names that exist spell it `cached_file_set` / `cached-file-sets`; a new name says `cached_fileset` / `cached-filesets`, and an existing one changes when its code is changed anyway | cached fileset | cached file set, artifact, download, dataset |
+| What a cached fileset's files are used for: `model-weights` or `benchmarks` | content kind (`content_kind`) | kind, type, purpose |
 | Benchmark figures of how fast a model serves: throughput, latency, capacity | performance benchmark | speed test, load test |
 | Benchmark figures of how correctly a model does the work: olmOCR-Bench score, correct decisions, agentic pass rate | accuracy benchmark | quality benchmark, eval |
 | The control plane measuring one deployed replica with the load generator; performance figures, plus an accuracy figure from a full pass | replica benchmark | benchmark job, perf run |

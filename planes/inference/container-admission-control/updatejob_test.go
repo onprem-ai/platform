@@ -42,6 +42,8 @@ func (d *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/_ping":
 		_, _ = w.Write([]byte("OK"))
+	case r.URL.Path == "/system/df":
+		_, _ = w.Write([]byte(`{"LayersSize":1000}`))
 	case r.URL.Path == "/images/create":
 		_, _ = w.Write([]byte(d.pullStream))
 	case r.URL.Path == "/containers/create":
@@ -513,5 +515,24 @@ func TestTheUpdateJobMountsTheEngineSocketFromTheHost(t *testing.T) {
 	}
 	if got := socketOnHost("", "/var/run/docker.sock"); got != "/var/run/docker.sock" {
 		t.Fatalf("socketOnHost = %q, want the program's own socket when no host path is given", got)
+	}
+}
+
+// TestTheEnginesDiskUsageIsForwarded: the control plane reads what the
+// engine's stores hold; a query is not passed on.
+func TestTheEnginesDiskUsageIsForwarded(t *testing.T) {
+	docker := newFakeDocker()
+	proxy := newUpdateJobProxy(t, docker)
+	response, err := http.Get(proxy.URL + "/system/df?verbose=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	body, _ := io.ReadAll(response.Body)
+	if response.StatusCode != http.StatusOK || string(body) != `{"LayersSize":1000}` {
+		t.Fatalf("answer = %d %s, want the engine's", response.StatusCode, body)
+	}
+	if seen := docker.seen(); len(seen) != 1 || seen[0] != "GET /system/df" {
+		t.Fatalf("the engine saw %v, want GET /system/df only", seen)
 	}
 }

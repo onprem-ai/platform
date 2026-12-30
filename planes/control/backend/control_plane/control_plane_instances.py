@@ -13,6 +13,7 @@ from onprem_ai.platform.v1 import inference_management_pb2 as pb
 from control_plane.build_version import installed_build_version
 from control_plane.atomicity import insert_if_absent, rowcount_of
 from control_plane.config import settings
+from control_plane.control_plane_machine_disk import read_machine_id
 from control_plane.control_plane_address_change import retire_previous_endpoints_when_reached
 from control_plane.control_plane_address import (
     LanAddressDetection,
@@ -249,8 +250,10 @@ class ControlPlaneInstanceRegistry:
 
     async def register_cp_backend_instance(self) -> None:
         current_time = datetime.now(UTC)
-        # Read before the transaction: the detector's file is real disk I/O.
+        # Read before the transaction: the detector's file and the machine's id
+        # are real disk I/O.
         detection = await detect_lan_address()
+        machine_id = await read_machine_id()
         async with self._database_sessions() as database_session:
             control_plane_node = await database_session.get(
                 ControlPlaneNodeRow, settings.control_plane_node_id
@@ -265,6 +268,7 @@ class ControlPlaneInstanceRegistry:
                 for column, value in reported_config_file_addresses().items():
                     setattr(control_plane_node, column, value)
             record_lan_address_detection(control_plane_node, detection, current_time)
+            control_plane_node.machine_id = machine_id
             await database_session.flush()
 
             # This machine's control-plane address for inference nodes in effect

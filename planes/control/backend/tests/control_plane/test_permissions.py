@@ -288,6 +288,10 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/usage/gpu-power-and-energy",
         "/api/v1/usage/live-traffic",
         "/api/v1/inference-nodes/live-use",
+        # Added with the disk usage read: what fills each machine, from the inference
+        # nodes' reports and the control plane node's own measurement.
+        "/api/v1/disk-usage/list",
+        "/api/v1/disk-usage/get",
         "/api/v1/inference-nodes/model-artifacts/overview",
         "/api/v1/alerts/rules/search",
         "/api/docs/overview",

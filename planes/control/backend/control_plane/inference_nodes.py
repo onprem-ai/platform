@@ -127,6 +127,7 @@ from control_plane.models import (
     InferenceNodeSessionRow,
     ObservedInferenceNodeModelImageRow,
     ObservedInferenceNodeCachedFileSetRow,
+    ObservedInferenceNodeDiskUseRow,
     ObservedInferenceServiceReplicaStatusRow,
 )
 from control_plane.notifications import (
@@ -163,6 +164,15 @@ router = APIRouter(prefix="/api/v1/inference-nodes", tags=["inference nodes"])
 
 #: An observed cached file set's content kind as its row stores it; an unspecified kind
 #: (a directory the lifecycle manager did not create) is NULL.
+# The disk use types a node reports, by the name the control plane stores and answers.
+DISK_USE_TYPE_NAMES = {
+    pb.DISK_USE_TYPE_CONTAINER_IMAGES: "container-images",
+    pb.DISK_USE_TYPE_CONTAINERS: "containers",
+    pb.DISK_USE_TYPE_CONTAINER_VOLUMES: "container-volumes",
+    pb.DISK_USE_TYPE_CONTAINER_BUILD_CACHE: "container-build-cache",
+    pb.DISK_USE_TYPE_CONSOLE_LOGS: "console-logs",
+}
+
 _OBSERVED_CONTENT_KINDS = {
     pb.CONTENT_KIND_MODEL_WEIGHTS: "model-weights",
     pb.CONTENT_KIND_BENCHMARKS: "benchmarks",
@@ -1103,6 +1113,20 @@ class InferenceNodeRegistry:
                 database_session.add(
                     self.model_image_to_row(inference_node_id, model_image, snapshot_observed_at)
                 )
+            await database_session.execute(
+                delete(ObservedInferenceNodeDiskUseRow).where(
+                    ObservedInferenceNodeDiskUseRow.inference_node_id == inference_node_id
+                )
+            )
+            disk_uses_by_type = {
+                row.type: row
+                for row in (
+                    self.disk_use_to_row(inference_node_id, disk_use, snapshot_observed_at)
+                    for disk_use in inference_node_snapshot.disk_use
+                )
+                if row is not None
+            }
+            database_session.add_all(disk_uses_by_type.values())
             await replace_inference_service_replica_statuses(
                 database_session,
                 inference_node_id,
@@ -1555,6 +1579,7 @@ class InferenceNodeRegistry:
             "error": (
                 error_detail_to_storage(storage.error) if storage.HasField("error") else None
             ),
+            "device": storage.device or None,
         }
 
     @classmethod
@@ -1588,6 +1613,29 @@ class InferenceNodeRegistry:
                 if cached_file_set.HasField("last_used_at")
                 else None
             ),
+        )
+
+    @classmethod
+    def disk_use_to_row(
+        cls,
+        inference_node_id: uuid.UUID,
+        disk_use: pb.DiskUse,
+        observed_at: datetime,
+    ) -> ObservedInferenceNodeDiskUseRow | None:
+        """One type's row; None for a type this control plane does not know (a node
+        of a later release), which it cannot name to anyone."""
+        disk_use_type = DISK_USE_TYPE_NAMES.get(disk_use.type)
+        if disk_use_type is None:
+            return None
+        return ObservedInferenceNodeDiskUseRow(
+            inference_node_id=inference_node_id,
+            type=disk_use_type,
+            device=disk_use.device or None,
+            size_bytes=disk_use.size_bytes,
+            reclaimable_bytes=disk_use.reclaimable_bytes,
+            error=error_detail_to_storage(disk_use.error) if disk_use.HasField("error") else None,
+            # A measurement without its time is as old as the snapshot carrying it.
+            measured_at=timestamp_to_datetime(disk_use.measured_at) or observed_at,
         )
 
     @classmethod

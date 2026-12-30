@@ -24,8 +24,8 @@ import (
 )
 
 const (
-	// Interval is how often the node measures.
-	Interval = 10 * time.Minute
+	// interval is how often the node measures.
+	interval = 10 * time.Minute
 	// measureTimeout bounds one measurement: the engine's sizes of a store of
 	// thousands of images take minutes, never this long on a working engine.
 	measureTimeout = 5 * time.Minute
@@ -83,7 +83,7 @@ type Dependencies struct {
 	CountOccurrence     func(errorReportID string)
 }
 
-// New builds a sampler; it measures nothing until Run or Measure.
+// New builds a sampler; it measures nothing until Run or measure.
 func New(deps Dependencies) *Sampler {
 	sampler := &Sampler{
 		engine:              deps.Engine,
@@ -110,12 +110,12 @@ func New(deps Dependencies) *Sampler {
 	return sampler
 }
 
-// Run measures at once and then every Interval until ctx ends.
+// Run measures at once and then every interval until ctx ends.
 func (s *Sampler) Run(ctx context.Context) {
-	ticker := time.NewTicker(Interval)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		s.Measure(ctx)
+		s.measure(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -131,9 +131,9 @@ func (s *Sampler) Latest() *Measurement {
 	return s.latest
 }
 
-// Measure measures once and keeps the result as the latest. A failed
+// measure measures once and keeps the result as the latest. A failed
 // source carries the id of its streak's error report on its types.
-func (s *Sampler) Measure(ctx context.Context) {
+func (s *Sampler) measure(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, measureTimeout)
 	defer cancel()
 	measuredAt := s.now().UTC()
@@ -176,7 +176,7 @@ func (s *Sampler) measureEngine(ctx context.Context, measuredAt time.Time) ([]*p
 	if err != nil {
 		reason := fmt.Sprintf("Container disk use not measured.\n"+
 			"Cause: the container engine did not answer what its images, containers, volumes and build cache hold (GET /system/df): %s\n"+
-			"Fix: none needed if it passes; the inference node measures again within %s.", err.Error(), Interval)
+			"Fix: none needed if it passes; the inference node measures again within %s.", err.Error(), interval)
 		uses := make([]*platformv1.DiskUse, 0, len(engineTypes))
 		for _, useType := range engineTypes {
 			uses = append(uses, &platformv1.DiskUse{
@@ -246,7 +246,7 @@ func (s *Sampler) measureConsoleLogs(measuredAt time.Time) (*platformv1.DiskUse,
 		reason := fmt.Sprintf("Console log disk use not measured.\n"+
 			"Cause: the inference node could not read %s: %s\n"+
 			"Fix: check that the folder is readable by the inference node's service; it measures again within %s.",
-			s.consoleLogDirectory, err.Error(), Interval)
+			s.consoleLogDirectory, err.Error(), interval)
 		use.Error = &platformv1.ErrorDetail{Code: unreadableCode, Message: reason, Retryable: true}
 		return use, errors.New(reason)
 	}

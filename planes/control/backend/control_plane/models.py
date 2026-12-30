@@ -875,6 +875,9 @@ class ControlPlaneNodeRow(MachineLocationColumns, Base):
     lan_address_detection_unavailable_reason: Mapped[str | None] = mapped_column(Text)
     # When the machine last reported its detection; NULL before it ever did.
     lan_address_reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The machine's /etc/machine-id, as an inference node reports its own: one machine
+    # has one id whichever plane runs on it. NULL until this control plane node read it.
+    machine_id: Mapped[str | None] = mapped_column(String(64))
     # The IP addresses of the machine's other network interfaces, beside
     # lan_address_detected (the one of its default route); NULL until the machine
     # reported with a release that knows them.
@@ -1577,6 +1580,41 @@ class ObservedInferenceNodeModelImageRow(Base):
     # it. NULL: none since the node records it, an image the node did not pull, or a
     # node of an earlier release.
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+DISK_USE_TYPES = (
+    "container-images",
+    "containers",
+    "container-volumes",
+    "container-build-cache",
+    "console-logs",
+)
+
+
+class ObservedInferenceNodeDiskUseRow(Base):
+    """What one type of stored thing holds on an inference node's disk, as the node's
+    latest measurement reported it; each snapshot replaces the node's rows."""
+
+    __tablename__ = "observed_inference_node_disk_use"
+    __table_args__ = (
+        CheckConstraint(
+            "type IN (" + ", ".join(f"'{disk_use_type}'" for disk_use_type in DISK_USE_TYPES) + ")",
+            name="ck_observed_inference_node_disk_use_type",
+        ),
+    )
+
+    inference_node_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(INFERENCE_NODE_ID_FK, ondelete="CASCADE"), primary_key=True
+    )
+    type: Mapped[str] = mapped_column(String(32), primary_key=True)
+    # The filesystem it is on, by its device; NULL when the node could not trace it.
+    device: Mapped[str | None] = mapped_column(String(255))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    # The part nothing uses now; removing it frees the space.
+    reclaimable_bytes: Mapped[int] = mapped_column(BigInteger)
+    # Why the node could not measure it; the sizes are then 0.
+    error: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
+    measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class DesiredInferenceServiceRow(Base):

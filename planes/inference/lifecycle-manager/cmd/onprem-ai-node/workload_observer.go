@@ -59,6 +59,11 @@ type workloadObserver struct {
 	diskUse *diskuse.Sampler
 	logger  *slog.Logger
 
+	// modelWeightsLocation and deviceOf name the filesystem the cached
+	// filesets' folder is on; either nil leaves it untraced.
+	modelWeightsLocation *modelweights.Location
+	deviceOf             func(path string) (string, error)
+
 	// vmagentReconciliationError is the vmagent reconciler's failure to apply
 	// the desired state it was last handed — the startup replay's persisted
 	// revision or a live one — carried onto the metrics-forwarding
@@ -111,6 +116,11 @@ func (w *workloadObserver) ObserveWorkloads(ctx context.Context) (managementstre
 		w.logger.Error("could not map the model weight storage inventory",
 			"error", err.Error())
 	} else if storage != nil {
+		if w.deviceOf != nil && w.modelWeightsLocation != nil {
+			// The disk usage read places the cached filesets on the
+			// filesystem their folder is on; an untraced one stays empty.
+			storage.Device, _ = w.deviceOf(w.modelWeightsLocation.Root())
+		}
 		observation.Storage = append(observation.Storage, storage)
 	}
 	for _, result := range weights.ResourceResults {

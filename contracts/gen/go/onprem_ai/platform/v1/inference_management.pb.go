@@ -9372,8 +9372,12 @@ type StorageInventory struct {
 	AvailableBytes uint64                 `protobuf:"varint,5,opt,name=available_bytes,json=availableBytes,proto3" json:"available_bytes,omitempty"`
 	Writable       bool                   `protobuf:"varint,6,opt,name=writable,proto3" json:"writable,omitempty"`
 	Error          *ErrorDetail           `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The filesystem's device as the node's mount table names it, the same
+	// name FilesystemUsage.device and DiskUse.device carry; empty when it was
+	// not traced.
+	Device        string `protobuf:"bytes,8,opt,name=device,proto3" json:"device,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StorageInventory) Reset() {
@@ -9453,6 +9457,13 @@ func (x *StorageInventory) GetError() *ErrorDetail {
 		return x.Error
 	}
 	return nil
+}
+
+func (x *StorageInventory) GetDevice() string {
+	if x != nil {
+		return x.Device
+	}
+	return ""
 }
 
 type ModelWeightDirectory struct {
@@ -16638,7 +16649,7 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1e\n" +
 	"\n" +
 	"confidence\x18\x02 \x01(\tR\n" +
-	"confidence\"\xae\x02\n" +
+	"confidence\"\xc6\x02\n" +
 	"\x10StorageInventory\x126\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\".onprem_ai.platform.v1.StorageKindR\x04kind\x12\x1d\n" +
 	"\n" +
@@ -16648,7 +16659,8 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"used_bytes\x18\x04 \x01(\x04R\tusedBytes\x12'\n" +
 	"\x0favailable_bytes\x18\x05 \x01(\x04R\x0eavailableBytes\x12\x1a\n" +
 	"\bwritable\x18\x06 \x01(\bR\bwritable\x128\n" +
-	"\x05error\x18\a \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\"\xcb\x02\n" +
+	"\x05error\x18\a \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\x12\x16\n" +
+	"\x06device\x18\b \x01(\tR\x06device\"\xcb\x02\n" +
 	"\x14ModelWeightDirectory\x12\x1f\n" +
 	"\vresource_id\x18\x01 \x01(\tR\n" +
 	"resourceId\x12%\n" +

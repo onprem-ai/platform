@@ -109,6 +109,7 @@ async def test_snapshot_replaces_storage_directories_and_transfers(tmp_path) -> 
                 "available_bytes": 60,
                 "writable": True,
                 "error": None,
+                "device": None,
             }
         ]
         directories = (

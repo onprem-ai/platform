@@ -74,7 +74,7 @@ func TestEveryTypeIsMeasuredOnItsFilesystem(t *testing.T) {
 	}}
 	recorded := &reports{}
 	sampler := newSampler(t, engine, consoleLogs, recorded)
-	sampler.Measure(context.Background())
+	sampler.measure(context.Background())
 
 	latest := sampler.Latest()
 	byType := usesByType(latest)
@@ -102,8 +102,8 @@ func TestAFailingEngineWritesOneReportPerStreak(t *testing.T) {
 	recorded := &reports{}
 	sampler := newSampler(t, engine, t.TempDir(), recorded)
 
-	sampler.Measure(context.Background())
-	sampler.Measure(context.Background())
+	sampler.measure(context.Background())
+	sampler.measure(context.Background())
 	containersUse := usesByType(sampler.Latest())[platformv1.DiskUseType_DISK_USE_TYPE_CONTAINERS]
 	if containersUse.GetError() == nil || !strings.Contains(containersUse.GetError().GetMessage(), "context deadline exceeded") {
 		t.Fatalf("containers = %v, want the engine's reason", containersUse)
@@ -116,9 +116,9 @@ func TestAFailingEngineWritesOneReportPerStreak(t *testing.T) {
 	}
 
 	engine.err = nil
-	sampler.Measure(context.Background())
+	sampler.measure(context.Background())
 	engine.err = errors.New("failed again")
-	sampler.Measure(context.Background())
+	sampler.measure(context.Background())
 	if len(recorded.written) != 2 {
 		t.Fatalf("a failure after a working measurement wrote %d reports in all, want a second one", len(recorded.written))
 	}
@@ -129,7 +129,7 @@ func TestAFailingEngineWritesOneReportPerStreak(t *testing.T) {
 func TestANodeWithoutAnEngineMeasuresItsConsoleLogs(t *testing.T) {
 	recorded := &reports{}
 	sampler := newSampler(t, nil, filepath.Join(t.TempDir(), "not-yet-written"), recorded)
-	sampler.Measure(context.Background())
+	sampler.measure(context.Background())
 	latest := sampler.Latest()
 	if len(latest.Uses) != 1 || latest.Uses[0].GetType() != platformv1.DiskUseType_DISK_USE_TYPE_CONSOLE_LOGS ||
 		latest.Uses[0].GetSizeBytes() != 0 || latest.Uses[0].GetError() != nil {
@@ -150,7 +150,7 @@ func TestEachSourceKeepsItsOwnStreak(t *testing.T) {
 		t.Fatal(err)
 	}
 	sampler := newSampler(t, engine, filepath.Join(notAFolder, "logs"), recorded)
-	sampler.Measure(context.Background())
+	sampler.measure(context.Background())
 	if len(recorded.written) != 2 || len(recorded.occurrences) != 0 {
 		t.Fatalf("reports written %v, repeats %v; want one per source", recorded.written, recorded.occurrences)
 	}

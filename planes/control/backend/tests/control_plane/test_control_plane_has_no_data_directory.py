@@ -40,6 +40,7 @@ TRUSTED_CERTIFICATE_AUTHORITIES_BUNDLE_MOUNT = (
 MACHINE_TRUSTED_CERTIFICATE_AUTHORITIES_MOUNT = (
     "/etc/onprem-ai/trusted-certificate-authorities:/var/lib/onprem-ai/trusted-certificate-authorities:ro"
 )
+MACHINE_ID_MOUNT = "/etc/machine-id:/var/lib/onprem-ai/machine-id:ro"
 
 
 @pytest.fixture(scope="module")
@@ -88,7 +89,8 @@ def test_no_control_plane_service_mounts_a_named_volume(compose: dict) -> None:
     (control_plane.trusted_certificate_authorities_bundle), and the init step reads it
     too. Losing any of them costs nothing. Besides the source tree, one bind mount is
     accepted: the machine's own certificate authorities folder, read-only, which holds
-    the operator's files and no record of the control plane's."""
+    the operator's files and no record of the control plane's; and the machine's
+    /etc/machine-id, read-only, the id an inference node on the machine reports too."""
     declared_volumes = set(compose["volumes"])
     for volume in compose["services"]["backend"].get("volumes", []):
         if volume in (
@@ -96,6 +98,7 @@ def test_no_control_plane_service_mounts_a_named_volume(compose: dict) -> None:
             ALERTMANAGER_CONFIG_MOUNT,
             TRUSTED_CERTIFICATE_AUTHORITIES_BUNDLE_MOUNT,
             MACHINE_TRUSTED_CERTIFICATE_AUTHORITIES_MOUNT,
+            MACHINE_ID_MOUNT,
         ):
             continue
         source = volume.split(":")[0] if isinstance(volume, str) else volume["source"]

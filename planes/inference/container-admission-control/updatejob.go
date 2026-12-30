@@ -248,6 +248,10 @@ func (h *updateJobHandler) ServeHTTP(response http.ResponseWriter, request *http
 	switch {
 	case request.Method == http.MethodGet && request.URL.Path == "/_ping":
 		h.forward(response, request, http.MethodGet, "/_ping", nil)
+	case request.Method == http.MethodGet && request.URL.Path == "/system/df":
+		// What the engine's stores hold on disk, for the control plane's disk
+		// usage read: a read the engine computes, without a query.
+		h.forward(response, request, http.MethodGet, "/system/df", nil)
 	case request.Method == http.MethodPost && request.URL.Path == "/update-jobs/create":
 		h.create(response, request)
 	case request.Method == http.MethodPost && strings.HasPrefix(request.URL.Path, "/update-jobs/") &&
@@ -265,7 +269,7 @@ func (h *updateJobHandler) ServeHTTP(response http.ResponseWriter, request *http
 			http.MethodGet, "/json")
 	default:
 		h.refuse(response, request, http.StatusForbidden,
-			"this proxy creates, starts and reads update-jobs only; this request is not one of those")
+			"this proxy creates, starts and reads update-jobs, and reads the engine's disk usage, only; this request is not one of those")
 	}
 }
 

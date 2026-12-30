@@ -1660,15 +1660,17 @@ func runNode(args []string) error {
 		Logger:              logger,
 	})
 	observer := &workloadObserver{
-		diskUse:         diskUseSampler,
-		maintenance:     maintenanceController,
-		modelWeights:    modelWeightReconciler,
-		modelImages:     modelImageReconciler,
-		replicas:        replicaReconciler,
-		tunnel:          tunnelClient,
-		vmagent:         vmagent,
-		deploymentPlans: deploymentPlans,
-		logger:          logger,
+		modelWeightsLocation: modelWeightsLocation,
+		deviceOf:             containerinspect.DeviceOf,
+		diskUse:              diskUseSampler,
+		maintenance:          maintenanceController,
+		modelWeights:         modelWeightReconciler,
+		modelImages:          modelImageReconciler,
+		replicas:             replicaReconciler,
+		tunnel:               tunnelClient,
+		vmagent:              vmagent,
+		deploymentPlans:      deploymentPlans,
+		logger:               logger,
 	}
 	client.SetWorkloadObserver(observer)
 	// The inference API tunnel and the metrics writes follow the

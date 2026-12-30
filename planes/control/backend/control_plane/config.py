@@ -377,6 +377,23 @@ class Settings(BaseSettings):
         default_factory=uuid.uuid4,
         alias="CP_BACKEND_INSTANCE_ID",
     )
+    # The machine's /etc/machine-id, mounted read-only: the id of this control plane
+    # node's machine, the same an inference node on it reports.
+    machine_id_file: str = Field(
+        default="/var/lib/onprem-ai/machine-id", alias="MACHINE_ID_FILE"
+    )
+    # The control plane's data folder on this machine, mounted read-only: the
+    # filesystem it is on is measured for the disk usage read.
+    control_plane_data_directory_mount: str = Field(
+        default="/var/lib/onprem-ai/control-plane-data",
+        alias="CONTROL_PLANE_DATA_DIRECTORY_MOUNT",
+    )
+    # The container admission control of this machine, which answers what the
+    # container engine's stores hold (GET /system/df); "host:port".
+    container_admission_control_address: str = Field(
+        default="container-admission-control:2375",
+        alias="CONTAINER_ADMISSION_CONTROL_ADDRESS",
+    )
     session_secret_file: str = Field(
         default="/run/secrets/session_key", alias="SESSION_SECRET_FILE"
     )

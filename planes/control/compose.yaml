@@ -366,6 +366,11 @@ services:
       - ../../docs/concepts:/documentation/concepts:ro
       - ../../docs/reference:/documentation/reference:ro
       - machine-addresses:/var/lib/onprem-ai/machine-addresses:ro
+      # The machine's id, and the source tree standing in for the data folder whose
+      # filesystem the disk usage read measures (the tree is mounted already, above);
+      # both read-only.
+      - /etc/machine-id:/var/lib/onprem-ai/machine-id:ro
+      - ./backend:/var/lib/onprem-ai/control-plane-data:ro
       - *machine-trusted-certificate-authorities-mount
       - trusted-certificate-authorities-bundle:/var/lib/onprem-ai/trusted-certificate-authorities-bundle:ro
       # Where this backend writes the alert notification configuration Alertmanager

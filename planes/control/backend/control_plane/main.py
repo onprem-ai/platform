@@ -33,6 +33,7 @@ from control_plane.alerts import AlertsRelay, router as alerts_router
 from control_plane.alert_notifications_api import router as alert_notifications_router
 from control_plane.audit_agent_reads import router as audit_agent_reads_router
 from control_plane.audit_routes import router as audit_log_router
+from control_plane.disk_usage_reads import router as disk_usage_router
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.auth import router as auth_router
@@ -1346,6 +1347,7 @@ fastapi_app.add_middleware(RequestBodyCaptureMiddleware, api_access_ring=api_acc
 register_exception_handlers(fastapi_app, api_access_ring)
 fastapi_app.include_router(audit_log_router)
 fastapi_app.include_router(audit_agent_reads_router)
+fastapi_app.include_router(disk_usage_router)
 fastapi_app.include_router(catalog_git_server_router)
 fastapi_app.include_router(model_weight_providers_router)
 fastapi_app.include_router(auth_router)

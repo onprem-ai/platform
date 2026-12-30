@@ -1574,6 +1574,10 @@ message StorageInventory {
   uint64 available_bytes = 5;
   bool writable = 6;
   ErrorDetail error = 7;
+  // The filesystem's device as the node's mount table names it, the same
+  // name FilesystemUsage.device and DiskUse.device carry; empty when it was
+  // not traced.
+  string device = 8;
 }
 
 enum StorageKind {

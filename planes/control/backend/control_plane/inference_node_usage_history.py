@@ -3,9 +3,10 @@
 One source: VictoriaMetrics. Each inference node's vmagent scrapes the node's metrics
 exposition every 2 seconds and remote-writes it to the store, so a sample is searchable
 a few seconds after the node measured it. Every range query here asks for samples up
-to now (``latency_offset`` of ``0s``, stated on each query rather than left to the
-store's own setting), so the newest point is drawn while its samples still arrive: it
-may still change on the next tick, as the newest point of any live metrics chart does.
+to one second ago (``latency_offset`` of ``1s``, stated on each query rather than left
+to the store's own setting of 30 seconds), so the newest point is drawn while its
+samples still arrive: it may still change on the next tick, as the newest point of any
+live metrics chart does.
 
 Every query names its lookbehind window itself (``USAGE_LOOKBACK``): a point is the last
 sample of the series within that window before the point. The window spans three
@@ -70,9 +71,10 @@ INFERENCE_NODE_USAGE_CHART_WINDOWS = LiveChartWindowChoices(
 #: Seconds one tick's range query may take. The channel re-sends every 2 seconds; a query
 #: slower than this is a store in trouble, and the snapshot says so rather than queueing.
 USAGE_HISTORY_QUERY_TIMEOUT_SECONDS = 5.0
-#: Samples up to now are answered: the charts are live, and their newest point fills
-#: while the nodes' samples for it arrive.
-USAGE_HISTORY_LATENCY_OFFSET = "0s"
+#: Samples up to one second ago are answered: the charts are live, and their newest
+#: point fills while the nodes' samples for it arrive. One second is the smallest whole
+#: value: VictoriaMetrics refuses 0 (its allowed range starts at 1 ms).
+USAGE_HISTORY_LATENCY_OFFSET = "1s"
 #: How far before each point a query looks for the series' last sample: three of
 #: vmagent's 2-second scrapes, so a sample still on its way leaves the one before it in
 #: place, and a node that stopped sending leaves the chart within seconds.

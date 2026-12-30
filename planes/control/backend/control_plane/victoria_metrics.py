@@ -210,9 +210,10 @@ class VictoriaMetricsQueries:
         exists to prevent.
 
         ``latency_offset`` is how close to now a sample may be and still be answered
-        (VictoriaMetrics' ``latency_offset`` parameter, e.g. ``"0s"`` or ``"30s"``).
+        (VictoriaMetrics' ``latency_offset`` parameter, e.g. ``"1s"`` or ``"30s"``; it
+        refuses 0).
         Every caller states it, because the store's own setting would otherwise decide
-        unseen how fresh a chart is: a live chart asks for ``"0s"`` and draws its newest
+        unseen how fresh a chart is: a live chart asks for ``"1s"`` and draws its newest
         point while it still fills; a read that sums finished periods asks for more.
 
         With its result cache on, VictoriaMetrics moves ``start`` and ``end`` down to

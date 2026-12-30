@@ -3,7 +3,7 @@
 The properties pinned here: the series are split per inference node by their label; the
 GPUs are numbered in PCI bus order; samples that measured nothing (NaN from a zero total)
 are left out; the window is aligned to its step; every query states its latency offset
-(samples up to now) and its lookbehind window itself; the power axis rounds the peak up
+(samples up to one second ago) and its lookbehind window itself; the power axis rounds the peak up
 or tops at the newest sample's enforced limits; and a metrics store that is missing or
 does not answer makes the snapshot carry an operator message with the next step and the
 store's own reason, never an empty chart.
@@ -257,8 +257,8 @@ async def test_a_transport_failure_keeps_its_reason() -> None:
 
 
 @pytest.mark.asyncio
-async def test_every_query_asks_for_samples_up_to_now() -> None:
-    """The charts are live: each query states a latency offset of 0 s itself, so the
+async def test_every_query_asks_for_samples_up_to_one_second_ago() -> None:
+    """The charts are live: each query states a latency offset of 1 s itself, so the
     newest point is drawn while its samples still arrive, whatever the store's own
     setting hides by default."""
     queries = FakeQueries(answers())
@@ -267,7 +267,7 @@ async def test_every_query_asks_for_samples_up_to_now() -> None:
     await reader.read_snapshot(WINDOW, NOW)
 
     assert queries.asked
-    assert {asked["latency_offset"] for asked in queries.asked} == {"0s"}
+    assert {asked["latency_offset"] for asked in queries.asked} == {"1s"}
 
 
 def test_every_drawn_gauge_names_its_lookbehind_window() -> None:

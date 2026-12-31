@@ -142,6 +142,22 @@ type managerStoreOps interface {
 	RecordJobError(jobID, token string, errorType, message string, retryable bool) error
 }
 
+// pauseReader is the optional pause read of a store: true while an
+// operator paused the job (downloadqueue.Store.PauseRequested). A store
+// without it has no pause, and its jobs are never paused.
+type pauseReader interface {
+	PauseRequested(jobID string) (bool, error)
+}
+
+// pauseRequested reads whether an operator paused the job.
+func (m *Manager) pauseRequested(jobID string) (bool, error) {
+	reader, ok := m.storeOps.(pauseReader)
+	if !ok {
+		return false, nil
+	}
+	return reader.PauseRequested(jobID)
+}
+
 // NewManager validates all runtime dependencies before work can start.
 func NewManager(config ManagerConfig, deps ManagerDependencies) (*Manager, error) {
 	if deps.Store == nil || deps.ExecuteJob == nil || deps.Jitter == nil || strings.TrimSpace(deps.WorkerID) == "" {
@@ -377,6 +393,10 @@ func (m *Manager) execute(job Job, token string) error {
 			cancelExecution(fmt.Errorf("checking cancellation before download %s starts: %w", job.ID, err))
 		} else if requested {
 			m.Cancel(job.ID)
+		} else if paused, err := m.pauseRequested(job.ID); err != nil {
+			cancelExecution(fmt.Errorf("checking the pause before download %s starts: %w", job.ID, err))
+		} else if paused {
+			m.Cancel(job.ID)
 		}
 	}
 
@@ -398,6 +418,15 @@ func (m *Manager) execute(job Job, token string) error {
 				return
 			}
 			if requested {
+				m.Cancel(job.ID)
+				return
+			}
+			paused, err := m.pauseRequested(job.ID)
+			if err != nil {
+				cancelExecution(fmt.Errorf("checking the pause of download %s failed: %w", job.ID, err))
+				return
+			}
+			if paused {
 				m.Cancel(job.ID)
 				return
 			}
@@ -441,6 +470,14 @@ func (m *Manager) settleJob(job Job, token string, executionErr error, shutdown 
 	if err != nil {
 		return fmt.Errorf("reading cancellation for download %s: %w", job.ID, errors.Join(executionErr, err))
 	}
+	// A pause the download stopped for settles as a shutdown does: back to
+	// queued with its files and chunks, no failure recorded. A download
+	// that completed before the pause reached it stays completed.
+	paused, err := m.pauseRequested(job.ID)
+	if err != nil {
+		return fmt.Errorf("reading the pause of download %s: %w", job.ID, errors.Join(executionErr, err))
+	}
+	shutdown = shutdown || (paused && executionErr != nil)
 	sample := 0.0
 	if !cancelled && !shutdown && executionErr != nil && isRetryable(executionErr) {
 		sample = m.jitter()

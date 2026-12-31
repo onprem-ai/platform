@@ -96,7 +96,10 @@ type Spec struct {
 	// contract's ContentKind value name; it decides nothing about the
 	// download, and the record keeps it for the snapshot.
 	ContentKind string
-	source      JobSource
+	// Paused: an operator paused the download; its job keeps its files and
+	// runs only once this is false again.
+	Paused bool
+	source JobSource
 }
 
 // Provider is the provider directory the weight lives under.

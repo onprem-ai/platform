@@ -9,7 +9,7 @@ import asyncio
 import logging
 import uuid
 from collections import Counter
-from typing import Annotated
+from typing import Annotated, Any
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -170,6 +170,9 @@ class ModelWeightStatus(BaseModel):
     # The ids of its transfers in ``transfers_by_id``, oldest update first; the last is
     # the one its state follows.
     transfer_ids: list[str]
+    # When an operator paused its download; None while it is not paused. Resume it to
+    # continue from what the node kept.
+    paused_at: datetime | None = None
     # What the page shows for its download, decided here.
     display_state: ModelArtifactDisplayState
 
@@ -202,6 +205,9 @@ class ModelImageStatus(BaseModel):
     # The ids of its transfers in ``transfers_by_id``, oldest update first; the last is
     # the one its state follows.
     transfer_ids: list[str]
+    # When an operator paused its download; None while it is not paused. Resume it to
+    # continue from what the node kept.
+    paused_at: datetime | None = None
     # What the page shows for its download, decided here.
     display_state: ModelArtifactDisplayState
 
@@ -266,6 +272,9 @@ class BenchmarkFileSetStatus(BaseModel):
     # The ids of its transfers in ``transfers_by_id``, oldest update first; the last is
     # the one its state follows.
     transfer_ids: list[str]
+    # When an operator paused its download; None while it is not paused. Resume it to
+    # continue from what the node kept.
+    paused_at: datetime | None = None
     # What the page shows for its download, decided here.
     display_state: ModelArtifactDisplayState
     # No deploy profile or inference service uses benchmark files: a set is removed or
@@ -363,6 +372,23 @@ class ModelArtifactRetryResponse(BaseModel):
     # report, read again with GET /api/v1/inference-nodes/model-artifacts/list) reaches
     # this number; until then the retried artifact shows "Retry requested".
     desired_state_revision: int
+    inference_node_model_artifacts: InferenceNodeModelArtifactInventory
+
+
+class ModelArtifactPauseResponse(BaseModel):
+    """What a pause or a resume did: the revision that carries it (or the one already
+    live, when the download was paused or running as asked), and the node's artifacts."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    # The desired state revision that carries the pause or the resume. The node acted on
+    # it once inference_node_model_artifacts.applied_desired_state_revision (read again
+    # with GET /api/v1/inference-nodes/model-artifacts/list) reaches this number; until
+    # then a paused download shows "Pausing".
+    desired_state_revision: int
+    # Whether this call changed anything: False when the download was already paused
+    # (a pause) or not paused (a resume), and nothing was sent.
+    changed: bool
     inference_node_model_artifacts: InferenceNodeModelArtifactInventory
 
 
@@ -517,8 +543,10 @@ def _display_state(
     size_bytes: int | None,
     error: ErrorDetailView | None,
     transfers: list[TransferStatus],
+    paused_at: datetime | None = None,
 ) -> ModelArtifactDisplayState:
-    """The artifact's display state, from its phase and its latest transfer."""
+    """The artifact's display state, from its phase, its latest transfer, and whether an
+    operator paused its download."""
     latest = transfers[-1] if transfers else None
     return describe_model_artifact(
         phase,
@@ -537,6 +565,7 @@ def _display_state(
         if latest is not None
         else None,
         _error_report_id_of(error),
+        paused=paused_at is not None,
     )
 
 
@@ -717,7 +746,10 @@ async def _load_inventories(
                     error=weight_error,
                     observed_at=directory.observed_at if directory is not None else None,
                     transfer_ids=[transfer.transfer_id for transfer in weight_transfers],
-                    display_state=_display_state(weight_phase, weight_size, weight_error, weight_transfers),
+                    paused_at=desired.paused_at,
+                    display_state=_display_state(
+                        weight_phase, weight_size, weight_error, weight_transfers, desired.paused_at
+                    ),
                     usage=ArtifactUsage(
                         deploy_profiles=[],
                         inference_services=[],
@@ -764,7 +796,10 @@ async def _load_inventories(
                 display=display,
                 usage=grouping.weight_usage_by_key[model_weight_inventory_key(*desired_key)],
                 transfer_ids=[transfer.transfer_id for transfer in weight_transfers],
-                display_state=_display_state(weight_phase, weight_size, weight_error, weight_transfers),
+                paused_at=desired.paused_at,
+                display_state=_display_state(
+                    weight_phase, weight_size, weight_error, weight_transfers, desired.paused_at
+                ),
             )
         observed_images = observed_images_by_inference_node_id.get(
             inference_node.inference_node_id, []
@@ -804,7 +839,10 @@ async def _load_inventories(
                 last_used_at=observed.last_used_at if observed is not None else None,
                 usage=grouping.image_usage_by_id[desired_image.model_image_id],
                 transfer_ids=[transfer.transfer_id for transfer in image_transfers],
-                display_state=_display_state(image_phase, image_size, image_error, image_transfers),
+                paused_at=desired_image.paused_at,
+                display_state=_display_state(
+                    image_phase, image_size, image_error, image_transfers, desired_image.paused_at
+                ),
             )
         inference_node_id = str(inference_node.inference_node_id)
         inventories[inference_node_id] = InferenceNodeModelArtifactInventory(
@@ -1662,11 +1700,15 @@ def _downloads_state(kinds: dict[str, ModelArtifactDisplayState]) -> StateNow:
     each that failed or waits to try again."""
     counts = Counter(state.kind for state in kinds.values())
     progress: Progress = "running"
-    if set(counts) <= {"downloaded", "failed"}:
+    # A paused download does not move until someone resumes it: the wait ends.
+    if set(counts) <= {"downloaded", "failed", "paused"}:
         progress = "failed" if counts["failed"] else "finished"
     details = []
     for artifact_id, state in sorted(kinds.items()):
-        if state.kind == "downloading" and state.size_bytes and state.completed_bytes is not None:
+        if state.kind == "paused":
+            kept = f", keeps {state.completed_bytes} of {state.size_bytes} bytes" if state.size_bytes and state.completed_bytes is not None else ""
+            details.append(f"{artifact_id}: {state.label.lower()}{kept}; resume it to continue")
+        elif state.kind == "downloading" and state.size_bytes and state.completed_bytes is not None:
             eta = f", about {state.eta_seconds} s left" if state.eta_seconds is not None else ""
             details.append(f"{artifact_id}: {state.completed_bytes} of {state.size_bytes} bytes{eta}")
         elif state.kind != "downloaded" and state.error_message is not None:
@@ -1692,8 +1734,10 @@ async def wait_for_inference_node_downloads_change(
     It answers as soon as ``state`` is another than ``known_state``, or after
     ``wait_seconds`` with the state as it still is. ``state`` counts the downloads by what
     they do, such as "3 downloaded, 1 downloading"; ``detail`` has a line for each one
-    that runs (bytes, time left) or has an error. ``progress`` is finished when all are
-    on the node, failed when nothing runs any more and one failed (retry it with
+    that runs (bytes, time left), is paused (bytes kept) or has an error. ``progress`` is
+    finished when nothing runs any more and none failed: all are on the node, or the rest
+    are paused (resume them with .../cached-file-sets/resume or .../model-images/resume);
+    failed when nothing runs any more and one failed (retry it with
     .../cached-file-sets/retry or .../model-images/retry). Reads only; starts no
     download. 404 for an inference node or an artifact id that is not there."""
 
@@ -2171,6 +2215,23 @@ def _refuse_a_retry_of_what_is_downloaded(artifact_words: str, phase: str | None
     )
 
 
+def _refuse_a_retry_of_a_paused_download(
+    artifact_words: str, paused_at: datetime | None, resume_route: str
+) -> None:
+    """A paused download runs again only when it is resumed: a retry would start nothing,
+    since the pause holds it, so the refusal names the resume."""
+    if paused_at is None:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=(
+            f"{artifact_words} is paused, so there is nothing to retry and nothing was "
+            f"sent. Resume it ({resume_route}): it continues from what the inference node "
+            "kept."
+        ),
+    )
+
+
 def _refuse_a_retry_of_a_permanent_failure(
     artifact_words: str, error: dict | None, next_step: str
 ) -> None:
@@ -2284,6 +2345,11 @@ async def retry_cached_file_set_download(
     _refuse_a_retry_of_what_is_downloaded(
         f"The download of cached file set {provider}/{cache_key}",
         observed_directory.phase if observed_directory is not None else None,
+    )
+    _refuse_a_retry_of_a_paused_download(
+        f"The download of cached file set {provider}/{cache_key}",
+        cached_file_set.paused_at,
+        "POST /api/v1/inference-nodes/cached-file-sets/resume",
     )
     _refuse_a_retry_of_a_permanent_failure(
         f"The download of cached file set {provider}/{cache_key}",
@@ -2464,6 +2530,11 @@ async def retry_model_image_pull(
         f"The download of model image {model_image_id}",
         observed_image.phase if observed_image is not None else None,
     )
+    _refuse_a_retry_of_a_paused_download(
+        f"The download of model image {model_image_id}",
+        desired_image.paused_at,
+        "POST /api/v1/inference-nodes/model-artifacts/model-images/resume",
+    )
     _refuse_a_retry_of_a_permanent_failure(
         f"The download of model image {model_image_id}",
         observed_image.error if observed_image is not None else None,
@@ -2499,4 +2570,280 @@ async def retry_model_image_pull(
     await announce_desired_state_change(request, inference_node_id, force_new_revision=True)
     return await _retry_answer(
         database_session, request, inference_node_id, model_image_id=model_image_id
+    )
+
+
+_PAUSE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    status.HTTP_404_NOT_FOUND: {
+        "description": (
+            "The inference node is not registered, the provider is not known, or the "
+            "artifact is not requested on the node."
+        )
+    },
+    status.HTTP_409_CONFLICT: {
+        "description": "Nothing was paused: the artifact is already downloaded on the node."
+    },
+}
+
+
+class _PauseTarget(BaseModel):
+    """One download a pause or a resume acts on, as the audit log and the refusals name it."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, arbitrary_types_allowed=True)
+
+    row: DesiredInferenceNodeCachedFileSetRow | DesiredInferenceNodeModelImageRow
+    words: str
+    observed_phase: str | None
+    audit_kind: str
+    audit_id: str
+    parameters: dict[str, str] = Field(default_factory=dict)
+
+
+async def _set_download_pause(
+    database_session: AsyncSession,
+    request: Request,
+    user: User,
+    inference_node_id: uuid.UUID,
+    target: _PauseTarget,
+    *,
+    paused: bool,
+    action: str,
+    route: str,
+) -> ModelArtifactPauseResponse:
+    """Pause or resume one download: record it on the desired row and in the audit log,
+    and send the node the revision that carries it. A download already as asked changes
+    nothing and answers the revision that is live. A pause of a downloaded artifact is
+    refused: nothing of it runs."""
+    if paused and target.observed_phase == RESOURCE_PHASE_READY:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"{target.words} is already downloaded on the inference node, so there is "
+                "nothing to pause and nothing was sent."
+            ),
+        )
+    changed = (target.row.paused_at is not None) != paused
+    if changed:
+        target.row.paused_at = datetime.now(UTC) if paused else None
+        # The audit record joins the desired-state transaction this change drives.
+        await record_audit(
+            database_session,
+            action=action,
+            trigger=AuditTrigger(
+                kind="api",
+                context={"method": "POST", "route": route, "request_id": str(uuid.uuid4())},
+            ),
+            actor=UserActor.of(user),
+            inference_node_id=inference_node_id,
+            targets=[AuditTarget(kind=target.audit_kind, id=target.audit_id)],
+            parameters=target.parameters,
+            outcome="succeeded",
+        )
+        await database_session.commit()
+        logger.info(
+            "Download %s: inference_node_id=%s %s",
+            "paused" if paused else "resumed",
+            inference_node_id,
+            target.audit_id,
+        )
+        await announce_desired_state_change(request, inference_node_id)
+    inventory = await build_inference_node_model_artifact_inventory(
+        database_session, inference_node_id, observed_progress_cache_of(request)
+    )
+    return ModelArtifactPauseResponse(
+        desired_state_revision=await _desired_state_revision_of(database_session, inference_node_id),
+        changed=changed,
+        inference_node_model_artifacts=inventory,
+    )
+
+
+async def _cached_file_set_pause_target(
+    database_session: AsyncSession, action_request: CachedFileSetActionRequest
+) -> _PauseTarget:
+    provider, cache_key = action_request.provider, action_request.cache_key
+    cached_file_set = await _require_desired_cached_file_set(
+        database_session, action_request.inference_node_id, provider, cache_key
+    )
+    observed_directory = await database_session.get(
+        ObservedInferenceNodeCachedFileSetRow,
+        (action_request.inference_node_id, provider, cache_key),
+    )
+    return _PauseTarget(
+        row=cached_file_set,
+        words=f"The download of cached file set {provider}/{cache_key}",
+        observed_phase=observed_directory.phase if observed_directory is not None else None,
+        audit_kind="cached-file-set",
+        audit_id=f"{provider}/{cache_key}",
+        parameters={
+            "cache_key": cache_key,
+            "provider": provider,
+            "content_kind": cached_file_set.content_kind,
+        },
+    )
+
+
+async def _model_image_pause_target(
+    database_session: AsyncSession, action_request: ModelImageActionRequest
+) -> _PauseTarget:
+    model_image_id = action_request.model_image_id
+    desired_image = await _require_desired_model_image(
+        database_session, action_request.inference_node_id, model_image_id
+    )
+    observed_image = await database_session.scalar(
+        select(ObservedInferenceNodeModelImageRow).where(
+            ObservedInferenceNodeModelImageRow.inference_node_id == action_request.inference_node_id,
+            or_(
+                ObservedInferenceNodeModelImageRow.model_image_id == model_image_id,
+                ObservedInferenceNodeModelImageRow.image_reference == desired_image.image_reference,
+            ),
+        )
+    )
+    return _PauseTarget(
+        row=desired_image,
+        words=f"The download of model image {model_image_id}",
+        observed_phase=observed_image.phase if observed_image is not None else None,
+        audit_kind="model-image",
+        audit_id=model_image_id,
+        parameters={"model_image_id": model_image_id},
+    )
+
+
+@router.post(
+    "/cached-file-sets/pause",
+    responses=_PAUSE_RESPONSES,
+    **admin_ui(audited("cached-file-set.pause")),
+)
+async def pause_cached_file_set_download(
+    pause_request: CachedFileSetActionRequest,
+    request: Request,
+    _authenticated_user: User = Depends(require_permission(Permission.MODEL_ARTIFACTS_WRITE)),
+    database_session: AsyncSession = Depends(get_session),
+) -> ModelArtifactPauseResponse:
+    """Pause the download of one cached file set on an inference node (a model weight or
+    a set of benchmark files), to give another download the node's bandwidth and disk.
+
+    The node stops the download at once and keeps every byte it downloaded; a paused
+    download takes no download slot, so the next queued one starts. The pause is kept
+    in the desired state (it survives a node restart) and in the audit log. The set is
+    listed with display_state kind "paused" ("Pausing" until the node applied the
+    revision answered, then "Paused") and its paused_at; a deploy that needs it waits
+    until it is resumed. Resume it with POST /api/v1/inference-nodes/cached-file-sets/resume;
+    nothing else resumes it (a new download request or a deploy keeps the pause). A
+    running model is not affected: only a download that is not finished can be paused.
+    A set already paused answers changed false. Refused with 409 when the set is already
+    downloaded, and with 404 when the node, the provider or the set is not there. The
+    provider and cache key come from GET /api/v1/inference-nodes/model-artifacts/list.
+    """
+    target = await _cached_file_set_pause_target(database_session, pause_request)
+    return await _set_download_pause(
+        database_session,
+        request,
+        _authenticated_user,
+        pause_request.inference_node_id,
+        target,
+        paused=True,
+        action="cached-file-set.pause",
+        route="/api/v1/inference-nodes/cached-file-sets/pause",
+    )
+
+
+@router.post(
+    "/cached-file-sets/resume",
+    responses={status.HTTP_404_NOT_FOUND: _PAUSE_RESPONSES[status.HTTP_404_NOT_FOUND]},
+    **admin_ui(audited("cached-file-set.resume")),
+)
+async def resume_cached_file_set_download(
+    resume_request: CachedFileSetActionRequest,
+    request: Request,
+    _authenticated_user: User = Depends(require_permission(Permission.MODEL_ARTIFACTS_WRITE)),
+    database_session: AsyncSession = Depends(get_session),
+) -> ModelArtifactPauseResponse:
+    """Resume the paused download of one cached file set on an inference node.
+
+    The node continues the download from the bytes it kept. Recorded in the audit log. A
+    set that is not paused answers changed false. Refused with 404 when the node, the
+    provider or the set is not there. The provider and cache key come from
+    GET /api/v1/inference-nodes/model-artifacts/list.
+    """
+    target = await _cached_file_set_pause_target(database_session, resume_request)
+    return await _set_download_pause(
+        database_session,
+        request,
+        _authenticated_user,
+        resume_request.inference_node_id,
+        target,
+        paused=False,
+        action="cached-file-set.resume",
+        route="/api/v1/inference-nodes/cached-file-sets/resume",
+    )
+
+
+@router.post(
+    "/model-artifacts/model-images/pause",
+    responses=_PAUSE_RESPONSES,
+    **admin_ui(audited("model-image.pause")),
+)
+async def pause_model_image_pull(
+    pause_request: ModelImageActionRequest,
+    request: Request,
+    _authenticated_user: User = Depends(require_permission(Permission.MODEL_ARTIFACTS_WRITE)),
+    database_session: AsyncSession = Depends(get_session),
+) -> ModelArtifactPauseResponse:
+    """Pause the download of one model image on an inference node, to give another
+    download the node's bandwidth.
+
+    The node stops the pull at once; the container runtime keeps the layers it
+    finished, and a paused pull takes no pull slot. The pause is kept in the desired
+    state and in the audit log. The image is listed with display_state kind "paused"
+    ("Pausing" until the node applied the revision answered) and its paused_at; a deploy
+    that needs it waits until it is resumed. Resume it with
+    POST /api/v1/inference-nodes/model-artifacts/model-images/resume; nothing else resumes
+    it (a new download request or a deploy keeps the pause). No container is paused: a
+    running model is not affected, since only a download that is not finished can be
+    paused. An image already
+    paused answers changed false. Refused with 409 when the image is already downloaded,
+    and with 404 when the node or the image is not there. The model image ids come from
+    GET /api/v1/inference-nodes/model-artifacts/list.
+    """
+    target = await _model_image_pause_target(database_session, pause_request)
+    return await _set_download_pause(
+        database_session,
+        request,
+        _authenticated_user,
+        pause_request.inference_node_id,
+        target,
+        paused=True,
+        action="model-image.pause",
+        route="/api/v1/inference-nodes/model-artifacts/model-images/pause",
+    )
+
+
+@router.post(
+    "/model-artifacts/model-images/resume",
+    responses={status.HTTP_404_NOT_FOUND: _PAUSE_RESPONSES[status.HTTP_404_NOT_FOUND]},
+    **admin_ui(audited("model-image.resume")),
+)
+async def resume_model_image_pull(
+    resume_request: ModelImageActionRequest,
+    request: Request,
+    _authenticated_user: User = Depends(require_permission(Permission.MODEL_ARTIFACTS_WRITE)),
+    database_session: AsyncSession = Depends(get_session),
+) -> ModelArtifactPauseResponse:
+    """Resume the paused download of one model image on an inference node.
+
+    The node pulls the image again; the layers it finished before the pause are not
+    downloaded again. Recorded in the audit log. An image that is not paused answers
+    changed false. Refused with 404 when the node or the image is not there. The model
+    image ids come from GET /api/v1/inference-nodes/model-artifacts/list.
+    """
+    target = await _model_image_pause_target(database_session, resume_request)
+    return await _set_download_pause(
+        database_session,
+        request,
+        _authenticated_user,
+        resume_request.inference_node_id,
+        target,
+        paused=False,
+        action="model-image.resume",
+        route="/api/v1/inference-nodes/model-artifacts/model-images/resume",
     )

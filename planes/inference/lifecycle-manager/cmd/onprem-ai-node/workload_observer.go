@@ -508,6 +508,12 @@ func (s *artifactReadinessSource) readiness(ctx context.Context) (reconciliation
 		return s.cached, nil
 	}
 	weights := s.modelWeights.Observe()
+	pausedWeights := map[string]bool{}
+	for _, transfer := range weights.Transfers {
+		if transfer.Phase == modelweights.TransferPhasePaused {
+			pausedWeights[transfer.ResourceID] = true
+		}
+	}
 	observedWeights := make([]reconciliation.ObservedModelWeightDirectory, 0, len(weights.Directories))
 	for _, directory := range weights.Directories {
 		observedWeights = append(observedWeights, reconciliation.ObservedModelWeightDirectory{
@@ -516,17 +522,25 @@ func (s *artifactReadinessSource) readiness(ctx context.Context) (reconciliation
 			DirectoryName: directory.DirectoryName,
 			Phase:         directory.Phase,
 			Error:         resourceErrorDetailOf(directory.Error),
+			Paused:        directory.ResourceID != "" && pausedWeights[directory.ResourceID],
 		})
 	}
 	var observedImages []reconciliation.ObservedModelImage
 	if s.modelImages != nil {
 		images := s.modelImages.ObserveDetailed(ctx)
+		pausedImages := map[string]bool{}
+		for _, transfer := range images.Transfers {
+			if transfer.Phase == modelimages.TransferPhasePaused {
+				pausedImages[transfer.ResourceID] = true
+			}
+		}
 		observedImages = make([]reconciliation.ObservedModelImage, 0, len(images.ModelImages))
 		for _, image := range images.ModelImages {
 			observedImages = append(observedImages, reconciliation.ObservedModelImage{
 				ResourceID: image.ResourceID,
 				Phase:      image.Phase,
 				Error:      resourceErrorDetailOfImage(image.Error),
+				Paused:     pausedImages[image.ResourceID],
 			})
 		}
 	}

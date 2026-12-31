@@ -296,13 +296,15 @@ _CONTENT_KINDS = {
 
 
 def cached_file_set_spec_from_row(cached_file_set: DesiredInferenceNodeCachedFileSetRow) -> pb.CachedFileSetSpec:
-    """One desired cached file set: its cache key, what it is used for, and its source."""
+    """One desired cached file set: its cache key, what it is used for, its source, and
+    whether an operator paused its download."""
     model_weight = model_weight_spec_from_row(cached_file_set)
     return pb.CachedFileSetSpec(
         cache_key=cached_file_set.cache_key,
         content_kind=_CONTENT_KINDS[cached_file_set.content_kind],
         retention=model_weight.retention,
         source=model_weight.source,
+        paused=cached_file_set.paused_at is not None,
     )
 
 
@@ -475,12 +477,14 @@ def model_weight_spec_from_row(
 
 def model_image_spec_from_row(model_image: DesiredInferenceNodeModelImageRow) -> pb.ModelImageSpec:
     """One desired model image: its id (the tagged reference) and the digest to pull, or
-    an empty digest for an image named by its tag only (the node resolves it)."""
+    an empty digest for an image named by its tag only (the node resolves it), and
+    whether an operator paused its download."""
     return pb.ModelImageSpec(
         model_image_id=model_image.model_image_id,
         image_reference=model_image.image_reference,
         expected_digest=model_image.expected_digest or "",
         retention=pb.RetentionPolicy.Value(model_image.retention_policy),
+        paused=model_image.paused_at is not None,
     )
 
 

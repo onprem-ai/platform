@@ -114,6 +114,28 @@ export async function retryModelImage(target: ModelImageCommandTarget): Promise<
   await axios.post(`${INFERENCE_NODES_COMMAND_PATH}/model-artifacts/model-images/retry`, target)
 }
 
+/** Pause one cached file set's download: the node stops it and keeps what it has,
+ * and the next queued download starts. */
+export async function pauseCachedFileSet(target: CachedFileSetCommandTarget): Promise<void> {
+  await axios.post(`${INFERENCE_NODES_COMMAND_PATH}/cached-file-sets/pause`, target)
+}
+
+/** Resume a paused cached file set's download from what the node kept. */
+export async function resumeCachedFileSet(target: CachedFileSetCommandTarget): Promise<void> {
+  await axios.post(`${INFERENCE_NODES_COMMAND_PATH}/cached-file-sets/resume`, target)
+}
+
+/** Pause one model image's download: the node stops the pull, keeping the layers it
+ * finished. */
+export async function pauseModelImage(target: ModelImageCommandTarget): Promise<void> {
+  await axios.post(`${INFERENCE_NODES_COMMAND_PATH}/model-artifacts/model-images/pause`, target)
+}
+
+/** Resume a paused model image's download. */
+export async function resumeModelImage(target: ModelImageCommandTarget): Promise<void> {
+  await axios.post(`${INFERENCE_NODES_COMMAND_PATH}/model-artifacts/model-images/resume`, target)
+}
+
 /** Start one inference node's maintenance: it pauses its downloads at once, and stops its
  * models and jobs once the grace period ends. Its deployed models stay deployed. */
 export async function startInferenceNodeMaintenance(

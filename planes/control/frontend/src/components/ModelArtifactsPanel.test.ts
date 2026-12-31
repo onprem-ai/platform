@@ -346,6 +346,42 @@ describe('ModelArtifactsPanel waiting-to-retry rows', () => {
   })
 })
 
+describe('ModelArtifactsPanel pause and resume', () => {
+  it('pauses a running download and posts the pause command', async () => {
+    const wrapper = mountPanel()
+    await pushSnapshot(wrapper, runningSnapshot())
+
+    const pause = wrapper.get('[aria-label="Pause download"]')
+    expect(pause.attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[aria-label="Resume download"]').exists()).toBe(false)
+    await pause.trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(axios.post)).toHaveBeenCalledWith(
+      '/api/v1/inference-nodes/cached-file-sets/pause',
+      { inference_node_id: 'node-1', provider: 'onprem-ai', cache_key: MODEL_WEIGHT_ID },
+    )
+  })
+
+  it('shows a paused download as Paused and resumes it', async () => {
+    const wrapper = mountPanel()
+    const snapshot = runningSnapshot()
+    const weight = Object.values(snapshot.inference_nodes_by_id['node-1'].model_weights_by_id)[0]
+    weight.display_state = { ...weight.display_state, kind: 'paused', label: 'Paused', bytes_per_second: null }
+    await pushSnapshot(wrapper, snapshot)
+
+    expect(wrapper.text()).toContain('Paused')
+    expect(wrapper.find('[aria-label="Pause download"]').exists()).toBe(false)
+    await wrapper.get('[aria-label="Resume download"]').trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(axios.post)).toHaveBeenCalledWith(
+      '/api/v1/inference-nodes/cached-file-sets/resume',
+      { inference_node_id: 'node-1', provider: 'onprem-ai', cache_key: MODEL_WEIGHT_ID },
+    )
+  })
+})
+
 describe('ModelArtifactsPanel storage', () => {
   it('by deploy profile, shows the node storage once above the groups, never an unreadable location as 0 bytes', async () => {
     const wrapper = mountPanel('by-deploy-profile')

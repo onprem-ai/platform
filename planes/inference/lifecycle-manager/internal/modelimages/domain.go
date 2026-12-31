@@ -123,6 +123,9 @@ type Spec struct {
 	ImageReference string
 	ExpectedDigest string
 	Retention      string
+	// Paused: an operator paused the image's pull; it does not run until
+	// this is false again.
+	Paused bool
 }
 
 // TagOnly reports whether the control plane names the image by its tag

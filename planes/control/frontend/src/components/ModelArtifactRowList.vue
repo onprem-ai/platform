@@ -12,6 +12,8 @@
         :pending-action="pendingActionByRowKey[row.key] ?? null"
         :visible-error-message="visibleErrorMessage(row)"
         @retry="emit('action', row, 'retry')"
+        @pause="emit('action', row, 'pause')"
+        @resume="emit('action', row, 'resume')"
         @dismiss="emit('action', row, 'dismiss')"
         @cancel="emit('action', row, 'cancel')"
         @remove="emit('action', row, 'remove')"

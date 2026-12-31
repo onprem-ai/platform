@@ -1,12 +1,12 @@
 """What an operator is told about a model artifact's download, decided in one place.
 
-A model weight or a model image arrives with the node's observed phase and the node's
-transfers; this module turns them into the one state the page shows (queued,
-downloading, waiting to retry, verifying, cancelling, removing, failed, waiting for the
-inference node, downloaded), its label, whether it is still an active download, the
+A model weight or a model image arrives with the node's observed phase, the node's
+transfers and whether an operator paused it; this module turns them into the one state
+the page shows (queued, downloading, waiting to retry, verifying, paused, cancelling,
+removing, failed, waiting for the inference node, downloaded), its label, whether it is still an active download, the
 complete error text and whether that error is a leftover the operator may hide, and the
 size worth showing. From those states it derives, across every inference node, whether
-each deploy profile is downloaded, downloading, or failed there -- the verdict the Models
+each deploy profile is downloaded, downloading, paused, or failed there -- the verdict the Models
 page and the download dialog show.
 """
 
@@ -30,6 +30,11 @@ TRANSFER_PHASE_COMPLETED = "TRANSFER_PHASE_COMPLETED"
 TRANSFER_PHASE_CANCEL_REQUESTED = "TRANSFER_PHASE_CANCEL_REQUESTED"
 TRANSFER_PHASE_CANCELLED = "TRANSFER_PHASE_CANCELLED"
 TRANSFER_PHASE_FAILED = "TRANSFER_PHASE_FAILED"
+TRANSFER_PHASE_PAUSED = "TRANSFER_PHASE_PAUSED"
+
+#: The label of a download an operator paused that the inference node has not stopped
+#: yet: it has not applied the pause (disconnected, or a release before the pause).
+PAUSING_LABEL = "Pausing"
 
 #: The node reports a retry backoff as a DOWNLOADING transfer whose status message
 #: starts with this (the lifecycle manager's own wording).
@@ -44,6 +49,7 @@ ModelArtifactDisplayKind = Literal[
     "downloading",
     "retry_wait",
     "verifying",
+    "paused",
     "cancelling",
     "removing",
     "failed",
@@ -63,6 +69,7 @@ _LABELS: dict[str, str] = {
     "downloading": "Downloading",
     "retry_wait": "Waiting to retry",
     "verifying": "Verifying",
+    "paused": "Paused",
     "cancelling": "Cancelling",
     "removing": "Removing",
     "failed": "Failed",
@@ -128,15 +135,26 @@ def _is_settled(phase: str) -> bool:
     return phase in (TRANSFER_PHASE_COMPLETED, TRANSFER_PHASE_CANCELLED)
 
 
-def _kind(phase: str | None, transfer: ArtifactTransferFacts | None) -> ModelArtifactDisplayKind:
+def _kind(
+    phase: str | None, transfer: ArtifactTransferFacts | None, paused: bool
+) -> ModelArtifactDisplayKind:
     if phase == RESOURCE_PHASE_FAILED or (
         transfer is not None and transfer.phase == TRANSFER_PHASE_FAILED
     ):
         return "failed"
     if phase == RESOURCE_PHASE_REMOVING:
         return "removing"
+    # An operator's pause holds whatever is not downloaded yet; a download that finished
+    # before the node stopped it is downloaded.
+    if paused and not (
+        phase == RESOURCE_PHASE_READY
+        and (transfer is None or _is_settled(transfer.phase))
+    ):
+        return "paused"
     if transfer is not None and not _is_settled(transfer.phase):
-        if transfer.phase == TRANSFER_PHASE_QUEUED:
+        # A paused transfer the control plane no longer pauses: resumed, and the node
+        # has not applied it yet.
+        if transfer.phase in (TRANSFER_PHASE_QUEUED, TRANSFER_PHASE_PAUSED):
             return "queued"
         if transfer.phase == TRANSFER_PHASE_VERIFYING:
             return "verifying"
@@ -162,14 +180,22 @@ def describe_model_artifact(
     artifact_error_message: str | None,
     transfer: ArtifactTransferFacts | None,
     artifact_error_report_id: str | None = None,
+    paused: bool = False,
 ) -> ModelArtifactDisplayState:
-    """The display state of one artifact from its phase and its latest transfer.
+    """The display state of one artifact from its phase, its latest transfer, and
+    whether an operator paused its download (``paused``, the control plane's request).
+
+    A paused download is "Paused" once the node reports its transfer paused, and
+    "Pausing" until then.
 
     The error and its report id come from the same source: the latest transfer's
     error when it carries one, else the artifact's own, so the id shown always names
     the report of exactly the error shown beside it.
     """
-    kind = _kind(phase, transfer)
+    kind = _kind(phase, transfer, paused)
+    label = _LABELS[kind]
+    if kind == "paused" and (transfer is None or transfer.phase != TRANSFER_PHASE_PAUSED):
+        label = PAUSING_LABEL
     if transfer is not None and transfer.error_message:
         error_message: str | None = transfer.error_message
         error_report_id = transfer.error_report_id
@@ -184,7 +210,7 @@ def describe_model_artifact(
     in_flight = transfer if transfer is not None and not _is_settled(transfer.phase) and kind != "failed" else None
     return ModelArtifactDisplayState(
         kind=kind,
-        label=_LABELS[kind],
+        label=label,
         active=kind != "downloaded",
         latest_transfer_id=transfer.transfer_id if transfer is not None else None,
         error_message=error_message,
@@ -243,6 +269,9 @@ class DeployProfileDownloadStatus(BaseModel):
     deploy_profile_path: str
     # Nodes still acquiring any of its artifacts.
     downloading_on: list[InferenceNodeReference]
+    # Nodes where an operator paused one of its downloads, and none failed: nothing
+    # arrives there until it is resumed.
+    paused_on: list[InferenceNodeReference]
     # Nodes where every weight and image the profile lists in its catalog is
     # downloaded.
     downloaded_on: list[InferenceNodeReference]
@@ -272,6 +301,7 @@ def deploy_profile_download_statuses(
     """Judge every deploy profile on every node that holds any of its artifacts.
 
     - failed, when any of its artifacts failed there;
+    - paused, when an operator paused any of its downloads there;
     - downloading, when any of them is not yet downloaded (queued, in progress, not
       reported yet);
     - downloaded, only when every weight and every image the catalog lists for the
@@ -289,6 +319,7 @@ def deploy_profile_download_statuses(
                 model_catalog_id=profile[0],
                 deploy_profile_path=profile[1],
                 downloading_on=[],
+                paused_on=[],
                 downloaded_on=[],
                 failed_on=[],
             ),
@@ -315,6 +346,10 @@ def deploy_profile_download_statuses(
                 InferenceNodeDownloadFailure(
                     inference_node_id=node_id, display_name=node_name, message=message
                 )
+            )
+        elif any(state.kind == "paused" for _, _, state in artifacts):
+            status_of(profile).paused_on.append(
+                InferenceNodeReference(inference_node_id=node_id, display_name=node_name)
             )
         elif any(state.kind != "downloaded" for _, _, state in artifacts):
             status_of(profile).downloading_on.append(

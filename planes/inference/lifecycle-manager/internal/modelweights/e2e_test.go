@@ -148,6 +148,14 @@ func (a *realQueueAdapter) Dismiss(_ context.Context, jobID string) error {
 	return a.store.Dismiss(jobID)
 }
 
+func (a *realQueueAdapter) SetPaused(_ context.Context, jobID string, paused bool) (Job, error) {
+	job, err := a.store.SetPaused(jobID, paused)
+	if err != nil {
+		return Job{}, err
+	}
+	return jobToJob(job), nil
+}
+
 func (a *realQueueAdapter) AttachErrorReport(_ context.Context, jobID, errorReportID string) (bool, error) {
 	return a.store.AttachErrorReport(jobID, errorReportID)
 }

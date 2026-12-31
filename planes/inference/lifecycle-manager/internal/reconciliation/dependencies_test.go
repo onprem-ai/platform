@@ -514,3 +514,28 @@ func desiredTestImage() *platformv1.ModelImageSpec {
 		Retention:      platformv1.RetentionPolicy_RETENTION_POLICY_RETAIN,
 	}
 }
+
+// A dependency an operator paused says so in the replica's wait line, with
+// the next step; an error it carries is said first.
+func TestAPausedDependencyNamesTheResumeInTheWaitLine(t *testing.T) {
+	readiness := ArtifactReadinessFromObservations(
+		[]ObservedModelWeightDirectory{{
+			ResourceID: "org--paused", Provider: "onprem-ai", DirectoryName: "org--paused",
+			Phase: "RESOURCE_PHASE_PENDING", Paused: true,
+		}},
+		[]ObservedModelImage{{ResourceID: "vllm/vllm-openai:v1", Phase: "RESOURCE_PHASE_PENDING", Paused: true}},
+	)
+	if got := readiness.ModelWeightMessages["onprem-ai/org--paused"]; got != PausedDependencyMessage {
+		t.Fatalf("weight message = %q, want %q", got, PausedDependencyMessage)
+	}
+	if got := readiness.ModelImageMessages["vllm/vllm-openai:v1"]; got != PausedDependencyMessage {
+		t.Fatalf("image message = %q, want %q", got, PausedDependencyMessage)
+	}
+	failed := ArtifactReadinessFromObservations([]ObservedModelWeightDirectory{{
+		ResourceID: "org--paused", Provider: "onprem-ai", DirectoryName: "org--paused",
+		Phase: "RESOURCE_PHASE_FAILED", Paused: true, Error: &ResourceErrorDetail{Message: "the disk is full"},
+	}}, nil)
+	if got := failed.ModelWeightMessages["onprem-ai/org--paused"]; got != "the disk is full" {
+		t.Fatalf("message of a paused download that failed = %q, want its error", got)
+	}
+}

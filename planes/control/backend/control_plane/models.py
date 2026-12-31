@@ -1282,6 +1282,9 @@ class DesiredInferenceNodeCachedFileSetRow(Base):
     retention_policy: Mapped[str] = mapped_column(String(64))
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     requested_by_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    # When an operator paused the download; NULL while it is not paused. The node stops a
+    # paused download, keeps what it downloaded and starts it again once this is NULL.
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class DesiredInferenceNodeModelImageRow(Base):
@@ -1304,6 +1307,9 @@ class DesiredInferenceNodeModelImageRow(Base):
     retention_policy: Mapped[str] = mapped_column(String(64))
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     requested_by_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    # When an operator paused the download; NULL while it is not paused. The node stops a
+    # paused download, keeps what it downloaded and starts it again once this is NULL.
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class DesiredInferenceNodeCachedFileSetProfileRequestRow(Base):

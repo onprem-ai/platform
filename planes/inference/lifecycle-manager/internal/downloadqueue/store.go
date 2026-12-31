@@ -2,7 +2,9 @@
 // WAL queue with expiring leases and fencing tokens, carrying the external
 // opai-models library's SQLiteQueueStore schema byte-for-byte — the same
 // four tables, the same column names, the same state strings and guards — so
-// a .downloads.sqlite a previous run wrote is adopted, not discarded.
+// a .downloads.sqlite a previous run wrote is adopted, not discarded. One
+// column is its own: download_jobs.paused (an operator's pause), added in
+// place to a database written before it.
 package downloadqueue
 
 import (
@@ -119,6 +121,11 @@ type DownloadJob struct {
 	// retries, so a streak names one report; cleared when the failure ends
 	// or is replaced (progress, a finish, an operator's retry, a revival).
 	ErrorReportID *string
+	// Paused: an operator paused the download. No worker claims it, a
+	// worker running it stops and returns it to queued, and its files and
+	// completed chunks stay; clearing it lets the next claim continue from
+	// them.
+	Paused bool
 }
 
 // DownloadFile is one persisted snapshot file row.
@@ -212,7 +219,8 @@ CREATE TABLE IF NOT EXISTS download_jobs (
   revision TEXT,
   has_selection INTEGER NOT NULL CHECK(has_selection IN (0,1)),
   files TEXT NOT NULL DEFAULT '',
-  error_report_id TEXT
+  error_report_id TEXT,
+  paused INTEGER NOT NULL DEFAULT 0 CHECK(paused IN (0,1))
 );
 CREATE TABLE IF NOT EXISTS download_files (
   id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES download_jobs(id) ON DELETE CASCADE,
@@ -303,6 +311,11 @@ func Open(databasePath string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("could not create the model downloads database's tables at %s: %w", databasePath, err)
 	}
+	if err := addPausedColumn(db); err != nil {
+		// Nothing actionable remains: the column error is already returned.
+		_ = db.Close()
+		return nil, fmt.Errorf("could not add the paused column to the model downloads database at %s: %w", databasePath, err)
+	}
 	if err := os.Chmod(databasePath, 0o600); err != nil {
 		// Nothing actionable remains: the open error is already returned.
 		_ = db.Close()
@@ -360,6 +373,21 @@ func discardOutdatedDatabase(databasePath string) error {
 		}
 	}
 	return nil
+}
+
+// addPausedColumn adds download_jobs.paused to a database an earlier
+// release wrote, keeping its jobs: their partial files continue to count.
+func addPausedColumn(db *sql.DB) error {
+	present, err := downloadJobColumns(db)
+	if err != nil {
+		return err
+	}
+	if present["paused"] {
+		return nil
+	}
+	_, err = db.ExecContext(context.Background(),
+		"ALTER TABLE download_jobs ADD COLUMN paused INTEGER NOT NULL DEFAULT 0 CHECK(paused IN (0,1))")
+	return err
 }
 
 // downloadJobColumns reads the names of the download_jobs table's columns.
@@ -487,7 +515,7 @@ const jobSelect = `SELECT id, repository, destination, state, completed_bytes,
 	consecutive_failures, next_retry_at, last_progress_at, snapshot_sha256,
 	error_code, error_message, created_at, updated_at, started_at, completed_at,
 	worker_id, claim_token, lease_expires_at, heartbeat_at, provider,
-	revision, has_selection, files, error_report_id FROM download_jobs`
+	revision, has_selection, files, error_report_id, paused FROM download_jobs`
 
 // rowScanner is what scanJob reads one job from: a single row or one row of
 // a listing.
@@ -509,7 +537,7 @@ func scanJob(row rowScanner) (DownloadJob, error) {
 		&job.SnapshotSHA256, &job.ErrorCode, &job.ErrorMessage, &job.CreatedAt,
 		&job.UpdatedAt, &job.StartedAt, &job.CompletedAt, &job.WorkerID,
 		&job.ClaimToken, &job.LeaseExpiresAt, &job.HeartbeatAt, &job.Source.Provider,
-		&revision, &hasSelection, &files, &job.ErrorReportID,
+		&revision, &hasSelection, &files, &job.ErrorReportID, &job.Paused,
 	)
 	if err != nil {
 		return job, err
@@ -641,9 +669,9 @@ func (s *Store) Claim(workerID string, leaseSeconds int) (DownloadJob, string, e
 	var jobID string
 	leaseExpiry := timestampAfter(float64(leaseSeconds))
 	err := s.db.QueryRowContext(context.Background(),
-		`SELECT id FROM download_jobs WHERE
+		`SELECT id FROM download_jobs WHERE paused = 0 AND (
 		state='queued' OR (state='retry_wait' AND next_retry_at <= ?)
-		OR (state IN ('snapshotting','downloading','verifying') AND lease_expires_at < ?)
+		OR (state IN ('snapshotting','downloading','verifying') AND lease_expires_at < ?))
 		ORDER BY created_at, id LIMIT 1`, now, now,
 	).Scan(&jobID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1160,6 +1188,66 @@ func (s *Store) RequestCancel(jobID string) (DownloadJob, error) {
 		return DownloadJob{}, fmt.Errorf("could not request the cancel: %w", err)
 	}
 	return s.getLocked(jobID)
+}
+
+// SetPaused pauses or resumes one job. A paused job is never claimed; the
+// worker running it sees the flag at its next cancellation check
+// (PauseRequested) and returns it to queued with its files and chunks. A
+// resumed job is claimable again: one that waited out a retry backoff when
+// it was paused starts at once with a new streak, as an operator's retry
+// does, so the time it spent paused never counts as a stalled download. A
+// terminal job is left as it is: nothing of it runs to pause.
+func (s *Store) SetPaused(jobID string, paused bool) (DownloadJob, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	job, err := s.getLocked(jobID)
+	if err != nil {
+		return DownloadJob{}, err
+	}
+	if isTerminal(job.State) || job.Paused == paused {
+		return job, nil
+	}
+	now := timestamp()
+	if paused {
+		_, err = s.db.ExecContext(context.Background(),
+			`UPDATE download_jobs SET paused=1, bytes_per_second=NULL, updated_at=? WHERE id=?`,
+			now, jobID,
+		)
+	} else {
+		_, err = s.db.ExecContext(context.Background(),
+			`UPDATE download_jobs SET paused=0, updated_at=?,
+			state = CASE WHEN state='retry_wait' THEN 'queued' ELSE state END,
+			consecutive_failures = CASE WHEN state='retry_wait' THEN 0 ELSE consecutive_failures END,
+			next_retry_at = CASE WHEN state='retry_wait' THEN NULL ELSE next_retry_at END,
+			error_code = CASE WHEN state='retry_wait' THEN NULL ELSE error_code END,
+			error_message = CASE WHEN state='retry_wait' THEN NULL ELSE error_message END,
+			error_report_id = CASE WHEN state='retry_wait' THEN NULL ELSE error_report_id END
+			WHERE id=?`,
+			now, jobID,
+		)
+	}
+	if err != nil {
+		return DownloadJob{}, fmt.Errorf("could not set the pause of download job %s: %w", jobID, err)
+	}
+	return s.getLocked(jobID)
+}
+
+// PauseRequested is the worker's cooperative pause check: true while the
+// job is paused, and for a job that no longer exists (nothing to run).
+func (s *Store) PauseRequested(jobID string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var paused bool
+	err := s.db.QueryRowContext(context.Background(),
+		"SELECT paused FROM download_jobs WHERE id = ?", jobID,
+	).Scan(&paused)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("could not read the pause of download job %s: %w", jobID, err)
+	}
+	return paused, nil
 }
 
 // Retry revives a failed job.

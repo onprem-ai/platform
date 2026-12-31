@@ -35,6 +35,8 @@ type fakeQueue struct {
 	cancelCalls      []string
 	dismissCalls     []string
 	attachCalls      []string
+	// pauseCalls records every SetPaused as "jobID:true" or "jobID:false".
+	pauseCalls []string
 }
 
 func (q *fakeQueue) Enqueue(_ context.Context, source JobSource, destination string) (Job, error) {
@@ -123,6 +125,23 @@ func (q *fakeQueue) Retry(_ context.Context, jobID string) (Job, error) {
 	for i, job := range q.jobs {
 		if job.ID == jobID {
 			q.jobs[i].State = "queued"
+			return q.jobs[i], nil
+		}
+	}
+	return Job{}, &downloadqueue.JobNotFoundError{JobID: jobID}
+}
+
+// SetPaused mirrors the durable store's SetPaused: a terminal job is left
+// as it is.
+func (q *fakeQueue) SetPaused(_ context.Context, jobID string, paused bool) (Job, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.pauseCalls = append(q.pauseCalls, fmt.Sprintf("%s:%v", jobID, paused))
+	for i, job := range q.jobs {
+		if job.ID == jobID {
+			if !isTerminalJobState(job.State) {
+				q.jobs[i].Paused = paused
+			}
 			return q.jobs[i], nil
 		}
 	}

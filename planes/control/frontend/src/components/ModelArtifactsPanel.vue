@@ -284,6 +284,10 @@ import {
   removeCachedFileSet,
   retryModelImage,
   retryCachedFileSet,
+  pauseCachedFileSet,
+  pauseModelImage,
+  resumeCachedFileSet,
+  resumeModelImage,
   type CachedFileSetCommandTarget,
 } from '@/utils/inferenceNodeApiCommands'
 import { toast } from 'vue-sonner'
@@ -474,6 +478,7 @@ const unlinkedGroup = computed<ModelArtifactRowGroup>(() => {
 
 function onRowAction(row: ModelArtifactRow, action: ModelArtifactRowEvent): void {
   if (action === 'retry') void retryDownload(row)
+  else if (action === 'pause' || action === 'resume') void setDownloadPaused(row, action)
   else if (action === 'cancel' || action === 'dismiss') void removeModelArtifact(row, action)
   else if (action === 'remove') openRemoveDialog(row)
   else if (action === 'details') openDetailsDialog(row)
@@ -641,6 +646,28 @@ async function retryDownload(row: ModelArtifactRow): Promise<void> {
   } finally {
     // A retry keeps the same id, so the snapshot cannot tell us when to
     // re-enable; release the button as soon as the request settles.
+    clearActionPending(row)
+  }
+}
+
+/** Pause or resume one download. The node stops a paused one and keeps what it has; a
+ * resumed one continues from there. */
+async function setDownloadPaused(row: ModelArtifactRow, action: 'pause' | 'resume'): Promise<void> {
+  markActionPending(row, action)
+  try {
+    if (row.kind === 'model_image') {
+      const target = { inference_node_id: props.inferenceNodeId, model_image_id: row.image!.model_image_id }
+      await (action === 'pause' ? pauseModelImage(target) : resumeModelImage(target))
+    } else {
+      const target = cachedFileSetTarget(row)
+      await (action === 'pause' ? pauseCachedFileSet(target) : resumeCachedFileSet(target))
+    }
+    toast.success(`${action === 'pause' ? 'Paused' : 'Resumed'} the download of ${row.displayId} on ${inferenceNodeDisplayName.value}`)
+  } catch (err: unknown) {
+    showActionError(`${action === 'pause' ? 'Pause' : 'Resume'} download failed for ${row.displayId}`, err)
+  } finally {
+    // The row keeps its id, so the snapshot cannot tell us when to re-enable;
+    // release the button as soon as the request settles.
     clearActionPending(row)
   }
 }

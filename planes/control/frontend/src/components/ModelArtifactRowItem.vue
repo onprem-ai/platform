@@ -149,6 +149,36 @@
         </Tooltip>
       </div>
       <template v-if="row.state.active">
+        <!-- A download that is not finished can be paused, to give another one the
+             node's bandwidth; a paused one is resumed from what the node kept. -->
+        <Button
+          v-if="PAUSABLE_KINDS.includes(row.state.kind)"
+          variant="ghost"
+          size="icon-sm"
+          class="size-6 flex-shrink-0"
+          :title="downloadControlUnavailableReason ?? 'Pause download'"
+          aria-label="Pause download"
+          data-testid="model-artifact-pause"
+          :disabled="pendingAction !== null || downloadControlUnavailableReason !== null"
+          @click="emit('pause')"
+        >
+          <RefreshCw v-if="pendingAction === 'pause'" class="h-4 w-4 animate-spin" />
+          <Pause v-else class="h-4 w-4" />
+        </Button>
+        <Button
+          v-if="row.state.kind === 'paused'"
+          variant="ghost"
+          size="icon-sm"
+          class="size-6 flex-shrink-0"
+          :title="downloadControlUnavailableReason ?? 'Resume download'"
+          aria-label="Resume download"
+          data-testid="model-artifact-resume"
+          :disabled="pendingAction !== null || downloadControlUnavailableReason !== null"
+          @click="emit('resume')"
+        >
+          <RefreshCw v-if="pendingAction === 'resume'" class="h-4 w-4 animate-spin" />
+          <Play v-else class="h-4 w-4" />
+        </Button>
         <!-- A failed row and a waiting one both offer the retry: a failed
              download starts again from its terminal state, and a waiting one's
              backoff is skipped so the next attempt starts now (the operator
@@ -308,7 +338,7 @@
 import { computed } from 'vue'
 import { formatDistanceToNow } from 'date-fns'
 import { DialogClose } from 'reka-ui'
-import { Box, ClipboardList, FileJson, Folder, Info, MoreHorizontal, RefreshCw, RotateCw, Trash2, X } from 'lucide-vue-next'
+import { Box, ClipboardList, FileJson, Folder, Info, MoreHorizontal, Pause, Play, RefreshCw, RotateCw, Trash2, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -332,8 +362,13 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (event: 'retry' | 'dismiss' | 'cancel' | 'remove' | 'details' | 'dismiss-error'): void
+  (event: 'retry' | 'pause' | 'resume' | 'dismiss' | 'cancel' | 'remove' | 'details' | 'dismiss-error'): void
 }>()
+
+/** The states of a download that is not finished and can be paused. */
+const PAUSABLE_KINDS: ModelArtifactRow['state']['kind'][] = [
+  'queued', 'downloading', 'retry_wait', 'verifying', 'waiting_for_inference_node',
+]
 
 /** A related profile as the operator reads it: its name with the subtitle
  * that tells apart profiles sharing a name ("Qwen3.8 27B (NVFP4 · MTP)"). */
@@ -379,7 +414,7 @@ const deleteBlockedReason = computed<string | null>(() => {
   return props.row.usage.removal_blocked_reason
 })
 
-/** Why the row's download controls (retry, dismiss, cancel) are unavailable: every
+/** Why the row's download controls (pause, resume, retry, dismiss, cancel) are unavailable: every
  * cached file set, model weights and benchmark files alike, offers them. */
 const downloadControlUnavailableReason = computed<string | null>(() => null)
 

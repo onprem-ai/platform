@@ -84,6 +84,7 @@ const PILL_CLASS_BY_KIND: Record<ModelArtifactDisplayState['kind'], string> = {
   downloading: PILL_PRIMARY,
   retry_wait: PILL_AMBER,
   verifying: PILL_PRIMARY,
+  paused: PILL_AMBER,
   cancelling: PILL_NEUTRAL,
   removing: PILL_NEUTRAL,
   failed: PILL_DESTRUCTIVE,

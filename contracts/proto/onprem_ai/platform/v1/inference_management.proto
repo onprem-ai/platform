@@ -725,6 +725,13 @@ message CachedFileSetSpec {
   // names it: RETAIN never, REMOVE_WHEN_UNUSED then.
   RetentionPolicy retention = 3;
   CachedFileSetSource source = 4;
+  // True: an operator paused the download. The node stops a running download of the
+  // set at once, keeps every byte it downloaded (its completed chunks), starts none
+  // while it stays true, and reports the set's transfer as TRANSFER_PHASE_PAUSED; a
+  // paused download takes no download slot. False: the download runs, a paused one
+  // continuing from the bytes it kept. A set the node holds complete is not affected.
+  // A node of a release before this field ignores it and downloads the set.
+  bool paused = 5;
 }
 
 // Where to download one cached file set from. Exactly one provider.
@@ -767,6 +774,13 @@ message ModelImageSpec {
   string image_reference = 2;
   string expected_digest = 3;
   RetentionPolicy retention = 4;
+  // True: an operator paused the image's download. The node stops a running pull at
+  // once (the container runtime keeps the layers it finished), starts none while it
+  // stays true, and reports the image's transfer as TRANSFER_PHASE_PAUSED; a paused
+  // pull takes no pull slot. False: the pull runs, a paused one continuing from the
+  // layers kept. An image the node holds is not affected. A node of a release before
+  // this field ignores it and pulls the image.
+  bool paused = 5;
 }
 
 enum RetentionPolicy {
@@ -1680,6 +1694,9 @@ enum TransferPhase {
   TRANSFER_PHASE_CANCEL_REQUESTED = 5;
   TRANSFER_PHASE_CANCELLED = 6;
   TRANSFER_PHASE_FAILED = 7;
+  // An operator paused the download (CachedFileSetSpec.paused, ModelImageSpec.paused):
+  // it does not run and keeps what it downloaded; completed_bytes says how much.
+  TRANSFER_PHASE_PAUSED = 8;
 }
 
 enum GpuHealth {

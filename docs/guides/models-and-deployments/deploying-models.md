@@ -166,6 +166,16 @@ Undeploying a model keeps its downloads on the node until you remove them, so de
 
 **Delete** is disabled while a download runs (cancel it with the X on its row) and while a deployed model uses the download; the info icon names the model to undeploy first.
 
+### Pausing a download
+
+A node downloads a few things at a time. To make one download go first, pause the others with the pause button on their rows, and resume them with the play button when it is done.
+
+- A paused download stops at once. The node keeps what it downloaded (the files and parts of files of model weights, the finished layers of a container image) and continues from there when you resume it.
+- While the node stops it, the row shows **Pausing**; then **Paused**, with the bytes it kept. The next waiting download starts in its place.
+- A replica that needs a paused download waits under **Downloading** and says that the download is paused; it does not fail. The **Models** page shows **Download paused** for the model.
+- A pause stays when the node restarts, until you resume it. A finished download cannot be paused, and a paused one is resumed, not retried.
+- Maintenance pauses every download of a server on its own; that pause ends with the maintenance. A download you paused stays paused after the maintenance ends.
+
 ## GPU memory: used, allocated, total
 
 Every replica **allocates** GPU memory on each of its GPUs when it is deployed: the amount the model's deploy profile states. The allocation is a promise, kept for as long as the replica exists, including while it is stopped or still downloading. The model's engine is started with a matching memory limit, so it takes what it allocated.

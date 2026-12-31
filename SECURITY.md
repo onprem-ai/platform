@@ -195,6 +195,9 @@ person merges. The three Python images remove the base image's own pip, which
 nothing in them runs. `test_python_base_images.py` keeps the three on one base
 digest and every package free of an exact version.
 
+The OCR load generator's image is Debian, because Chromium runs in it. Its build upgrades
+the base image's packages the same way (`apt-get upgrade`).
+
 The images a release publishes are scanned before the release is assembled
 (Trivy, in the publish workflow, `release/scan-image.sh`), and the scan and the
 7-day rule agree on one clock. A HIGH finding fails the release once its fixed

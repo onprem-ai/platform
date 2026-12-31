@@ -12,6 +12,8 @@ package reconciliation
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -480,5 +482,53 @@ func TestDeploymentConsoleLogFollowerExitsWhenTheStreamFinishes(t *testing.T) {
 	outcome, terminal := send.terminalOutcome()
 	if !terminal || outcome != platformv1.ConsoleLogStreamOutcome_CONSOLE_LOG_STREAM_OUTCOME_SUCCEEDED {
 		t.Fatalf("the stream's terminal outcome is (%v, %v), want SUCCEEDED", outcome, terminal)
+	}
+}
+
+// TestTheConsoleLogSweepRemovesOldRunLogsOfEveryReplica: the count bound
+// only ever reaches the replica that starts a run, so the age bound is what
+// removes the run logs of a replica that is gone.
+func TestTheConsoleLogSweepRemovesOldRunLogsOfEveryReplica(t *testing.T) {
+	directory := t.TempDir()
+	reconciler := &ReplicaReconciler{consoleLogDirectory: directory, logger: slog.New(slog.DiscardHandler)}
+	write := func(name string, age time.Duration) string {
+		path := filepath.Join(directory, name)
+		if err := os.WriteFile(path, []byte("line\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		modified := time.Now().Add(-age)
+		if err := os.Chtimes(path, modified, modified); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	goneOld := write("gone-replica-1.log", consoleLogRetentionAge+time.Hour)
+	goneRecent := write("gone-replica-2.log", consoleLogRetentionAge-time.Hour)
+	notARunLog := write("gone-replica-3.txt", consoleLogRetentionAge+time.Hour)
+	var running []string
+	for run := range consoleLogRetentionCount {
+		running = append(running, write(fmt.Sprintf("running-%02d.log", run), time.Duration(consoleLogRetentionCount-run)*time.Minute))
+	}
+
+	reconciler.sweepConsoleLogFiles("running", filepath.Join(directory, "running-new.log"))
+
+	exists := func(path string) bool {
+		_, err := os.Stat(path)
+		return err == nil
+	}
+	if exists(goneOld) {
+		t.Fatalf("%s is older than %s and stayed", goneOld, consoleLogRetentionAge)
+	}
+	if !exists(goneRecent) || !exists(notARunLog) {
+		t.Fatalf("the sweep removed a recent run log or a file that is not a run log")
+	}
+	// The new run makes the replica's count one too many: its oldest run goes.
+	if exists(running[0]) {
+		t.Fatalf("the oldest of %d run logs stayed", consoleLogRetentionCount)
+	}
+	for _, path := range running[1:] {
+		if !exists(path) {
+			t.Fatalf("%s is one of the newest runs and was removed", path)
+		}
 	}
 }

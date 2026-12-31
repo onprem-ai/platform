@@ -83,6 +83,7 @@ from control_plane.gpu_memory_allocation import gib_words
 from control_plane.software_updates.compatibility import release_of_build
 from control_plane.software_updates.release_version import ReleaseVersion
 from control_plane.image_registry_sizes import image_download_bytes, image_registry_client_of
+from control_plane.outbound_http import AsyncHttpClient
 from control_plane.models import (
     DesiredInferenceNodeModelImageRequestRow,
     DesiredInferenceNodeModelImageRow,
@@ -131,6 +132,9 @@ class StorageInventoryEntry(BaseModel):
     available_bytes: int
     writable: bool
     error: ErrorDetailView | None
+    #: The filesystem's device, as the node's filesystems name it; None when the node did
+    #: not trace it (a release before it, or a failed trace).
+    device: str | None = None
 
 
 class ModelWeightStatus(BaseModel):
@@ -152,6 +156,10 @@ class ModelWeightStatus(BaseModel):
     unshared_size_bytes: int | None
     error: ErrorDetailView | None
     observed_at: datetime | None
+    # When a replica that mounted it was last released on the node, as the node
+    # reports it. None: none has been since the node records it, or the node is of an
+    # earlier release. A replica using it now is in ``usage``.
+    last_used_at: datetime | None
     # How people see the weight: the organization that publishes it, a short title for
     # lists, and the facts its model weights cache key encodes (repository, commit, file
     # selection, the key itself) for a details view.
@@ -187,6 +195,10 @@ class ModelImageStatus(BaseModel):
     size_bytes: int | None
     error: ErrorDetailView | None
     observed_at: datetime | None
+    # When a replica that ran it was last released on the node, as the node reports
+    # it. None: none has been since the node records it, or the node is of an earlier
+    # release. A replica using it now is in ``usage``.
+    last_used_at: datetime | None
     # The deploy profiles and inference services this image belongs to, and whether it
     # can be removed now.
     usage: ArtifactUsage
@@ -780,6 +792,7 @@ async def _load_inventories(
                 unshared_size_bytes=directory.unshared_size_bytes if directory is not None else None,
                 error=weight_error,
                 observed_at=directory.observed_at if directory is not None else None,
+                last_used_at=directory.last_used_at if directory is not None else None,
                 display=display,
                 usage=grouping.weight_usage_by_key[model_weight_inventory_key(*desired_key)],
                 transfer_ids=[transfer.transfer_id for transfer in weight_transfers],
@@ -823,6 +836,7 @@ async def _load_inventories(
                 size_bytes=image_size,
                 error=image_error,
                 observed_at=observed.observed_at if observed is not None else None,
+                last_used_at=observed.last_used_at if observed is not None else None,
                 usage=grouping.image_usage_by_id[desired_image.model_image_id],
                 transfer_ids=[transfer.transfer_id for transfer in image_transfers],
                 paused_at=desired_image.paused_at,
@@ -1185,8 +1199,8 @@ MODEL_WEIGHTS_STORAGE_KIND = pb.StorageKind.Name(pb.STORAGE_KIND_MODEL_WEIGHTS)
 MODEL_IMAGES_STORAGE_KIND = pb.StorageKind.Name(pb.STORAGE_KIND_MODEL_REGISTRY)
 
 
-class _NodeStorageFacts(BaseModel):
-    """What the space check reads from the node's row, read before any registry call."""
+class NodeStorageFacts(BaseModel):
+    """What a space check reads from the node's row, read before any registry call."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -1200,24 +1214,36 @@ class _NodeStorageFacts(BaseModel):
     architecture: str | None
 
 
-def _reported_storage(inference_node: InferenceNodeRow, kind: str) -> dict | None:
+def _reported_storage(storage_inventory: list[dict] | None, kind: str) -> dict | None:
     return next(
         (
             entry
-            for entry in inference_node.storage_inventory or []
+            for entry in storage_inventory or []
             if entry.get("kind") == kind and entry.get("error") is None
         ),
         None,
     )
 
 
-def _node_storage_facts(inference_node: InferenceNodeRow) -> _NodeStorageFacts:
-    weights = _reported_storage(inference_node, MODEL_WEIGHTS_STORAGE_KIND)
-    images = _reported_storage(inference_node, MODEL_IMAGES_STORAGE_KIND)
-    operating_system = (inference_node.hardware_inventory or {}).get("operating_system") or {}
+def node_storage_facts(inference_node: InferenceNodeRow) -> NodeStorageFacts:
+    """The free space and the architecture ``inference_node`` last reported."""
+    return storage_facts_of(
+        inference_node.display_name,
+        inference_node.storage_inventory,
+        inference_node.hardware_inventory,
+    )
+
+
+def storage_facts_of(
+    display_name: str, storage_inventory: list[dict] | None, hardware_inventory: dict | None
+) -> NodeStorageFacts:
+    """``node_storage_facts`` from the node row's columns, for a read that selects only them."""
+    weights = _reported_storage(storage_inventory, MODEL_WEIGHTS_STORAGE_KIND)
+    images = _reported_storage(storage_inventory, MODEL_IMAGES_STORAGE_KIND)
+    operating_system = (hardware_inventory or {}).get("operating_system") or {}
     architecture = operating_system.get("architecture")
-    return _NodeStorageFacts(
-        display_name=inference_node.display_name,
+    return NodeStorageFacts(
+        display_name=display_name,
         weights_available_bytes=int(weights["available_bytes"]) if weights else None,
         weights_capacity_bytes=int(weights["capacity_bytes"]) if weights else None,
         images_available_bytes=int(images["available_bytes"]) if images else None,
@@ -1226,9 +1252,67 @@ def _node_storage_facts(inference_node: InferenceNodeRow) -> _NodeStorageFacts:
     )
 
 
-def _weights_shortfall(
-    node: _NodeStorageFacts,
-    artifacts: DeployProfileArtifacts,
+class RequestedOnNode(BaseModel):
+    """The model weights and images already desired on one inference node."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    # ``(provider, cache_key)`` of every desired cached file set.
+    weight_keys: set[tuple[str, str]]
+    model_image_ids: set[str]
+
+
+async def requested_on_nodes(
+    database_session: AsyncSession, inference_node_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, RequestedOnNode]:
+    """What each of ``inference_node_ids`` already has desired, read in two queries."""
+    requested = {
+        inference_node_id: RequestedOnNode(weight_keys=set(), model_image_ids=set())
+        for inference_node_id in inference_node_ids
+    }
+    for inference_node_id, provider, cache_key in (
+        await database_session.execute(
+            select(
+                DesiredInferenceNodeCachedFileSetRow.inference_node_id,
+                DesiredInferenceNodeCachedFileSetRow.provider,
+                DesiredInferenceNodeCachedFileSetRow.cache_key,
+            ).where(DesiredInferenceNodeCachedFileSetRow.inference_node_id.in_(inference_node_ids))
+        )
+    ).tuples():
+        requested[inference_node_id].weight_keys.add((provider, cache_key))
+    for inference_node_id, model_image_id in (
+        await database_session.execute(
+            select(
+                DesiredInferenceNodeModelImageRow.inference_node_id,
+                DesiredInferenceNodeModelImageRow.model_image_id,
+            ).where(DesiredInferenceNodeModelImageRow.inference_node_id.in_(inference_node_ids))
+        )
+    ).tuples():
+        requested[inference_node_id].model_image_ids.add(model_image_id)
+    return requested
+
+
+async def image_download_bytes_by_id(
+    registry_client: AsyncHttpClient,
+    images: list[CatalogModelImage],
+    architecture: str | None,
+) -> dict[str, int]:
+    """What each of ``images`` downloads onto a node of ``architecture``, asked from the
+    registries at once; an image whose size its registry cannot say is left out."""
+    sizes = await asyncio.gather(
+        *(image_download_bytes(registry_client, image, architecture) for image in images)
+    )
+    return {
+        image.model_image_id: size
+        for image, size in zip(images, sizes, strict=True)
+        if size is not None
+    }
+
+
+def weights_shortfall(
+    node: NodeStorageFacts,
+    weights_disk_size_bytes: int | None,
+    sources: list[ModelWeightSourceModel],
     already_requested_weight_keys: set[tuple[str, str]],
 ) -> str | None:
     """The sentence saying the weights do not fit; None when they fit or cannot be judged.
@@ -1238,28 +1322,27 @@ def _weights_shortfall(
     an error), and a profile some of whose weights are already requested on the node
     (the size covers all of them together, so the remainder is unknown) are not judged.
     """
-    required_bytes = artifacts.weights_disk_size_bytes
-    if required_bytes is None or not artifacts.sources or node.weights_available_bytes is None:
+    if weights_disk_size_bytes is None or not sources or node.weights_available_bytes is None:
         return None
-    profile_keys = {(source.provider, model_weights_cache_key_for(source)) for source in artifacts.sources}
+    profile_keys = {(source.provider, model_weights_cache_key_for(source)) for source in sources}
     if profile_keys & already_requested_weight_keys:
         return None
-    if required_bytes <= node.weights_available_bytes:
+    if weights_disk_size_bytes <= node.weights_available_bytes:
         return None
     return (
-        f"Its model weights need {gib_words(required_bytes)}, but the storage for model "
-        f"weights has {gib_words(node.weights_available_bytes)} free of "
+        f"Its model weights need {gib_words(weights_disk_size_bytes)}, but the storage for "
+        f"model weights has {gib_words(node.weights_available_bytes)} free of "
         f"{gib_words(node.weights_capacity_bytes or 0)}."
     )
 
 
-def _images_shortfall(
-    node: _NodeStorageFacts, download_bytes_by_image_id: dict[str, int]
+def images_shortfall(
+    node: NodeStorageFacts, download_bytes_by_image_id: dict[str, int]
 ) -> str | None:
     """The sentence saying the images do not fit; None when they fit or cannot be judged.
 
     The sizes are what the images download, a lower bound of the space they take once
-    unpacked, so a refusal says "at least" and only refuses what cannot fit even then.
+    unpacked, so the sentence names only what cannot fit even then.
     """
     if not download_bytes_by_image_id or node.images_available_bytes is None:
         return None
@@ -1287,57 +1370,32 @@ async def require_space_for_model_artifacts(
     downloads, asked from its registry now (``image_registry_sizes``), against the free
     space the node last reported for its images. Each storage is judged on its own. A
     size or a free space that is not known is never a refusal: that part is not judged.
+    A deploy judges the same way and warns instead (``control_plane.inference_services``).
 
     The registry calls run after the request's read transaction has ended, so a slow
     registry holds no database connection; nothing has been written by then.
     """
     inference_node_id = inference_node.inference_node_id
-    node = _node_storage_facts(inference_node)
-    already_requested_weight_keys = {
-        (provider, cache_key)
-        for provider, cache_key in (
-            await database_session.execute(
-                select(
-                    DesiredInferenceNodeCachedFileSetRow.provider,
-                    DesiredInferenceNodeCachedFileSetRow.cache_key,
-                ).where(DesiredInferenceNodeCachedFileSetRow.inference_node_id == inference_node_id)
-            )
-        ).tuples().all()
-    }
-    already_requested_image_ids = set(
-        (
-            await database_session.scalars(
-                select(DesiredInferenceNodeModelImageRow.model_image_id).where(
-                    DesiredInferenceNodeModelImageRow.inference_node_id == inference_node_id
-                )
-            )
-        ).all()
-    )
-    new_images = {
-        image.model_image_id: image
-        for image in artifacts.images
-        if image.model_image_id not in already_requested_image_ids
-    }
+    node = node_storage_facts(inference_node)
+    requested = (await requested_on_nodes(database_session, [inference_node_id]))[
+        inference_node_id
+    ]
+    new_images = [
+        image for image in artifacts.images if image.model_image_id not in requested.model_image_ids
+    ]
     download_bytes_by_image_id: dict[str, int] = {}
     if new_images and node.images_available_bytes is not None:
         await database_session.commit()
-        registry_client = image_registry_client_of(request)
-        sizes = await asyncio.gather(
-            *(
-                image_download_bytes(registry_client, image, node.architecture)
-                for image in new_images.values()
-            )
+        download_bytes_by_image_id = await image_download_bytes_by_id(
+            image_registry_client_of(request), new_images, node.architecture
         )
-        download_bytes_by_image_id = {
-            model_image_id: size
-            for model_image_id, size in zip(new_images, sizes, strict=True)
-            if size is not None
-        }
     shortfalls = [
         sentence
         for sentence in (
-            _weights_shortfall(node, artifacts, already_requested_weight_keys),
-            _images_shortfall(node, download_bytes_by_image_id),
+            weights_shortfall(
+                node, artifacts.weights_disk_size_bytes, artifacts.sources, requested.weight_keys
+            ),
+            images_shortfall(node, download_bytes_by_image_id),
         )
         if sentence is not None
     ]

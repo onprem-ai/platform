@@ -17,7 +17,6 @@ from control_plane.deployment_plans import COMPOSE_PLAN_PATH, deployment_plan_pr
 from control_plane.document_object_store import MemoryDocumentObjectStore
 from control_plane.replica_benchmarks.domain import (
     LATER_WORKLOAD_IDS,
-    WORKLOAD_IDS,
     benchmark_run_from_job,
     default_workloads,
     load_generator_command,
@@ -109,7 +108,6 @@ async def test_chosen_levels_that_cannot_run_are_refused_naming_the_field(
 async def test_the_longer_ladders_are_known_but_never_run_by_default(harness: StartHarness) -> None:  # noqa: F811
     assert LATER_WORKLOAD_IDS == ("max-decode/1.2.0", "mixed-load/1.2.0")
     assert not set(LATER_WORKLOAD_IDS) & set(default_workloads(embedding_model=False))
-    assert default_workloads(embedding_model=False) == list(WORKLOAD_IDS)
     response = await _start(harness, workloads=list(LATER_WORKLOAD_IDS))
     assert response.status_code == 200, response.text
     command = await _job_command_of(harness)

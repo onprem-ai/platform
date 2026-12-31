@@ -5,8 +5,8 @@ A cached file set or a model image an operator paused keeps the time of the paus
 the node, which stops the download and keeps what it has (CachedFileSetSpec.paused,
 ModelImageSpec.paused).
 
-Revision ID: 0143_download_paused_at
-Revises: 0142_lan_url_certificate_name
+Revision ID: 0145_download_paused_at
+Revises: 0144_disk_use
 """
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0143_download_paused_at"
-down_revision = "0142_lan_url_certificate_name"
+revision = "0145_download_paused_at"
+down_revision = "0144_disk_use"
 branch_labels = None
 depends_on = None
 

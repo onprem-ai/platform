@@ -120,6 +120,9 @@ type observedImage struct {
 	SizeBytes      uint64
 	Phase          string // ResourcePhase name (RESOURCE_PHASE_*)
 	Error          *ResourceError
+	// LastUsedAt is when a replica that ran it was last released; nil for
+	// none.
+	LastUsedAt *time.Time
 }
 
 // imageTransferObservation is one pull attempt's LIVE progress, the
@@ -285,6 +288,7 @@ func (r *Reconciler) ObserveDetailed(ctx context.Context) ModelImageObservation 
 	reportedIDs := make(map[string]bool, len(tracked))
 	for _, record := range sortedTracked(tracked) {
 		image := r.trackedImageObservation(ctx, record)
+		image.LastUsedAt = record.LastUsedAt
 		images = append(images, image)
 		results = append(results, resourceResultObservation{
 			ResourceID:   image.ResourceID,

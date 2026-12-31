@@ -261,6 +261,29 @@ def engine_memory_share_of(
     return engine_memory_share(booking, min(total for total in totals if total is not None))
 
 
+def profile_model_images(
+    compose_profile: ComposeProfileDocument, where: str
+) -> list[CatalogModelImage]:
+    """The distinct images the profile's services run, in service order: what a deploy
+    requests on the node. Raises ``DeploymentPlanError`` naming a reference that is not
+    an image.
+
+    Every image is requested on the node: a pinned one by its digest, a tag-only one by
+    its tag, which the node resolves at its first pull and pins. A reference that is not
+    an image refuses the deploy with the reason: skipping it left the image out of the
+    node's desired images, and the node then refused the replica blaming the control
+    plane instead of the image name.
+    """
+    images: dict[str, CatalogModelImage] = {}
+    for service in compose_profile.services.values():
+        try:
+            image = catalog_model_image_from_reference(str(service.image), f"{where} image")
+        except DeployProfileError as error:
+            raise DeploymentPlanError(f"{where} cannot be deployed: {error}") from error
+        images.setdefault(image.model_image_id, image)
+    return list(images.values())
+
+
 def render_deployment_plan(
     loaded: LoadedAiDeployProfile,
     gpu_uuids: tuple[str, ...],
@@ -290,18 +313,7 @@ def render_deployment_plan(
         raise DeploymentPlanError(f"{where} cannot be deployed: {error}") from error
     sources = list(sources_by_role.values())
     directory_by_role = _weight_directories_by_role(sources_by_role, where)
-    images: dict[str, CatalogModelImage] = {}
-    for service in compose_profile.services.values():
-        # Every image is requested on the node: a pinned one by its digest, a tag-only
-        # one by its tag, which the node resolves at its first pull and pins. A
-        # reference that is not an image refuses the deploy with the reason: skipping it
-        # left the image out of the node's desired images, and the node then refused the
-        # replica blaming the control plane instead of the image name.
-        try:
-            image = catalog_model_image_from_reference(str(service.image), f"{where} image")
-        except DeployProfileError as error:
-            raise DeploymentPlanError(f"{where} cannot be deployed: {error}") from error
-        images.setdefault(image.model_image_id, image)
+    images = profile_model_images(compose_profile, where)
     _refuse_a_mount_the_profile_holds(compose_profile, plan_env_files, where)
     share = engine_memory_share_of(document, sorted_gpu_uuids, total_vram_bytes_by_gpu_uuid)
     rendered_compose, share_written = _rendered_compose(
@@ -343,7 +355,7 @@ def render_deployment_plan(
         gpu_uuids=sorted_gpu_uuids,
         model_weight_sources=tuple(sources),
         model_weight_directories=model_weight_directories,
-        model_images=tuple(images.values()),
+        model_images=tuple(images),
         plan_env_files=plan_env_files,
         vram_allocated_bytes=(
             document.hardware.gpu.memory_bytes_per_device

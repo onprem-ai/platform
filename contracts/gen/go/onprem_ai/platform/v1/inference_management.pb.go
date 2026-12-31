@@ -1020,6 +1020,77 @@ func (TransportProtocol) EnumDescriptor() ([]byte, []int) {
 	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{17}
 }
 
+type DiskUseType int32
+
+const (
+	DiskUseType_DISK_USE_TYPE_UNSPECIFIED DiskUseType = 0
+	// Every image in the container engine's store, shared layers counted once; an
+	// engine that does not report its layer total is summed per image, a shared layer
+	// then counted once per image that has it.
+	DiskUseType_DISK_USE_TYPE_CONTAINER_IMAGES DiskUseType = 1
+	// The writable layers of every container of the engine.
+	DiskUseType_DISK_USE_TYPE_CONTAINERS DiskUseType = 2
+	// The engine's volumes.
+	DiskUseType_DISK_USE_TYPE_CONTAINER_VOLUMES DiskUseType = 3
+	// The engine's build cache.
+	DiskUseType_DISK_USE_TYPE_CONTAINER_BUILD_CACHE DiskUseType = 4
+	// The node's start-up console logs of its replicas.
+	DiskUseType_DISK_USE_TYPE_CONSOLE_LOGS DiskUseType = 5
+	// The node's own data directory without its cached filesets and console logs:
+	// its database, identity, error reports, deployment plans and their backups.
+	// Never reclaimable: the node needs all of it.
+	DiskUseType_DISK_USE_TYPE_INFERENCE_NODE_DATA DiskUseType = 6
+)
+
+// Enum value maps for DiskUseType.
+var (
+	DiskUseType_name = map[int32]string{
+		0: "DISK_USE_TYPE_UNSPECIFIED",
+		1: "DISK_USE_TYPE_CONTAINER_IMAGES",
+		2: "DISK_USE_TYPE_CONTAINERS",
+		3: "DISK_USE_TYPE_CONTAINER_VOLUMES",
+		4: "DISK_USE_TYPE_CONTAINER_BUILD_CACHE",
+		5: "DISK_USE_TYPE_CONSOLE_LOGS",
+		6: "DISK_USE_TYPE_INFERENCE_NODE_DATA",
+	}
+	DiskUseType_value = map[string]int32{
+		"DISK_USE_TYPE_UNSPECIFIED":           0,
+		"DISK_USE_TYPE_CONTAINER_IMAGES":      1,
+		"DISK_USE_TYPE_CONTAINERS":            2,
+		"DISK_USE_TYPE_CONTAINER_VOLUMES":     3,
+		"DISK_USE_TYPE_CONTAINER_BUILD_CACHE": 4,
+		"DISK_USE_TYPE_CONSOLE_LOGS":          5,
+		"DISK_USE_TYPE_INFERENCE_NODE_DATA":   6,
+	}
+)
+
+func (x DiskUseType) Enum() *DiskUseType {
+	p := new(DiskUseType)
+	*p = x
+	return p
+}
+
+func (x DiskUseType) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (DiskUseType) Descriptor() protoreflect.EnumDescriptor {
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[18].Descriptor()
+}
+
+func (DiskUseType) Type() protoreflect.EnumType {
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[18]
+}
+
+func (x DiskUseType) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use DiskUseType.Descriptor instead.
+func (DiskUseType) EnumDescriptor() ([]byte, []int) {
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{18}
+}
+
 type StorageKind int32
 
 const (
@@ -1053,11 +1124,11 @@ func (x StorageKind) String() string {
 }
 
 func (StorageKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[18].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[19].Descriptor()
 }
 
 func (StorageKind) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[18]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[19]
 }
 
 func (x StorageKind) Number() protoreflect.EnumNumber {
@@ -1066,7 +1137,7 @@ func (x StorageKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use StorageKind.Descriptor instead.
 func (StorageKind) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{18}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{19}
 }
 
 type TransferPhase int32
@@ -1122,11 +1193,11 @@ func (x TransferPhase) String() string {
 }
 
 func (TransferPhase) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[19].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[20].Descriptor()
 }
 
 func (TransferPhase) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[19]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[20]
 }
 
 func (x TransferPhase) Number() protoreflect.EnumNumber {
@@ -1135,7 +1206,7 @@ func (x TransferPhase) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TransferPhase.Descriptor instead.
 func (TransferPhase) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{19}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{20}
 }
 
 type GpuHealth int32
@@ -1177,11 +1248,11 @@ func (x GpuHealth) String() string {
 }
 
 func (GpuHealth) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[20].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[21].Descriptor()
 }
 
 func (GpuHealth) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[20]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[21]
 }
 
 func (x GpuHealth) Number() protoreflect.EnumNumber {
@@ -1190,7 +1261,7 @@ func (x GpuHealth) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use GpuHealth.Descriptor instead.
 func (GpuHealth) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{20}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{21}
 }
 
 type InferenceGatewayRoutePhase int32
@@ -1238,11 +1309,11 @@ func (x InferenceGatewayRoutePhase) String() string {
 }
 
 func (InferenceGatewayRoutePhase) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[21].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[22].Descriptor()
 }
 
 func (InferenceGatewayRoutePhase) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[21]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[22]
 }
 
 func (x InferenceGatewayRoutePhase) Number() protoreflect.EnumNumber {
@@ -1251,7 +1322,7 @@ func (x InferenceGatewayRoutePhase) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use InferenceGatewayRoutePhase.Descriptor instead.
 func (InferenceGatewayRoutePhase) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{21}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{22}
 }
 
 // Mirrors Docker's `State.Status`.
@@ -1297,11 +1368,11 @@ func (x ContainerState) String() string {
 }
 
 func (ContainerState) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[22].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[23].Descriptor()
 }
 
 func (ContainerState) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[22]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[23]
 }
 
 func (x ContainerState) Number() protoreflect.EnumNumber {
@@ -1310,7 +1381,7 @@ func (x ContainerState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ContainerState.Descriptor instead.
 func (ContainerState) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{22}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{23}
 }
 
 // Result of the lifecycle manager's own host-side probe, not Docker HEALTHCHECK.
@@ -1350,11 +1421,11 @@ func (x ContainerHealth) String() string {
 }
 
 func (ContainerHealth) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[23].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[24].Descriptor()
 }
 
 func (ContainerHealth) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[23]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[24]
 }
 
 func (x ContainerHealth) Number() protoreflect.EnumNumber {
@@ -1363,7 +1434,7 @@ func (x ContainerHealth) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ContainerHealth.Descriptor instead.
 func (ContainerHealth) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{23}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{24}
 }
 
 // Operator-facing state of one replica. Every transition is driven by observed
@@ -1462,11 +1533,11 @@ func (x InferenceServiceReplicaPhase) String() string {
 }
 
 func (InferenceServiceReplicaPhase) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[24].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[25].Descriptor()
 }
 
 func (InferenceServiceReplicaPhase) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[24]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[25]
 }
 
 func (x InferenceServiceReplicaPhase) Number() protoreflect.EnumNumber {
@@ -1475,7 +1546,7 @@ func (x InferenceServiceReplicaPhase) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use InferenceServiceReplicaPhase.Descriptor instead.
 func (InferenceServiceReplicaPhase) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{24}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{25}
 }
 
 type ConnectionKind int32
@@ -1522,11 +1593,11 @@ func (x ConnectionKind) String() string {
 }
 
 func (ConnectionKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[25].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[26].Descriptor()
 }
 
 func (ConnectionKind) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[25]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[26]
 }
 
 func (x ConnectionKind) Number() protoreflect.EnumNumber {
@@ -1535,7 +1606,7 @@ func (x ConnectionKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ConnectionKind.Descriptor instead.
 func (ConnectionKind) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{25}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{26}
 }
 
 type ConnectionPhase int32
@@ -1577,11 +1648,11 @@ func (x ConnectionPhase) String() string {
 }
 
 func (ConnectionPhase) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[26].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[27].Descriptor()
 }
 
 func (ConnectionPhase) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[26]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[27]
 }
 
 func (x ConnectionPhase) Number() protoreflect.EnumNumber {
@@ -1590,7 +1661,7 @@ func (x ConnectionPhase) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ConnectionPhase.Descriptor instead.
 func (ConnectionPhase) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{26}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{27}
 }
 
 // The inference node file transfer moves files between an inference node and the control
@@ -1636,11 +1707,11 @@ func (x FileTransferDirection) String() string {
 }
 
 func (FileTransferDirection) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[27].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[28].Descriptor()
 }
 
 func (FileTransferDirection) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[27]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[28]
 }
 
 func (x FileTransferDirection) Number() protoreflect.EnumNumber {
@@ -1649,7 +1720,7 @@ func (x FileTransferDirection) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FileTransferDirection.Descriptor instead.
 func (FileTransferDirection) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{27}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{28}
 }
 
 // Where an error report was written.
@@ -1702,11 +1773,11 @@ func (x ErrorReportPlane) String() string {
 }
 
 func (ErrorReportPlane) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[28].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[29].Descriptor()
 }
 
 func (ErrorReportPlane) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[28]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[29]
 }
 
 func (x ErrorReportPlane) Number() protoreflect.EnumNumber {
@@ -1715,7 +1786,7 @@ func (x ErrorReportPlane) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ErrorReportPlane.Descriptor instead.
 func (ErrorReportPlane) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{28}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{29}
 }
 
 // State of an error report package on the plane that wrote it.
@@ -1758,11 +1829,11 @@ func (x ErrorReportPackageState) String() string {
 }
 
 func (ErrorReportPackageState) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[29].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[30].Descriptor()
 }
 
 func (ErrorReportPackageState) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[29]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[30]
 }
 
 func (x ErrorReportPackageState) Number() protoreflect.EnumNumber {
@@ -1771,7 +1842,7 @@ func (x ErrorReportPackageState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ErrorReportPackageState.Descriptor instead.
 func (ErrorReportPackageState) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{29}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{30}
 }
 
 // Which table named the process. Compute, MPS compute, and graphics hold device memory
@@ -1813,11 +1884,11 @@ func (x DeviceProcessAttribution) String() string {
 }
 
 func (DeviceProcessAttribution) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[30].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[31].Descriptor()
 }
 
 func (DeviceProcessAttribution) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[30]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[31]
 }
 
 func (x DeviceProcessAttribution) Number() protoreflect.EnumNumber {
@@ -1826,7 +1897,7 @@ func (x DeviceProcessAttribution) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DeviceProcessAttribution.Descriptor instead.
 func (DeviceProcessAttribution) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{30}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{31}
 }
 
 // What the inference node could prove about a PID. The classes are about evidence, not
@@ -1876,11 +1947,11 @@ func (x ComputeDeviceProcessOwnership) String() string {
 }
 
 func (ComputeDeviceProcessOwnership) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[31].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[32].Descriptor()
 }
 
 func (ComputeDeviceProcessOwnership) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[31]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[32]
 }
 
 func (x ComputeDeviceProcessOwnership) Number() protoreflect.EnumNumber {
@@ -1889,7 +1960,7 @@ func (x ComputeDeviceProcessOwnership) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ComputeDeviceProcessOwnership.Descriptor instead.
 func (ComputeDeviceProcessOwnership) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{31}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{32}
 }
 
 // What happened. REFUSED means no signal was sent and nothing was stopped; FAILED means
@@ -1933,11 +2004,11 @@ func (x TerminationOutcome) String() string {
 }
 
 func (TerminationOutcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[32].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[33].Descriptor()
 }
 
 func (TerminationOutcome) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[32]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[33]
 }
 
 func (x TerminationOutcome) Number() protoreflect.EnumNumber {
@@ -1946,7 +2017,7 @@ func (x TerminationOutcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TerminationOutcome.Descriptor instead.
 func (TerminationOutcome) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{32}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{33}
 }
 
 // How the stop was delivered. An engine inside a container runs as root whatever the
@@ -1988,11 +2059,11 @@ func (x TerminationMechanism) String() string {
 }
 
 func (TerminationMechanism) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[33].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[34].Descriptor()
 }
 
 func (TerminationMechanism) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[33]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[34]
 }
 
 func (x TerminationMechanism) Number() protoreflect.EnumNumber {
@@ -2001,7 +2072,7 @@ func (x TerminationMechanism) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TerminationMechanism.Descriptor instead.
 func (TerminationMechanism) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{33}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{34}
 }
 
 // Which log of the machine an inference node runs on a HostLogReadRequest reads.
@@ -2058,11 +2129,11 @@ func (x HostLog) String() string {
 }
 
 func (HostLog) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[34].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[35].Descriptor()
 }
 
 func (HostLog) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[34]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[35]
 }
 
 func (x HostLog) Number() protoreflect.EnumNumber {
@@ -2071,7 +2142,7 @@ func (x HostLog) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use HostLog.Descriptor instead.
 func (HostLog) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{34}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{35}
 }
 
 // Which kind of operation a console log stream observes. A new producer is a new value
@@ -2129,11 +2200,11 @@ func (x ConsoleLogSource) String() string {
 }
 
 func (ConsoleLogSource) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[35].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[36].Descriptor()
 }
 
 func (ConsoleLogSource) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[35]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[36]
 }
 
 func (x ConsoleLogSource) Number() protoreflect.EnumNumber {
@@ -2142,7 +2213,7 @@ func (x ConsoleLogSource) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ConsoleLogSource.Descriptor instead.
 func (ConsoleLogSource) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{35}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{36}
 }
 
 // How a console log stream ended. INTERRUPTED is not FAILED: the operation could not
@@ -2189,11 +2260,11 @@ func (x ConsoleLogStreamOutcome) String() string {
 }
 
 func (ConsoleLogStreamOutcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[36].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[37].Descriptor()
 }
 
 func (ConsoleLogStreamOutcome) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[36]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[37]
 }
 
 func (x ConsoleLogStreamOutcome) Number() protoreflect.EnumNumber {
@@ -2202,7 +2273,7 @@ func (x ConsoleLogStreamOutcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ConsoleLogStreamOutcome.Descriptor instead.
 func (ConsoleLogStreamOutcome) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{36}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{37}
 }
 
 type InferenceServiceReplicaJobState int32
@@ -2249,11 +2320,11 @@ func (x InferenceServiceReplicaJobState) String() string {
 }
 
 func (InferenceServiceReplicaJobState) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[37].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[38].Descriptor()
 }
 
 func (InferenceServiceReplicaJobState) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[37]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[38]
 }
 
 func (x InferenceServiceReplicaJobState) Number() protoreflect.EnumNumber {
@@ -2262,7 +2333,7 @@ func (x InferenceServiceReplicaJobState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use InferenceServiceReplicaJobState.Descriptor instead.
 func (InferenceServiceReplicaJobState) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{37}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{38}
 }
 
 type MaintenancePhase int32
@@ -2307,11 +2378,11 @@ func (x MaintenancePhase) String() string {
 }
 
 func (MaintenancePhase) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[38].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[39].Descriptor()
 }
 
 func (MaintenancePhase) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[38]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[39]
 }
 
 func (x MaintenancePhase) Number() protoreflect.EnumNumber {
@@ -2320,7 +2391,7 @@ func (x MaintenancePhase) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use MaintenancePhase.Descriptor instead.
 func (MaintenancePhase) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{38}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{39}
 }
 
 type MaintenanceReason int32
@@ -2363,11 +2434,11 @@ func (x MaintenanceReason) String() string {
 }
 
 func (MaintenanceReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[39].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[40].Descriptor()
 }
 
 func (MaintenanceReason) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[39]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[40]
 }
 
 func (x MaintenanceReason) Number() protoreflect.EnumNumber {
@@ -2376,7 +2447,7 @@ func (x MaintenanceReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use MaintenanceReason.Descriptor instead.
 func (MaintenanceReason) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{39}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{40}
 }
 
 type GpuHealthMonitoringStatus_State int32
@@ -2415,11 +2486,11 @@ func (x GpuHealthMonitoringStatus_State) String() string {
 }
 
 func (GpuHealthMonitoringStatus_State) Descriptor() protoreflect.EnumDescriptor {
-	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[40].Descriptor()
+	return file_onprem_ai_platform_v1_inference_management_proto_enumTypes[41].Descriptor()
 }
 
 func (GpuHealthMonitoringStatus_State) Type() protoreflect.EnumType {
-	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[40]
+	return &file_onprem_ai_platform_v1_inference_management_proto_enumTypes[41]
 }
 
 func (x GpuHealthMonitoringStatus_State) Number() protoreflect.EnumNumber {
@@ -2428,7 +2499,7 @@ func (x GpuHealthMonitoringStatus_State) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use GpuHealthMonitoringStatus_State.Descriptor instead.
 func (GpuHealthMonitoringStatus_State) EnumDescriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{52, 0}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{53, 0}
 }
 
 type EnrollInferenceNodeRequest struct {
@@ -7157,8 +7228,14 @@ type NodeSnapshot struct {
 	// control plane of this release; model_weights carries those whose content kind is
 	// model weights for a control plane of an earlier release.
 	CachedFileSets []*CachedFileSet `protobuf:"bytes,24,rep,name=cached_file_sets,json=cachedFileSets,proto3" json:"cached_file_sets,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// What the node's container engine and its own logs hold on disk, one entry per
+	// type, from the node's latest measurement (at most every 10 minutes, the engine's
+	// disk usage read is slow on a large store). Empty from a direct-process node for
+	// the engine types, and from a node of an earlier release. Cached filesets and
+	// model images are reported one by one above.
+	DiskUse       []*DiskUse `protobuf:"bytes,25,rep,name=disk_use,json=diskUse,proto3" json:"disk_use,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *NodeSnapshot) Reset() {
@@ -7352,6 +7429,106 @@ func (x *NodeSnapshot) GetCachedFileSets() []*CachedFileSet {
 	return nil
 }
 
+func (x *NodeSnapshot) GetDiskUse() []*DiskUse {
+	if x != nil {
+		return x.DiskUse
+	}
+	return nil
+}
+
+// What one type of stored thing holds on an inference node's disk.
+type DiskUse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Type  DiskUseType            `protobuf:"varint,1,opt,name=type,proto3,enum=onprem_ai.platform.v1.DiskUseType" json:"type,omitempty"`
+	// The filesystem it is on, by FilesystemIdentity.device; empty when the node could
+	// not trace the store's directory to one.
+	Device    string `protobuf:"bytes,2,opt,name=device,proto3" json:"device,omitempty"`
+	SizeBytes uint64 `protobuf:"varint,3,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	// The part nothing uses now: stopped containers, images no container uses,
+	// volumes no container mounts, build cache not in use. Removing it frees the
+	// space; what is removed must be made again (an image pulled, a container created)
+	// before it is used. Console logs: always 0, the node removes them itself by age
+	// and count.
+	ReclaimableBytes uint64 `protobuf:"varint,4,opt,name=reclaimable_bytes,json=reclaimableBytes,proto3" json:"reclaimable_bytes,omitempty"`
+	// Why the type could not be measured; size_bytes and reclaimable_bytes are then 0.
+	Error         *ErrorDetail           `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	MeasuredAt    *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=measured_at,json=measuredAt,proto3" json:"measured_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DiskUse) Reset() {
+	*x = DiskUse{}
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DiskUse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DiskUse) ProtoMessage() {}
+
+func (x *DiskUse) ProtoReflect() protoreflect.Message {
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DiskUse.ProtoReflect.Descriptor instead.
+func (*DiskUse) Descriptor() ([]byte, []int) {
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *DiskUse) GetType() DiskUseType {
+	if x != nil {
+		return x.Type
+	}
+	return DiskUseType_DISK_USE_TYPE_UNSPECIFIED
+}
+
+func (x *DiskUse) GetDevice() string {
+	if x != nil {
+		return x.Device
+	}
+	return ""
+}
+
+func (x *DiskUse) GetSizeBytes() uint64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *DiskUse) GetReclaimableBytes() uint64 {
+	if x != nil {
+		return x.ReclaimableBytes
+	}
+	return 0
+}
+
+func (x *DiskUse) GetError() *ErrorDetail {
+	if x != nil {
+		return x.Error
+	}
+	return nil
+}
+
+func (x *DiskUse) GetMeasuredAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.MeasuredAt
+	}
+	return nil
+}
+
 // The state of this node's GPU health monitoring: running, not applicable, or
 // failed. Not applicable: this node has no NVIDIA GPU or no container runtime, so
 // it does not collect GPU health metrics by design. Failed: the exporter should
@@ -7370,7 +7547,7 @@ type GpuHealthMonitoringStatus struct {
 
 func (x *GpuHealthMonitoringStatus) Reset() {
 	*x = GpuHealthMonitoringStatus{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[52]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7382,7 +7559,7 @@ func (x *GpuHealthMonitoringStatus) String() string {
 func (*GpuHealthMonitoringStatus) ProtoMessage() {}
 
 func (x *GpuHealthMonitoringStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[52]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7395,7 +7572,7 @@ func (x *GpuHealthMonitoringStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GpuHealthMonitoringStatus.ProtoReflect.Descriptor instead.
 func (*GpuHealthMonitoringStatus) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{52}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *GpuHealthMonitoringStatus) GetState() GpuHealthMonitoringStatus_State {
@@ -7434,7 +7611,7 @@ type ObservedPublicAddress struct {
 
 func (x *ObservedPublicAddress) Reset() {
 	*x = ObservedPublicAddress{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[53]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7446,7 +7623,7 @@ func (x *ObservedPublicAddress) String() string {
 func (*ObservedPublicAddress) ProtoMessage() {}
 
 func (x *ObservedPublicAddress) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[53]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7459,7 +7636,7 @@ func (x *ObservedPublicAddress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedPublicAddress.ProtoReflect.Descriptor instead.
 func (*ObservedPublicAddress) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{53}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *ObservedPublicAddress) GetAddress() string {
@@ -7492,7 +7669,7 @@ type NodeDataDirectories struct {
 
 func (x *NodeDataDirectories) Reset() {
 	*x = NodeDataDirectories{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[54]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7504,7 +7681,7 @@ func (x *NodeDataDirectories) String() string {
 func (*NodeDataDirectories) ProtoMessage() {}
 
 func (x *NodeDataDirectories) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[54]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7517,7 +7694,7 @@ func (x *NodeDataDirectories) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeDataDirectories.ProtoReflect.Descriptor instead.
 func (*NodeDataDirectories) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{54}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *NodeDataDirectories) GetDataDirectory() string {
@@ -7587,7 +7764,7 @@ type NodeHardwareInventory struct {
 
 func (x *NodeHardwareInventory) Reset() {
 	*x = NodeHardwareInventory{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[55]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7599,7 +7776,7 @@ func (x *NodeHardwareInventory) String() string {
 func (*NodeHardwareInventory) ProtoMessage() {}
 
 func (x *NodeHardwareInventory) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[55]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7612,7 +7789,7 @@ func (x *NodeHardwareInventory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeHardwareInventory.ProtoReflect.Descriptor instead.
 func (*NodeHardwareInventory) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{55}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *NodeHardwareInventory) GetSchemaVersion() uint32 {
@@ -7766,7 +7943,7 @@ type DiskIdentity struct {
 
 func (x *DiskIdentity) Reset() {
 	*x = DiskIdentity{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[56]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7778,7 +7955,7 @@ func (x *DiskIdentity) String() string {
 func (*DiskIdentity) ProtoMessage() {}
 
 func (x *DiskIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[56]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7791,7 +7968,7 @@ func (x *DiskIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiskIdentity.ProtoReflect.Descriptor instead.
 func (*DiskIdentity) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{56}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *DiskIdentity) GetName() string {
@@ -7866,7 +8043,7 @@ type FilesystemIdentity struct {
 
 func (x *FilesystemIdentity) Reset() {
 	*x = FilesystemIdentity{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[57]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7878,7 +8055,7 @@ func (x *FilesystemIdentity) String() string {
 func (*FilesystemIdentity) ProtoMessage() {}
 
 func (x *FilesystemIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[57]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7891,7 +8068,7 @@ func (x *FilesystemIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FilesystemIdentity.ProtoReflect.Descriptor instead.
 func (*FilesystemIdentity) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{57}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *FilesystemIdentity) GetDevice() string {
@@ -7968,7 +8145,7 @@ type OperatingSystemIdentity struct {
 
 func (x *OperatingSystemIdentity) Reset() {
 	*x = OperatingSystemIdentity{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[58]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7980,7 +8157,7 @@ func (x *OperatingSystemIdentity) String() string {
 func (*OperatingSystemIdentity) ProtoMessage() {}
 
 func (x *OperatingSystemIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[58]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7993,7 +8170,7 @@ func (x *OperatingSystemIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OperatingSystemIdentity.ProtoReflect.Descriptor instead.
 func (*OperatingSystemIdentity) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{58}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *OperatingSystemIdentity) GetId() string {
@@ -8099,7 +8276,7 @@ type SystemIdentity struct {
 
 func (x *SystemIdentity) Reset() {
 	*x = SystemIdentity{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[59]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8111,7 +8288,7 @@ func (x *SystemIdentity) String() string {
 func (*SystemIdentity) ProtoMessage() {}
 
 func (x *SystemIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[59]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8124,7 +8301,7 @@ func (x *SystemIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SystemIdentity.ProtoReflect.Descriptor instead.
 func (*SystemIdentity) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{59}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *SystemIdentity) GetVendor() string {
@@ -8240,7 +8417,7 @@ type BaseboardIdentity struct {
 
 func (x *BaseboardIdentity) Reset() {
 	*x = BaseboardIdentity{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[60]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8252,7 +8429,7 @@ func (x *BaseboardIdentity) String() string {
 func (*BaseboardIdentity) ProtoMessage() {}
 
 func (x *BaseboardIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[60]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8265,7 +8442,7 @@ func (x *BaseboardIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BaseboardIdentity.ProtoReflect.Descriptor instead.
 func (*BaseboardIdentity) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{60}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *BaseboardIdentity) GetVendor() string {
@@ -8322,7 +8499,7 @@ type FirmwareIdentity struct {
 
 func (x *FirmwareIdentity) Reset() {
 	*x = FirmwareIdentity{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[61]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8334,7 +8511,7 @@ func (x *FirmwareIdentity) String() string {
 func (*FirmwareIdentity) ProtoMessage() {}
 
 func (x *FirmwareIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[61]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8347,7 +8524,7 @@ func (x *FirmwareIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FirmwareIdentity.ProtoReflect.Descriptor instead.
 func (*FirmwareIdentity) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{61}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *FirmwareIdentity) GetVendor() string {
@@ -8394,7 +8571,7 @@ type ProcessorIdentity struct {
 
 func (x *ProcessorIdentity) Reset() {
 	*x = ProcessorIdentity{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[62]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8406,7 +8583,7 @@ func (x *ProcessorIdentity) String() string {
 func (*ProcessorIdentity) ProtoMessage() {}
 
 func (x *ProcessorIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[62]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8419,7 +8596,7 @@ func (x *ProcessorIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessorIdentity.ProtoReflect.Descriptor instead.
 func (*ProcessorIdentity) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{62}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *ProcessorIdentity) GetProcessorId() string {
@@ -8565,7 +8742,7 @@ type ComputeDevice struct {
 
 func (x *ComputeDevice) Reset() {
 	*x = ComputeDevice{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[63]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8577,7 +8754,7 @@ func (x *ComputeDevice) String() string {
 func (*ComputeDevice) ProtoMessage() {}
 
 func (x *ComputeDevice) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[63]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8590,7 +8767,7 @@ func (x *ComputeDevice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComputeDevice.ProtoReflect.Descriptor instead.
 func (*ComputeDevice) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{63}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *ComputeDevice) GetComputeDeviceId() string {
@@ -8873,7 +9050,7 @@ type GpuPairConnection struct {
 
 func (x *GpuPairConnection) Reset() {
 	*x = GpuPairConnection{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[64]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8885,7 +9062,7 @@ func (x *GpuPairConnection) String() string {
 func (*GpuPairConnection) ProtoMessage() {}
 
 func (x *GpuPairConnection) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[64]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8898,7 +9075,7 @@ func (x *GpuPairConnection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GpuPairConnection.ProtoReflect.Descriptor instead.
 func (*GpuPairConnection) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{64}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *GpuPairConnection) GetComputeDeviceIdA() string {
@@ -8984,7 +9161,7 @@ type PciIdentity struct {
 
 func (x *PciIdentity) Reset() {
 	*x = PciIdentity{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[65]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8996,7 +9173,7 @@ func (x *PciIdentity) String() string {
 func (*PciIdentity) ProtoMessage() {}
 
 func (x *PciIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[65]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9009,7 +9186,7 @@ func (x *PciIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PciIdentity.ProtoReflect.Descriptor instead.
 func (*PciIdentity) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{65}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *PciIdentity) GetAddress() string {
@@ -9064,7 +9241,7 @@ type ComputeDeviceMemory struct {
 
 func (x *ComputeDeviceMemory) Reset() {
 	*x = ComputeDeviceMemory{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[66]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9076,7 +9253,7 @@ func (x *ComputeDeviceMemory) String() string {
 func (*ComputeDeviceMemory) ProtoMessage() {}
 
 func (x *ComputeDeviceMemory) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[66]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9089,7 +9266,7 @@ func (x *ComputeDeviceMemory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComputeDeviceMemory.ProtoReflect.Descriptor instead.
 func (*ComputeDeviceMemory) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{66}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *ComputeDeviceMemory) GetModel() string {
@@ -9124,7 +9301,7 @@ type ComputeDeviceAccessBackend struct {
 
 func (x *ComputeDeviceAccessBackend) Reset() {
 	*x = ComputeDeviceAccessBackend{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[67]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9136,7 +9313,7 @@ func (x *ComputeDeviceAccessBackend) String() string {
 func (*ComputeDeviceAccessBackend) ProtoMessage() {}
 
 func (x *ComputeDeviceAccessBackend) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[67]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9149,7 +9326,7 @@ func (x *ComputeDeviceAccessBackend) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComputeDeviceAccessBackend.ProtoReflect.Descriptor instead.
 func (*ComputeDeviceAccessBackend) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{67}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *ComputeDeviceAccessBackend) GetId() string {
@@ -9183,7 +9360,7 @@ type IdentitySource struct {
 
 func (x *IdentitySource) Reset() {
 	*x = IdentitySource{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[68]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9195,7 +9372,7 @@ func (x *IdentitySource) String() string {
 func (*IdentitySource) ProtoMessage() {}
 
 func (x *IdentitySource) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[68]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9208,7 +9385,7 @@ func (x *IdentitySource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IdentitySource.ProtoReflect.Descriptor instead.
 func (*IdentitySource) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{68}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *IdentitySource) GetProvider() string {
@@ -9234,13 +9411,17 @@ type StorageInventory struct {
 	AvailableBytes uint64                 `protobuf:"varint,5,opt,name=available_bytes,json=availableBytes,proto3" json:"available_bytes,omitempty"`
 	Writable       bool                   `protobuf:"varint,6,opt,name=writable,proto3" json:"writable,omitempty"`
 	Error          *ErrorDetail           `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The filesystem's device as the node's mount table names it, the same
+	// name FilesystemUsage.device and DiskUse.device carry; empty when it was
+	// not traced.
+	Device        string `protobuf:"bytes,8,opt,name=device,proto3" json:"device,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StorageInventory) Reset() {
 	*x = StorageInventory{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[69]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9252,7 +9433,7 @@ func (x *StorageInventory) String() string {
 func (*StorageInventory) ProtoMessage() {}
 
 func (x *StorageInventory) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[69]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9265,7 +9446,7 @@ func (x *StorageInventory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageInventory.ProtoReflect.Descriptor instead.
 func (*StorageInventory) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{69}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *StorageInventory) GetKind() StorageKind {
@@ -9317,6 +9498,13 @@ func (x *StorageInventory) GetError() *ErrorDetail {
 	return nil
 }
 
+func (x *StorageInventory) GetDevice() string {
+	if x != nil {
+		return x.Device
+	}
+	return ""
+}
+
 type ModelWeightDirectory struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ResourceId    string                 `protobuf:"bytes,1,opt,name=resource_id,json=resourceId,proto3" json:"resource_id,omitempty"`          // model_weights_cache_key when the lifecycle manager created it, else empty
@@ -9332,7 +9520,7 @@ type ModelWeightDirectory struct {
 
 func (x *ModelWeightDirectory) Reset() {
 	*x = ModelWeightDirectory{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[70]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9344,7 +9532,7 @@ func (x *ModelWeightDirectory) String() string {
 func (*ModelWeightDirectory) ProtoMessage() {}
 
 func (x *ModelWeightDirectory) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[70]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9357,7 +9545,7 @@ func (x *ModelWeightDirectory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelWeightDirectory.ProtoReflect.Descriptor instead.
 func (*ModelWeightDirectory) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{70}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *ModelWeightDirectory) GetResourceId() string {
@@ -9430,13 +9618,18 @@ type CachedFileSet struct {
 	// which lets go of a file with its last name). What removing this set frees.
 	// Unset when the node did not measure it (a node of an earlier release).
 	UnsharedSizeBytes *uint64 `protobuf:"varint,9,opt,name=unshared_size_bytes,json=unsharedSizeBytes,proto3,oneof" json:"unshared_size_bytes,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// When a replica that mounted it last stopped on this node (its containers or
+	// engine process removed), by the node's clock. Unset: no replica has stopped
+	// since the node records it, the node did not create the directory, or the
+	// node is of an earlier release.
+	LastUsedAt    *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CachedFileSet) Reset() {
 	*x = CachedFileSet{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[71]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9448,7 +9641,7 @@ func (x *CachedFileSet) String() string {
 func (*CachedFileSet) ProtoMessage() {}
 
 func (x *CachedFileSet) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[71]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9461,7 +9654,7 @@ func (x *CachedFileSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CachedFileSet.ProtoReflect.Descriptor instead.
 func (*CachedFileSet) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{71}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *CachedFileSet) GetProvider() string {
@@ -9527,6 +9720,13 @@ func (x *CachedFileSet) GetUnsharedSizeBytes() uint64 {
 	return 0
 }
 
+func (x *CachedFileSet) GetLastUsedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastUsedAt
+	}
+	return nil
+}
+
 type LocalArtifact struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RelativePath  string                 `protobuf:"bytes,1,opt,name=relative_path,json=relativePath,proto3" json:"relative_path,omitempty"`
@@ -9538,7 +9738,7 @@ type LocalArtifact struct {
 
 func (x *LocalArtifact) Reset() {
 	*x = LocalArtifact{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[72]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9550,7 +9750,7 @@ func (x *LocalArtifact) String() string {
 func (*LocalArtifact) ProtoMessage() {}
 
 func (x *LocalArtifact) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[72]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9563,7 +9763,7 @@ func (x *LocalArtifact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LocalArtifact.ProtoReflect.Descriptor instead.
 func (*LocalArtifact) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{72}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *LocalArtifact) GetRelativePath() string {
@@ -9595,13 +9795,18 @@ type ModelImage struct {
 	SizeBytes      uint64                 `protobuf:"varint,4,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	Phase          ResourcePhase          `protobuf:"varint,5,opt,name=phase,proto3,enum=onprem_ai.platform.v1.ResourcePhase" json:"phase,omitempty"`
 	Error          *ErrorDetail           `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// When a replica that ran it last stopped on this node (its containers
+	// removed), by the node's clock. Unset: no replica has stopped since the node
+	// records it, the node did not pull the image, or the node is of an earlier
+	// release.
+	LastUsedAt    *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ModelImage) Reset() {
 	*x = ModelImage{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[73]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9613,7 +9818,7 @@ func (x *ModelImage) String() string {
 func (*ModelImage) ProtoMessage() {}
 
 func (x *ModelImage) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[73]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9626,7 +9831,7 @@ func (x *ModelImage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelImage.ProtoReflect.Descriptor instead.
 func (*ModelImage) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{73}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *ModelImage) GetResourceId() string {
@@ -9671,6 +9876,13 @@ func (x *ModelImage) GetError() *ErrorDetail {
 	return nil
 }
 
+func (x *ModelImage) GetLastUsedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastUsedAt
+	}
+	return nil
+}
+
 type TransferProgress struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	TransferId      string                 `protobuf:"bytes,1,opt,name=transfer_id,json=transferId,proto3" json:"transfer_id,omitempty"`
@@ -9700,7 +9912,7 @@ type TransferProgress struct {
 
 func (x *TransferProgress) Reset() {
 	*x = TransferProgress{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[74]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9712,7 +9924,7 @@ func (x *TransferProgress) String() string {
 func (*TransferProgress) ProtoMessage() {}
 
 func (x *TransferProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[74]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9725,7 +9937,7 @@ func (x *TransferProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransferProgress.ProtoReflect.Descriptor instead.
 func (*TransferProgress) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{74}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *TransferProgress) GetTransferId() string {
@@ -9857,7 +10069,7 @@ type InferenceServiceReplicaStatus struct {
 
 func (x *InferenceServiceReplicaStatus) Reset() {
 	*x = InferenceServiceReplicaStatus{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[75]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9869,7 +10081,7 @@ func (x *InferenceServiceReplicaStatus) String() string {
 func (*InferenceServiceReplicaStatus) ProtoMessage() {}
 
 func (x *InferenceServiceReplicaStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[75]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9882,7 +10094,7 @@ func (x *InferenceServiceReplicaStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferenceServiceReplicaStatus.ProtoReflect.Descriptor instead.
 func (*InferenceServiceReplicaStatus) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{75}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *InferenceServiceReplicaStatus) GetInferenceServiceReplicaId() string {
@@ -9985,7 +10197,7 @@ type InferenceGatewayRouteStatus struct {
 
 func (x *InferenceGatewayRouteStatus) Reset() {
 	*x = InferenceGatewayRouteStatus{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[76]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9997,7 +10209,7 @@ func (x *InferenceGatewayRouteStatus) String() string {
 func (*InferenceGatewayRouteStatus) ProtoMessage() {}
 
 func (x *InferenceGatewayRouteStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[76]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10010,7 +10222,7 @@ func (x *InferenceGatewayRouteStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferenceGatewayRouteStatus.ProtoReflect.Descriptor instead.
 func (*InferenceGatewayRouteStatus) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{76}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *InferenceGatewayRouteStatus) GetPhase() InferenceGatewayRoutePhase {
@@ -10077,7 +10289,7 @@ type GpuAllocation struct {
 
 func (x *GpuAllocation) Reset() {
 	*x = GpuAllocation{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[77]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10089,7 +10301,7 @@ func (x *GpuAllocation) String() string {
 func (*GpuAllocation) ProtoMessage() {}
 
 func (x *GpuAllocation) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[77]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10102,7 +10314,7 @@ func (x *GpuAllocation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GpuAllocation.ProtoReflect.Descriptor instead.
 func (*GpuAllocation) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{77}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *GpuAllocation) GetGpuUuid() string {
@@ -10195,7 +10407,7 @@ type PortAllocation struct {
 
 func (x *PortAllocation) Reset() {
 	*x = PortAllocation{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[78]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10207,7 +10419,7 @@ func (x *PortAllocation) String() string {
 func (*PortAllocation) ProtoMessage() {}
 
 func (x *PortAllocation) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[78]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10220,7 +10432,7 @@ func (x *PortAllocation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortAllocation.ProtoReflect.Descriptor instead.
 func (*PortAllocation) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{78}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *PortAllocation) GetContainerPort() uint32 {
@@ -10303,7 +10515,7 @@ type ContainerStatus struct {
 
 func (x *ContainerStatus) Reset() {
 	*x = ContainerStatus{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[79]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10315,7 +10527,7 @@ func (x *ContainerStatus) String() string {
 func (*ContainerStatus) ProtoMessage() {}
 
 func (x *ContainerStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[79]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10328,7 +10540,7 @@ func (x *ContainerStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerStatus.ProtoReflect.Descriptor instead.
 func (*ContainerStatus) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{79}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *ContainerStatus) GetName() string {
@@ -10439,7 +10651,7 @@ type AnnouncedControlPlaneEndpointCheck struct {
 
 func (x *AnnouncedControlPlaneEndpointCheck) Reset() {
 	*x = AnnouncedControlPlaneEndpointCheck{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[80]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10451,7 +10663,7 @@ func (x *AnnouncedControlPlaneEndpointCheck) String() string {
 func (*AnnouncedControlPlaneEndpointCheck) ProtoMessage() {}
 
 func (x *AnnouncedControlPlaneEndpointCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[80]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10464,7 +10676,7 @@ func (x *AnnouncedControlPlaneEndpointCheck) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use AnnouncedControlPlaneEndpointCheck.ProtoReflect.Descriptor instead.
 func (*AnnouncedControlPlaneEndpointCheck) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{80}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *AnnouncedControlPlaneEndpointCheck) GetEndpoint() string {
@@ -10515,7 +10727,7 @@ type ConnectionStatus struct {
 
 func (x *ConnectionStatus) Reset() {
 	*x = ConnectionStatus{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[81]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10527,7 +10739,7 @@ func (x *ConnectionStatus) String() string {
 func (*ConnectionStatus) ProtoMessage() {}
 
 func (x *ConnectionStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[81]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10540,7 +10752,7 @@ func (x *ConnectionStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionStatus.ProtoReflect.Descriptor instead.
 func (*ConnectionStatus) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{81}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *ConnectionStatus) GetKind() ConnectionKind {
@@ -10612,7 +10824,7 @@ type NodeEvent struct {
 
 func (x *NodeEvent) Reset() {
 	*x = NodeEvent{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[82]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10624,7 +10836,7 @@ func (x *NodeEvent) String() string {
 func (*NodeEvent) ProtoMessage() {}
 
 func (x *NodeEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[82]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10637,7 +10849,7 @@ func (x *NodeEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeEvent.ProtoReflect.Descriptor instead.
 func (*NodeEvent) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{82}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *NodeEvent) GetEventId() string {
@@ -10790,7 +11002,7 @@ type SoftwareUpdateNotice struct {
 
 func (x *SoftwareUpdateNotice) Reset() {
 	*x = SoftwareUpdateNotice{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[83]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10802,7 +11014,7 @@ func (x *SoftwareUpdateNotice) String() string {
 func (*SoftwareUpdateNotice) ProtoMessage() {}
 
 func (x *SoftwareUpdateNotice) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[83]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10815,7 +11027,7 @@ func (x *SoftwareUpdateNotice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SoftwareUpdateNotice.ProtoReflect.Descriptor instead.
 func (*SoftwareUpdateNotice) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{83}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *SoftwareUpdateNotice) GetPhase() string {
@@ -10862,7 +11074,7 @@ type NodeTelemetry struct {
 
 func (x *NodeTelemetry) Reset() {
 	*x = NodeTelemetry{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[84]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10874,7 +11086,7 @@ func (x *NodeTelemetry) String() string {
 func (*NodeTelemetry) ProtoMessage() {}
 
 func (x *NodeTelemetry) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[84]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10887,7 +11099,7 @@ func (x *NodeTelemetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeTelemetry.ProtoReflect.Descriptor instead.
 func (*NodeTelemetry) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{84}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *NodeTelemetry) GetInferenceNodeId() string {
@@ -10957,7 +11169,7 @@ type ReplicaGpuUsage struct {
 
 func (x *ReplicaGpuUsage) Reset() {
 	*x = ReplicaGpuUsage{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[85]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10969,7 +11181,7 @@ func (x *ReplicaGpuUsage) String() string {
 func (*ReplicaGpuUsage) ProtoMessage() {}
 
 func (x *ReplicaGpuUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[85]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10982,7 +11194,7 @@ func (x *ReplicaGpuUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplicaGpuUsage.ProtoReflect.Descriptor instead.
 func (*ReplicaGpuUsage) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{85}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *ReplicaGpuUsage) GetInferenceServiceReplicaId() string {
@@ -11024,7 +11236,7 @@ type ContainerTelemetry struct {
 
 func (x *ContainerTelemetry) Reset() {
 	*x = ContainerTelemetry{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[86]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11036,7 +11248,7 @@ func (x *ContainerTelemetry) String() string {
 func (*ContainerTelemetry) ProtoMessage() {}
 
 func (x *ContainerTelemetry) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[86]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11049,7 +11261,7 @@ func (x *ContainerTelemetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerTelemetry.ProtoReflect.Descriptor instead.
 func (*ContainerTelemetry) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{86}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *ContainerTelemetry) GetInferenceServiceReplicaId() string {
@@ -11139,7 +11351,7 @@ type HostTelemetry struct {
 
 func (x *HostTelemetry) Reset() {
 	*x = HostTelemetry{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[87]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11151,7 +11363,7 @@ func (x *HostTelemetry) String() string {
 func (*HostTelemetry) ProtoMessage() {}
 
 func (x *HostTelemetry) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[87]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11164,7 +11376,7 @@ func (x *HostTelemetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostTelemetry.ProtoReflect.Descriptor instead.
 func (*HostTelemetry) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{87}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *HostTelemetry) GetCpuUtilizationPercent() float64 {
@@ -11230,7 +11442,7 @@ type FilesystemUsage struct {
 
 func (x *FilesystemUsage) Reset() {
 	*x = FilesystemUsage{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[88]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11242,7 +11454,7 @@ func (x *FilesystemUsage) String() string {
 func (*FilesystemUsage) ProtoMessage() {}
 
 func (x *FilesystemUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[88]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11255,7 +11467,7 @@ func (x *FilesystemUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FilesystemUsage.ProtoReflect.Descriptor instead.
 func (*FilesystemUsage) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{88}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *FilesystemUsage) GetDevice() string {
@@ -11400,7 +11612,7 @@ type GpuTelemetry struct {
 
 func (x *GpuTelemetry) Reset() {
 	*x = GpuTelemetry{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[89]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11412,7 +11624,7 @@ func (x *GpuTelemetry) String() string {
 func (*GpuTelemetry) ProtoMessage() {}
 
 func (x *GpuTelemetry) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[89]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11425,7 +11637,7 @@ func (x *GpuTelemetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GpuTelemetry.ProtoReflect.Descriptor instead.
 func (*GpuTelemetry) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{89}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *GpuTelemetry) GetGpuUuid() string {
@@ -11685,7 +11897,7 @@ type MigDeviceTelemetry struct {
 
 func (x *MigDeviceTelemetry) Reset() {
 	*x = MigDeviceTelemetry{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[90]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11697,7 +11909,7 @@ func (x *MigDeviceTelemetry) String() string {
 func (*MigDeviceTelemetry) ProtoMessage() {}
 
 func (x *MigDeviceTelemetry) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[90]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11710,7 +11922,7 @@ func (x *MigDeviceTelemetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MigDeviceTelemetry.ProtoReflect.Descriptor instead.
 func (*MigDeviceTelemetry) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{90}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *MigDeviceTelemetry) GetMigDeviceUuid() string {
@@ -11759,7 +11971,7 @@ type ModelStorageRequest struct {
 
 func (x *ModelStorageRequest) Reset() {
 	*x = ModelStorageRequest{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[91]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11771,7 +11983,7 @@ func (x *ModelStorageRequest) String() string {
 func (*ModelStorageRequest) ProtoMessage() {}
 
 func (x *ModelStorageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[91]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11784,7 +11996,7 @@ func (x *ModelStorageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelStorageRequest.ProtoReflect.Descriptor instead.
 func (*ModelStorageRequest) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{91}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *ModelStorageRequest) GetRequestId() string {
@@ -11847,7 +12059,7 @@ type ModelStorageListFilesRequest struct {
 
 func (x *ModelStorageListFilesRequest) Reset() {
 	*x = ModelStorageListFilesRequest{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[92]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11859,7 +12071,7 @@ func (x *ModelStorageListFilesRequest) String() string {
 func (*ModelStorageListFilesRequest) ProtoMessage() {}
 
 func (x *ModelStorageListFilesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[92]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11872,7 +12084,7 @@ func (x *ModelStorageListFilesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelStorageListFilesRequest.ProtoReflect.Descriptor instead.
 func (*ModelStorageListFilesRequest) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{92}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *ModelStorageListFilesRequest) GetDirectoryName() string {
@@ -11900,7 +12112,7 @@ type ModelStorageAccessRequest struct {
 
 func (x *ModelStorageAccessRequest) Reset() {
 	*x = ModelStorageAccessRequest{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[93]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11912,7 +12124,7 @@ func (x *ModelStorageAccessRequest) String() string {
 func (*ModelStorageAccessRequest) ProtoMessage() {}
 
 func (x *ModelStorageAccessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[93]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11925,7 +12137,7 @@ func (x *ModelStorageAccessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelStorageAccessRequest.ProtoReflect.Descriptor instead.
 func (*ModelStorageAccessRequest) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{93}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *ModelStorageAccessRequest) GetDirectoryName() string {
@@ -11960,7 +12172,7 @@ type ModelStorageResponse struct {
 
 func (x *ModelStorageResponse) Reset() {
 	*x = ModelStorageResponse{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[94]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11972,7 +12184,7 @@ func (x *ModelStorageResponse) String() string {
 func (*ModelStorageResponse) ProtoMessage() {}
 
 func (x *ModelStorageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[94]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11985,7 +12197,7 @@ func (x *ModelStorageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelStorageResponse.ProtoReflect.Descriptor instead.
 func (*ModelStorageResponse) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{94}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *ModelStorageResponse) GetRequestId() string {
@@ -12055,7 +12267,7 @@ type ModelStorageFileList struct {
 
 func (x *ModelStorageFileList) Reset() {
 	*x = ModelStorageFileList{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[95]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12067,7 +12279,7 @@ func (x *ModelStorageFileList) String() string {
 func (*ModelStorageFileList) ProtoMessage() {}
 
 func (x *ModelStorageFileList) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[95]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12080,7 +12292,7 @@ func (x *ModelStorageFileList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelStorageFileList.ProtoReflect.Descriptor instead.
 func (*ModelStorageFileList) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{95}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *ModelStorageFileList) GetDirectoryName() string {
@@ -12121,7 +12333,7 @@ type ModelStorageFile struct {
 
 func (x *ModelStorageFile) Reset() {
 	*x = ModelStorageFile{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[96]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12133,7 +12345,7 @@ func (x *ModelStorageFile) String() string {
 func (*ModelStorageFile) ProtoMessage() {}
 
 func (x *ModelStorageFile) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[96]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12146,7 +12358,7 @@ func (x *ModelStorageFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelStorageFile.ProtoReflect.Descriptor instead.
 func (*ModelStorageFile) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{96}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *ModelStorageFile) GetRelativePath() string {
@@ -12182,7 +12394,7 @@ type ModelStorageAccess struct {
 
 func (x *ModelStorageAccess) Reset() {
 	*x = ModelStorageAccess{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[97]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12194,7 +12406,7 @@ func (x *ModelStorageAccess) String() string {
 func (*ModelStorageAccess) ProtoMessage() {}
 
 func (x *ModelStorageAccess) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[97]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12207,7 +12419,7 @@ func (x *ModelStorageAccess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelStorageAccess.ProtoReflect.Descriptor instead.
 func (*ModelStorageAccess) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{97}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *ModelStorageAccess) GetRelativePath() string {
@@ -12317,7 +12529,7 @@ type InferenceServiceReplicaEvent struct {
 
 func (x *InferenceServiceReplicaEvent) Reset() {
 	*x = InferenceServiceReplicaEvent{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[98]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12329,7 +12541,7 @@ func (x *InferenceServiceReplicaEvent) String() string {
 func (*InferenceServiceReplicaEvent) ProtoMessage() {}
 
 func (x *InferenceServiceReplicaEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[98]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12342,7 +12554,7 @@ func (x *InferenceServiceReplicaEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferenceServiceReplicaEvent.ProtoReflect.Descriptor instead.
 func (*InferenceServiceReplicaEvent) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{98}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *InferenceServiceReplicaEvent) GetEventId() string {
@@ -12453,7 +12665,7 @@ type SnapshotRequest struct {
 
 func (x *SnapshotRequest) Reset() {
 	*x = SnapshotRequest{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[99]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12465,7 +12677,7 @@ func (x *SnapshotRequest) String() string {
 func (*SnapshotRequest) ProtoMessage() {}
 
 func (x *SnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[99]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12478,7 +12690,7 @@ func (x *SnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotRequest.ProtoReflect.Descriptor instead.
 func (*SnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{99}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *SnapshotRequest) GetRequestId() string {
@@ -12513,7 +12725,7 @@ type FileTransferRequest struct {
 
 func (x *FileTransferRequest) Reset() {
 	*x = FileTransferRequest{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[100]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12525,7 +12737,7 @@ func (x *FileTransferRequest) String() string {
 func (*FileTransferRequest) ProtoMessage() {}
 
 func (x *FileTransferRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[100]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12538,7 +12750,7 @@ func (x *FileTransferRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileTransferRequest.ProtoReflect.Descriptor instead.
 func (*FileTransferRequest) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{100}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *FileTransferRequest) GetFileTransferId() string {
@@ -12600,7 +12812,7 @@ type FileTransferCompleted struct {
 
 func (x *FileTransferCompleted) Reset() {
 	*x = FileTransferCompleted{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[101]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12612,7 +12824,7 @@ func (x *FileTransferCompleted) String() string {
 func (*FileTransferCompleted) ProtoMessage() {}
 
 func (x *FileTransferCompleted) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[101]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12625,7 +12837,7 @@ func (x *FileTransferCompleted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileTransferCompleted.ProtoReflect.Descriptor instead.
 func (*FileTransferCompleted) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{101}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *FileTransferCompleted) GetFileTransferId() string {
@@ -12675,7 +12887,7 @@ type ErrorDetail struct {
 
 func (x *ErrorDetail) Reset() {
 	*x = ErrorDetail{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[102]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12687,7 +12899,7 @@ func (x *ErrorDetail) String() string {
 func (*ErrorDetail) ProtoMessage() {}
 
 func (x *ErrorDetail) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[102]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12700,7 +12912,7 @@ func (x *ErrorDetail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorDetail.ProtoReflect.Descriptor instead.
 func (*ErrorDetail) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{102}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *ErrorDetail) GetCode() string {
@@ -12744,7 +12956,7 @@ type ErrorReportPackageFile struct {
 
 func (x *ErrorReportPackageFile) Reset() {
 	*x = ErrorReportPackageFile{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[103]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12756,7 +12968,7 @@ func (x *ErrorReportPackageFile) String() string {
 func (*ErrorReportPackageFile) ProtoMessage() {}
 
 func (x *ErrorReportPackageFile) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[103]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12769,7 +12981,7 @@ func (x *ErrorReportPackageFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorReportPackageFile.ProtoReflect.Descriptor instead.
 func (*ErrorReportPackageFile) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{103}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *ErrorReportPackageFile) GetPath() string {
@@ -12846,7 +13058,7 @@ type ErrorReport struct {
 
 func (x *ErrorReport) Reset() {
 	*x = ErrorReport{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[104]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12858,7 +13070,7 @@ func (x *ErrorReport) String() string {
 func (*ErrorReport) ProtoMessage() {}
 
 func (x *ErrorReport) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[104]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12871,7 +13083,7 @@ func (x *ErrorReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorReport.ProtoReflect.Descriptor instead.
 func (*ErrorReport) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{104}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *ErrorReport) GetErrorReportId() string {
@@ -13028,7 +13240,7 @@ type ComputeDeviceProcessRequest struct {
 
 func (x *ComputeDeviceProcessRequest) Reset() {
 	*x = ComputeDeviceProcessRequest{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[105]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13040,7 +13252,7 @@ func (x *ComputeDeviceProcessRequest) String() string {
 func (*ComputeDeviceProcessRequest) ProtoMessage() {}
 
 func (x *ComputeDeviceProcessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[105]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13053,7 +13265,7 @@ func (x *ComputeDeviceProcessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComputeDeviceProcessRequest.ProtoReflect.Descriptor instead.
 func (*ComputeDeviceProcessRequest) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{105}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *ComputeDeviceProcessRequest) GetRequestId() string {
@@ -13106,7 +13318,7 @@ type ComputeDeviceProcess struct {
 
 func (x *ComputeDeviceProcess) Reset() {
 	*x = ComputeDeviceProcess{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[106]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13118,7 +13330,7 @@ func (x *ComputeDeviceProcess) String() string {
 func (*ComputeDeviceProcess) ProtoMessage() {}
 
 func (x *ComputeDeviceProcess) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[106]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13131,7 +13343,7 @@ func (x *ComputeDeviceProcess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComputeDeviceProcess.ProtoReflect.Descriptor instead.
 func (*ComputeDeviceProcess) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{106}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *ComputeDeviceProcess) GetComputeDeviceId() string {
@@ -13282,7 +13494,7 @@ type ComputeDeviceProcessResult struct {
 
 func (x *ComputeDeviceProcessResult) Reset() {
 	*x = ComputeDeviceProcessResult{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[107]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13294,7 +13506,7 @@ func (x *ComputeDeviceProcessResult) String() string {
 func (*ComputeDeviceProcessResult) ProtoMessage() {}
 
 func (x *ComputeDeviceProcessResult) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[107]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13307,7 +13519,7 @@ func (x *ComputeDeviceProcessResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComputeDeviceProcessResult.ProtoReflect.Descriptor instead.
 func (*ComputeDeviceProcessResult) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{107}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *ComputeDeviceProcessResult) GetRequestId() string {
@@ -13373,7 +13585,7 @@ type TerminateComputeDeviceProcessRequest struct {
 
 func (x *TerminateComputeDeviceProcessRequest) Reset() {
 	*x = TerminateComputeDeviceProcessRequest{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[108]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13385,7 +13597,7 @@ func (x *TerminateComputeDeviceProcessRequest) String() string {
 func (*TerminateComputeDeviceProcessRequest) ProtoMessage() {}
 
 func (x *TerminateComputeDeviceProcessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[108]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13398,7 +13610,7 @@ func (x *TerminateComputeDeviceProcessRequest) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use TerminateComputeDeviceProcessRequest.ProtoReflect.Descriptor instead.
 func (*TerminateComputeDeviceProcessRequest) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{108}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *TerminateComputeDeviceProcessRequest) GetRequestId() string {
@@ -13467,7 +13679,7 @@ type TerminateComputeDeviceProcessResult struct {
 
 func (x *TerminateComputeDeviceProcessResult) Reset() {
 	*x = TerminateComputeDeviceProcessResult{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[109]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13479,7 +13691,7 @@ func (x *TerminateComputeDeviceProcessResult) String() string {
 func (*TerminateComputeDeviceProcessResult) ProtoMessage() {}
 
 func (x *TerminateComputeDeviceProcessResult) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[109]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13492,7 +13704,7 @@ func (x *TerminateComputeDeviceProcessResult) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use TerminateComputeDeviceProcessResult.ProtoReflect.Descriptor instead.
 func (*TerminateComputeDeviceProcessResult) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{109}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *TerminateComputeDeviceProcessResult) GetRequestId() string {
@@ -13581,7 +13793,7 @@ type ChangeCachedFileSetDirectoryRequest struct {
 
 func (x *ChangeCachedFileSetDirectoryRequest) Reset() {
 	*x = ChangeCachedFileSetDirectoryRequest{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[110]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13593,7 +13805,7 @@ func (x *ChangeCachedFileSetDirectoryRequest) String() string {
 func (*ChangeCachedFileSetDirectoryRequest) ProtoMessage() {}
 
 func (x *ChangeCachedFileSetDirectoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[110]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13606,7 +13818,7 @@ func (x *ChangeCachedFileSetDirectoryRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use ChangeCachedFileSetDirectoryRequest.ProtoReflect.Descriptor instead.
 func (*ChangeCachedFileSetDirectoryRequest) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{110}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *ChangeCachedFileSetDirectoryRequest) GetRequestId() string {
@@ -13650,7 +13862,7 @@ type ChangeCachedFileSetDirectoryResult struct {
 
 func (x *ChangeCachedFileSetDirectoryResult) Reset() {
 	*x = ChangeCachedFileSetDirectoryResult{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[111]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13662,7 +13874,7 @@ func (x *ChangeCachedFileSetDirectoryResult) String() string {
 func (*ChangeCachedFileSetDirectoryResult) ProtoMessage() {}
 
 func (x *ChangeCachedFileSetDirectoryResult) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[111]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13675,7 +13887,7 @@ func (x *ChangeCachedFileSetDirectoryResult) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use ChangeCachedFileSetDirectoryResult.ProtoReflect.Descriptor instead.
 func (*ChangeCachedFileSetDirectoryResult) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{111}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *ChangeCachedFileSetDirectoryResult) GetRequestId() string {
@@ -13720,7 +13932,7 @@ type RestartLifecycleManagerRequest struct {
 
 func (x *RestartLifecycleManagerRequest) Reset() {
 	*x = RestartLifecycleManagerRequest{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[112]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13732,7 +13944,7 @@ func (x *RestartLifecycleManagerRequest) String() string {
 func (*RestartLifecycleManagerRequest) ProtoMessage() {}
 
 func (x *RestartLifecycleManagerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[112]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13745,7 +13957,7 @@ func (x *RestartLifecycleManagerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestartLifecycleManagerRequest.ProtoReflect.Descriptor instead.
 func (*RestartLifecycleManagerRequest) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{112}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *RestartLifecycleManagerRequest) GetRequestId() string {
@@ -13770,7 +13982,7 @@ type RestartLifecycleManagerResult struct {
 
 func (x *RestartLifecycleManagerResult) Reset() {
 	*x = RestartLifecycleManagerResult{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[113]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13782,7 +13994,7 @@ func (x *RestartLifecycleManagerResult) String() string {
 func (*RestartLifecycleManagerResult) ProtoMessage() {}
 
 func (x *RestartLifecycleManagerResult) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[113]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13795,7 +14007,7 @@ func (x *RestartLifecycleManagerResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestartLifecycleManagerResult.ProtoReflect.Descriptor instead.
 func (*RestartLifecycleManagerResult) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{113}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *RestartLifecycleManagerResult) GetRequestId() string {
@@ -13828,7 +14040,7 @@ type ContainerInspectRequest struct {
 
 func (x *ContainerInspectRequest) Reset() {
 	*x = ContainerInspectRequest{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[114]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13840,7 +14052,7 @@ func (x *ContainerInspectRequest) String() string {
 func (*ContainerInspectRequest) ProtoMessage() {}
 
 func (x *ContainerInspectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[114]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13853,7 +14065,7 @@ func (x *ContainerInspectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerInspectRequest.ProtoReflect.Descriptor instead.
 func (*ContainerInspectRequest) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{114}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *ContainerInspectRequest) GetRequestId() string {
@@ -13903,7 +14115,7 @@ type ContainerInspectResult struct {
 
 func (x *ContainerInspectResult) Reset() {
 	*x = ContainerInspectResult{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[115]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13915,7 +14127,7 @@ func (x *ContainerInspectResult) String() string {
 func (*ContainerInspectResult) ProtoMessage() {}
 
 func (x *ContainerInspectResult) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[115]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13928,7 +14140,7 @@ func (x *ContainerInspectResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerInspectResult.ProtoReflect.Descriptor instead.
 func (*ContainerInspectResult) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{115}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *ContainerInspectResult) GetRequestId() string {
@@ -14012,7 +14224,7 @@ type HostLogReadRequest struct {
 
 func (x *HostLogReadRequest) Reset() {
 	*x = HostLogReadRequest{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[116]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14024,7 +14236,7 @@ func (x *HostLogReadRequest) String() string {
 func (*HostLogReadRequest) ProtoMessage() {}
 
 func (x *HostLogReadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[116]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14037,7 +14249,7 @@ func (x *HostLogReadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostLogReadRequest.ProtoReflect.Descriptor instead.
 func (*HostLogReadRequest) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{116}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *HostLogReadRequest) GetRequestId() string {
@@ -14132,7 +14344,7 @@ type HostLogReadResult struct {
 
 func (x *HostLogReadResult) Reset() {
 	*x = HostLogReadResult{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[117]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14144,7 +14356,7 @@ func (x *HostLogReadResult) String() string {
 func (*HostLogReadResult) ProtoMessage() {}
 
 func (x *HostLogReadResult) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[117]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14157,7 +14369,7 @@ func (x *HostLogReadResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostLogReadResult.ProtoReflect.Descriptor instead.
 func (*HostLogReadResult) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{117}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *HostLogReadResult) GetRequestId() string {
@@ -14212,7 +14424,7 @@ type ContainerProcessRow struct {
 
 func (x *ContainerProcessRow) Reset() {
 	*x = ContainerProcessRow{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[118]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14224,7 +14436,7 @@ func (x *ContainerProcessRow) String() string {
 func (*ContainerProcessRow) ProtoMessage() {}
 
 func (x *ContainerProcessRow) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[118]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14237,7 +14449,7 @@ func (x *ContainerProcessRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerProcessRow.ProtoReflect.Descriptor instead.
 func (*ContainerProcessRow) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{118}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *ContainerProcessRow) GetValues() []string {
@@ -14272,7 +14484,7 @@ type ContainerMount struct {
 
 func (x *ContainerMount) Reset() {
 	*x = ContainerMount{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[119]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14284,7 +14496,7 @@ func (x *ContainerMount) String() string {
 func (*ContainerMount) ProtoMessage() {}
 
 func (x *ContainerMount) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[119]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14297,7 +14509,7 @@ func (x *ContainerMount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerMount.ProtoReflect.Descriptor instead.
 func (*ContainerMount) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{119}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *ContainerMount) GetSource() string {
@@ -14404,7 +14616,7 @@ type ConsoleLogChunk struct {
 
 func (x *ConsoleLogChunk) Reset() {
 	*x = ConsoleLogChunk{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[120]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14416,7 +14628,7 @@ func (x *ConsoleLogChunk) String() string {
 func (*ConsoleLogChunk) ProtoMessage() {}
 
 func (x *ConsoleLogChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[120]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14429,7 +14641,7 @@ func (x *ConsoleLogChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsoleLogChunk.ProtoReflect.Descriptor instead.
 func (*ConsoleLogChunk) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{120}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *ConsoleLogChunk) GetConsoleLogStreamId() string {
@@ -14530,7 +14742,7 @@ type ConsoleLogFollowRequest struct {
 
 func (x *ConsoleLogFollowRequest) Reset() {
 	*x = ConsoleLogFollowRequest{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[121]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14542,7 +14754,7 @@ func (x *ConsoleLogFollowRequest) String() string {
 func (*ConsoleLogFollowRequest) ProtoMessage() {}
 
 func (x *ConsoleLogFollowRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[121]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14555,7 +14767,7 @@ func (x *ConsoleLogFollowRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsoleLogFollowRequest.ProtoReflect.Descriptor instead.
 func (*ConsoleLogFollowRequest) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{121}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *ConsoleLogFollowRequest) GetConsoleLogStreamId() string {
@@ -14617,7 +14829,7 @@ type InferenceServiceReplicaOutputTarget struct {
 
 func (x *InferenceServiceReplicaOutputTarget) Reset() {
 	*x = InferenceServiceReplicaOutputTarget{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[122]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14629,7 +14841,7 @@ func (x *InferenceServiceReplicaOutputTarget) String() string {
 func (*InferenceServiceReplicaOutputTarget) ProtoMessage() {}
 
 func (x *InferenceServiceReplicaOutputTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[122]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14642,7 +14854,7 @@ func (x *InferenceServiceReplicaOutputTarget) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use InferenceServiceReplicaOutputTarget.ProtoReflect.Descriptor instead.
 func (*InferenceServiceReplicaOutputTarget) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{122}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *InferenceServiceReplicaOutputTarget) GetInferenceServiceReplicaId() string {
@@ -14663,7 +14875,7 @@ type ConsoleLogFollowStop struct {
 
 func (x *ConsoleLogFollowStop) Reset() {
 	*x = ConsoleLogFollowStop{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[123]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14675,7 +14887,7 @@ func (x *ConsoleLogFollowStop) String() string {
 func (*ConsoleLogFollowStop) ProtoMessage() {}
 
 func (x *ConsoleLogFollowStop) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[123]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14688,7 +14900,7 @@ func (x *ConsoleLogFollowStop) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsoleLogFollowStop.ProtoReflect.Descriptor instead.
 func (*ConsoleLogFollowStop) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{123}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *ConsoleLogFollowStop) GetConsoleLogStreamId() string {
@@ -14724,7 +14936,7 @@ type InferenceServiceReplicaJobRequest struct {
 
 func (x *InferenceServiceReplicaJobRequest) Reset() {
 	*x = InferenceServiceReplicaJobRequest{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[124]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14736,7 +14948,7 @@ func (x *InferenceServiceReplicaJobRequest) String() string {
 func (*InferenceServiceReplicaJobRequest) ProtoMessage() {}
 
 func (x *InferenceServiceReplicaJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[124]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14749,7 +14961,7 @@ func (x *InferenceServiceReplicaJobRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use InferenceServiceReplicaJobRequest.ProtoReflect.Descriptor instead.
 func (*InferenceServiceReplicaJobRequest) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{124}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *InferenceServiceReplicaJobRequest) GetRequestId() string {
@@ -14855,7 +15067,7 @@ type StartInferenceServiceReplicaJob struct {
 
 func (x *StartInferenceServiceReplicaJob) Reset() {
 	*x = StartInferenceServiceReplicaJob{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[125]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14867,7 +15079,7 @@ func (x *StartInferenceServiceReplicaJob) String() string {
 func (*StartInferenceServiceReplicaJob) ProtoMessage() {}
 
 func (x *StartInferenceServiceReplicaJob) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[125]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14880,7 +15092,7 @@ func (x *StartInferenceServiceReplicaJob) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartInferenceServiceReplicaJob.ProtoReflect.Descriptor instead.
 func (*StartInferenceServiceReplicaJob) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{125}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *StartInferenceServiceReplicaJob) GetInferenceServiceReplicaId() string {
@@ -14918,7 +15130,7 @@ type ReadInferenceServiceReplicaJob struct {
 
 func (x *ReadInferenceServiceReplicaJob) Reset() {
 	*x = ReadInferenceServiceReplicaJob{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[126]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14930,7 +15142,7 @@ func (x *ReadInferenceServiceReplicaJob) String() string {
 func (*ReadInferenceServiceReplicaJob) ProtoMessage() {}
 
 func (x *ReadInferenceServiceReplicaJob) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[126]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14943,7 +15155,7 @@ func (x *ReadInferenceServiceReplicaJob) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadInferenceServiceReplicaJob.ProtoReflect.Descriptor instead.
 func (*ReadInferenceServiceReplicaJob) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{126}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *ReadInferenceServiceReplicaJob) GetInferenceServiceReplicaId() string {
@@ -14972,7 +15184,7 @@ type CancelInferenceServiceReplicaJob struct {
 
 func (x *CancelInferenceServiceReplicaJob) Reset() {
 	*x = CancelInferenceServiceReplicaJob{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[127]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14984,7 +15196,7 @@ func (x *CancelInferenceServiceReplicaJob) String() string {
 func (*CancelInferenceServiceReplicaJob) ProtoMessage() {}
 
 func (x *CancelInferenceServiceReplicaJob) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[127]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14997,7 +15209,7 @@ func (x *CancelInferenceServiceReplicaJob) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelInferenceServiceReplicaJob.ProtoReflect.Descriptor instead.
 func (*CancelInferenceServiceReplicaJob) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{127}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *CancelInferenceServiceReplicaJob) GetInferenceServiceReplicaId() string {
@@ -15028,7 +15240,7 @@ type InferenceServiceReplicaJobResult struct {
 
 func (x *InferenceServiceReplicaJobResult) Reset() {
 	*x = InferenceServiceReplicaJobResult{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[128]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15040,7 +15252,7 @@ func (x *InferenceServiceReplicaJobResult) String() string {
 func (*InferenceServiceReplicaJobResult) ProtoMessage() {}
 
 func (x *InferenceServiceReplicaJobResult) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[128]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15053,7 +15265,7 @@ func (x *InferenceServiceReplicaJobResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferenceServiceReplicaJobResult.ProtoReflect.Descriptor instead.
 func (*InferenceServiceReplicaJobResult) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{128}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{129}
 }
 
 func (x *InferenceServiceReplicaJobResult) GetRequestId() string {
@@ -15116,7 +15328,7 @@ type InferenceServiceReplicaJob struct {
 
 func (x *InferenceServiceReplicaJob) Reset() {
 	*x = InferenceServiceReplicaJob{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[129]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15128,7 +15340,7 @@ func (x *InferenceServiceReplicaJob) String() string {
 func (*InferenceServiceReplicaJob) ProtoMessage() {}
 
 func (x *InferenceServiceReplicaJob) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[129]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15141,7 +15353,7 @@ func (x *InferenceServiceReplicaJob) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InferenceServiceReplicaJob.ProtoReflect.Descriptor instead.
 func (*InferenceServiceReplicaJob) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{129}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{130}
 }
 
 func (x *InferenceServiceReplicaJob) GetInferenceServiceReplicaJobId() string {
@@ -15239,7 +15451,7 @@ type InferenceServiceReplicaJobOutputLine struct {
 
 func (x *InferenceServiceReplicaJobOutputLine) Reset() {
 	*x = InferenceServiceReplicaJobOutputLine{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[130]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15251,7 +15463,7 @@ func (x *InferenceServiceReplicaJobOutputLine) String() string {
 func (*InferenceServiceReplicaJobOutputLine) ProtoMessage() {}
 
 func (x *InferenceServiceReplicaJobOutputLine) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[130]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15264,7 +15476,7 @@ func (x *InferenceServiceReplicaJobOutputLine) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use InferenceServiceReplicaJobOutputLine.ProtoReflect.Descriptor instead.
 func (*InferenceServiceReplicaJobOutputLine) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{130}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{131}
 }
 
 func (x *InferenceServiceReplicaJobOutputLine) GetStream() string {
@@ -15305,7 +15517,7 @@ type NodeMaintenance struct {
 
 func (x *NodeMaintenance) Reset() {
 	*x = NodeMaintenance{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[131]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15317,7 +15529,7 @@ func (x *NodeMaintenance) String() string {
 func (*NodeMaintenance) ProtoMessage() {}
 
 func (x *NodeMaintenance) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[131]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15330,7 +15542,7 @@ func (x *NodeMaintenance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeMaintenance.ProtoReflect.Descriptor instead.
 func (*NodeMaintenance) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{131}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{132}
 }
 
 func (x *NodeMaintenance) GetPhase() MaintenancePhase {
@@ -15390,7 +15602,7 @@ type MaintenanceRequester struct {
 
 func (x *MaintenanceRequester) Reset() {
 	*x = MaintenanceRequester{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[132]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15402,7 +15614,7 @@ func (x *MaintenanceRequester) String() string {
 func (*MaintenanceRequester) ProtoMessage() {}
 
 func (x *MaintenanceRequester) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[132]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15415,7 +15627,7 @@ func (x *MaintenanceRequester) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MaintenanceRequester.ProtoReflect.Descriptor instead.
 func (*MaintenanceRequester) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{132}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{133}
 }
 
 func (x *MaintenanceRequester) GetRequester() isMaintenanceRequester_Requester {
@@ -15491,7 +15703,7 @@ type ControlPlaneMaintenanceRequest struct {
 
 func (x *ControlPlaneMaintenanceRequest) Reset() {
 	*x = ControlPlaneMaintenanceRequest{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[133]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15503,7 +15715,7 @@ func (x *ControlPlaneMaintenanceRequest) String() string {
 func (*ControlPlaneMaintenanceRequest) ProtoMessage() {}
 
 func (x *ControlPlaneMaintenanceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[133]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15516,7 +15728,7 @@ func (x *ControlPlaneMaintenanceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ControlPlaneMaintenanceRequest.ProtoReflect.Descriptor instead.
 func (*ControlPlaneMaintenanceRequest) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{133}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *ControlPlaneMaintenanceRequest) GetRequestId() string {
@@ -15534,7 +15746,7 @@ type NodeAutomaticMaintenance struct {
 
 func (x *NodeAutomaticMaintenance) Reset() {
 	*x = NodeAutomaticMaintenance{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[134]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15546,7 +15758,7 @@ func (x *NodeAutomaticMaintenance) String() string {
 func (*NodeAutomaticMaintenance) ProtoMessage() {}
 
 func (x *NodeAutomaticMaintenance) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[134]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15559,7 +15771,7 @@ func (x *NodeAutomaticMaintenance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeAutomaticMaintenance.ProtoReflect.Descriptor instead.
 func (*NodeAutomaticMaintenance) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{134}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{135}
 }
 
 // Start or end the node's maintenance. The node answers with a MaintenanceResult.
@@ -15577,7 +15789,7 @@ type MaintenanceRequest struct {
 
 func (x *MaintenanceRequest) Reset() {
 	*x = MaintenanceRequest{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[135]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15589,7 +15801,7 @@ func (x *MaintenanceRequest) String() string {
 func (*MaintenanceRequest) ProtoMessage() {}
 
 func (x *MaintenanceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[135]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15602,7 +15814,7 @@ func (x *MaintenanceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MaintenanceRequest.ProtoReflect.Descriptor instead.
 func (*MaintenanceRequest) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{135}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{136}
 }
 
 func (x *MaintenanceRequest) GetRequestId() string {
@@ -15668,7 +15880,7 @@ type StartMaintenance struct {
 
 func (x *StartMaintenance) Reset() {
 	*x = StartMaintenance{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[136]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15680,7 +15892,7 @@ func (x *StartMaintenance) String() string {
 func (*StartMaintenance) ProtoMessage() {}
 
 func (x *StartMaintenance) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[136]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15693,7 +15905,7 @@ func (x *StartMaintenance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartMaintenance.ProtoReflect.Descriptor instead.
 func (*StartMaintenance) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{136}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{137}
 }
 
 func (x *StartMaintenance) GetNote() string {
@@ -15721,7 +15933,7 @@ type EndMaintenance struct {
 
 func (x *EndMaintenance) Reset() {
 	*x = EndMaintenance{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[137]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15733,7 +15945,7 @@ func (x *EndMaintenance) String() string {
 func (*EndMaintenance) ProtoMessage() {}
 
 func (x *EndMaintenance) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[137]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15746,7 +15958,7 @@ func (x *EndMaintenance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndMaintenance.ProtoReflect.Descriptor instead.
 func (*EndMaintenance) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{137}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{138}
 }
 
 type MaintenanceResult struct {
@@ -15768,7 +15980,7 @@ type MaintenanceResult struct {
 
 func (x *MaintenanceResult) Reset() {
 	*x = MaintenanceResult{}
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[138]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15780,7 +15992,7 @@ func (x *MaintenanceResult) String() string {
 func (*MaintenanceResult) ProtoMessage() {}
 
 func (x *MaintenanceResult) ProtoReflect() protoreflect.Message {
-	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[138]
+	mi := &file_onprem_ai_platform_v1_inference_management_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15793,7 +16005,7 @@ func (x *MaintenanceResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MaintenanceResult.ProtoReflect.Descriptor instead.
 func (*MaintenanceResult) Descriptor() ([]byte, []int) {
-	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{138}
+	return file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP(), []int{139}
 }
 
 func (x *MaintenanceResult) GetRequestId() string {
@@ -16148,7 +16360,7 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\vmig_profile\x18\x04 \x01(\tR\n" +
 	"migProfile\x12\x1d\n" +
 	"\n" +
-	"device_ids\x18\x05 \x03(\tR\tdeviceIdsJ\x04\b\x06\x10\aR\x15vram_allocation_bytes\"\x8e\x0f\n" +
+	"device_ids\x18\x05 \x03(\tR\tdeviceIdsJ\x04\b\x06\x10\aR\x15vram_allocation_bytes\"\xc9\x0f\n" +
 	"\fNodeSnapshot\x12\x1f\n" +
 	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
 	"snapshotId\x12*\n" +
@@ -16175,8 +16387,18 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"3announced_control_plane_endpoints_unreachable_since\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR.announcedControlPlaneEndpointsUnreachableSince\x12\x8f\x01\n" +
 	"'announced_control_plane_endpoint_checks\x18\x16 \x03(\v29.onprem_ai.platform.v1.AnnouncedControlPlaneEndpointCheckR#announcedControlPlaneEndpointChecks\x12H\n" +
 	"\vmaintenance\x18\x17 \x01(\v2&.onprem_ai.platform.v1.NodeMaintenanceR\vmaintenance\x12N\n" +
-	"\x10cached_file_sets\x18\x18 \x03(\v2$.onprem_ai.platform.v1.CachedFileSetR\x0ecachedFileSetsB.\n" +
-	",_management_stream_through_recovery_endpointJ\x04\b\b\x10\tR\vgpu_devices\"\x85\x02\n" +
+	"\x10cached_file_sets\x18\x18 \x03(\v2$.onprem_ai.platform.v1.CachedFileSetR\x0ecachedFileSets\x129\n" +
+	"\bdisk_use\x18\x19 \x03(\v2\x1e.onprem_ai.platform.v1.DiskUseR\adiskUseB.\n" +
+	",_management_stream_through_recovery_endpointJ\x04\b\b\x10\tR\vgpu_devices\"\x9c\x02\n" +
+	"\aDiskUse\x126\n" +
+	"\x04type\x18\x01 \x01(\x0e2\".onprem_ai.platform.v1.DiskUseTypeR\x04type\x12\x16\n" +
+	"\x06device\x18\x02 \x01(\tR\x06device\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x03 \x01(\x04R\tsizeBytes\x12+\n" +
+	"\x11reclaimable_bytes\x18\x04 \x01(\x04R\x10reclaimableBytes\x128\n" +
+	"\x05error\x18\x05 \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\x12;\n" +
+	"\vmeasured_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"measuredAt\"\x85\x02\n" +
 	"\x19GpuHealthMonitoringStatus\x12L\n" +
 	"\x05state\x18\x01 \x01(\x0e26.onprem_ai.platform.v1.GpuHealthMonitoringStatus.StateR\x05state\x12%\n" +
 	"\x0efailure_reason\x18\x02 \x01(\tR\rfailureReason\x12&\n" +
@@ -16468,7 +16690,7 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1e\n" +
 	"\n" +
 	"confidence\x18\x02 \x01(\tR\n" +
-	"confidence\"\xae\x02\n" +
+	"confidence\"\xc6\x02\n" +
 	"\x10StorageInventory\x126\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\".onprem_ai.platform.v1.StorageKindR\x04kind\x12\x1d\n" +
 	"\n" +
@@ -16478,7 +16700,8 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"used_bytes\x18\x04 \x01(\x04R\tusedBytes\x12'\n" +
 	"\x0favailable_bytes\x18\x05 \x01(\x04R\x0eavailableBytes\x12\x1a\n" +
 	"\bwritable\x18\x06 \x01(\bR\bwritable\x128\n" +
-	"\x05error\x18\a \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\"\xcb\x02\n" +
+	"\x05error\x18\a \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\x12\x16\n" +
+	"\x06device\x18\b \x01(\tR\x06device\"\xcb\x02\n" +
 	"\x14ModelWeightDirectory\x12\x1f\n" +
 	"\vresource_id\x18\x01 \x01(\tR\n" +
 	"resourceId\x12%\n" +
@@ -16488,7 +16711,7 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"size_bytes\x18\x03 \x01(\x04R\tsizeBytes\x12:\n" +
 	"\x05files\x18\x04 \x03(\v2$.onprem_ai.platform.v1.LocalArtifactR\x05files\x12:\n" +
 	"\x05phase\x18\x05 \x01(\x0e2$.onprem_ai.platform.v1.ResourcePhaseR\x05phase\x128\n" +
-	"\x05error\x18\x06 \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\"\xd4\x03\n" +
+	"\x05error\x18\x06 \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\"\x92\x04\n" +
 	"\rCachedFileSet\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1b\n" +
 	"\tcache_key\x18\x02 \x01(\tR\bcacheKey\x12%\n" +
@@ -16499,13 +16722,16 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\x05files\x18\x06 \x03(\v2$.onprem_ai.platform.v1.LocalArtifactR\x05files\x12:\n" +
 	"\x05phase\x18\a \x01(\x0e2$.onprem_ai.platform.v1.ResourcePhaseR\x05phase\x128\n" +
 	"\x05error\x18\b \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\x123\n" +
-	"\x13unshared_size_bytes\x18\t \x01(\x04H\x00R\x11unsharedSizeBytes\x88\x01\x01B\x16\n" +
+	"\x13unshared_size_bytes\x18\t \x01(\x04H\x00R\x11unsharedSizeBytes\x88\x01\x01\x12<\n" +
+	"\flast_used_at\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"lastUsedAtB\x16\n" +
 	"\x14_unshared_size_bytes\"k\n" +
 	"\rLocalArtifact\x12#\n" +
 	"\rrelative_path\x18\x01 \x01(\tR\frelativePath\x12\x1d\n" +
 	"\n" +
 	"size_bytes\x18\x02 \x01(\x04R\tsizeBytes\x12\x16\n" +
-	"\x06sha256\x18\x03 \x01(\tR\x06sha256\"\x83\x02\n" +
+	"\x06sha256\x18\x03 \x01(\tR\x06sha256\"\xc1\x02\n" +
 	"\n" +
 	"ModelImage\x12\x1f\n" +
 	"\vresource_id\x18\x01 \x01(\tR\n" +
@@ -16515,7 +16741,9 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\n" +
 	"size_bytes\x18\x04 \x01(\x04R\tsizeBytes\x12:\n" +
 	"\x05phase\x18\x05 \x01(\x0e2$.onprem_ai.platform.v1.ResourcePhaseR\x05phase\x128\n" +
-	"\x05error\x18\x06 \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\"\x90\x05\n" +
+	"\x05error\x18\x06 \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\x12<\n" +
+	"\flast_used_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"lastUsedAt\"\x90\x05\n" +
 	"\x10TransferProgress\x12\x1f\n" +
 	"\vtransfer_id\x18\x01 \x01(\tR\n" +
 	"transferId\x12\x1f\n" +
@@ -17191,7 +17419,15 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\x11TransportProtocol\x12\"\n" +
 	"\x1eTRANSPORT_PROTOCOL_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16TRANSPORT_PROTOCOL_TCP\x10\x01\x12\x1a\n" +
-	"\x16TRANSPORT_PROTOCOL_UDP\x10\x02*l\n" +
+	"\x16TRANSPORT_PROTOCOL_UDP\x10\x02*\x83\x02\n" +
+	"\vDiskUseType\x12\x1d\n" +
+	"\x19DISK_USE_TYPE_UNSPECIFIED\x10\x00\x12\"\n" +
+	"\x1eDISK_USE_TYPE_CONTAINER_IMAGES\x10\x01\x12\x1c\n" +
+	"\x18DISK_USE_TYPE_CONTAINERS\x10\x02\x12#\n" +
+	"\x1fDISK_USE_TYPE_CONTAINER_VOLUMES\x10\x03\x12'\n" +
+	"#DISK_USE_TYPE_CONTAINER_BUILD_CACHE\x10\x04\x12\x1e\n" +
+	"\x1aDISK_USE_TYPE_CONSOLE_LOGS\x10\x05\x12%\n" +
+	"!DISK_USE_TYPE_INFERENCE_NODE_DATA\x10\x06*l\n" +
 	"\vStorageKind\x12\x1c\n" +
 	"\x18STORAGE_KIND_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aSTORAGE_KIND_MODEL_WEIGHTS\x10\x01\x12\x1f\n" +
@@ -17354,8 +17590,8 @@ func file_onprem_ai_platform_v1_inference_management_proto_rawDescGZIP() []byte 
 	return file_onprem_ai_platform_v1_inference_management_proto_rawDescData
 }
 
-var file_onprem_ai_platform_v1_inference_management_proto_enumTypes = make([]protoimpl.EnumInfo, 41)
-var file_onprem_ai_platform_v1_inference_management_proto_msgTypes = make([]protoimpl.MessageInfo, 144)
+var file_onprem_ai_platform_v1_inference_management_proto_enumTypes = make([]protoimpl.EnumInfo, 42)
+var file_onprem_ai_platform_v1_inference_management_proto_msgTypes = make([]protoimpl.MessageInfo, 145)
 var file_onprem_ai_platform_v1_inference_management_proto_goTypes = []any{
 	(InferenceEngineDetectionStatus)(0),          // 0: onprem_ai.platform.v1.InferenceEngineDetectionStatus
 	(ProviderDependencyForm)(0),                  // 1: onprem_ai.platform.v1.ProviderDependencyForm
@@ -17375,467 +17611,475 @@ var file_onprem_ai_platform_v1_inference_management_proto_goTypes = []any{
 	(GpuMode)(0),                                 // 15: onprem_ai.platform.v1.GpuMode
 	(IngressExposure)(0),                         // 16: onprem_ai.platform.v1.IngressExposure
 	(TransportProtocol)(0),                       // 17: onprem_ai.platform.v1.TransportProtocol
-	(StorageKind)(0),                             // 18: onprem_ai.platform.v1.StorageKind
-	(TransferPhase)(0),                           // 19: onprem_ai.platform.v1.TransferPhase
-	(GpuHealth)(0),                               // 20: onprem_ai.platform.v1.GpuHealth
-	(InferenceGatewayRoutePhase)(0),              // 21: onprem_ai.platform.v1.InferenceGatewayRoutePhase
-	(ContainerState)(0),                          // 22: onprem_ai.platform.v1.ContainerState
-	(ContainerHealth)(0),                         // 23: onprem_ai.platform.v1.ContainerHealth
-	(InferenceServiceReplicaPhase)(0),            // 24: onprem_ai.platform.v1.InferenceServiceReplicaPhase
-	(ConnectionKind)(0),                          // 25: onprem_ai.platform.v1.ConnectionKind
-	(ConnectionPhase)(0),                         // 26: onprem_ai.platform.v1.ConnectionPhase
-	(FileTransferDirection)(0),                   // 27: onprem_ai.platform.v1.FileTransferDirection
-	(ErrorReportPlane)(0),                        // 28: onprem_ai.platform.v1.ErrorReportPlane
-	(ErrorReportPackageState)(0),                 // 29: onprem_ai.platform.v1.ErrorReportPackageState
-	(DeviceProcessAttribution)(0),                // 30: onprem_ai.platform.v1.DeviceProcessAttribution
-	(ComputeDeviceProcessOwnership)(0),           // 31: onprem_ai.platform.v1.ComputeDeviceProcessOwnership
-	(TerminationOutcome)(0),                      // 32: onprem_ai.platform.v1.TerminationOutcome
-	(TerminationMechanism)(0),                    // 33: onprem_ai.platform.v1.TerminationMechanism
-	(HostLog)(0),                                 // 34: onprem_ai.platform.v1.HostLog
-	(ConsoleLogSource)(0),                        // 35: onprem_ai.platform.v1.ConsoleLogSource
-	(ConsoleLogStreamOutcome)(0),                 // 36: onprem_ai.platform.v1.ConsoleLogStreamOutcome
-	(InferenceServiceReplicaJobState)(0),         // 37: onprem_ai.platform.v1.InferenceServiceReplicaJobState
-	(MaintenancePhase)(0),                        // 38: onprem_ai.platform.v1.MaintenancePhase
-	(MaintenanceReason)(0),                       // 39: onprem_ai.platform.v1.MaintenanceReason
-	(GpuHealthMonitoringStatus_State)(0),         // 40: onprem_ai.platform.v1.GpuHealthMonitoringStatus.State
-	(*EnrollInferenceNodeRequest)(nil),           // 41: onprem_ai.platform.v1.EnrollInferenceNodeRequest
-	(*EnrollInferenceNodeResponse)(nil),          // 42: onprem_ai.platform.v1.EnrollInferenceNodeResponse
-	(*LeaveInferenceNodeRequest)(nil),            // 43: onprem_ai.platform.v1.LeaveInferenceNodeRequest
-	(*LeaveInferenceNodeResponse)(nil),           // 44: onprem_ai.platform.v1.LeaveInferenceNodeResponse
-	(*InferenceNodeMessage)(nil),                 // 45: onprem_ai.platform.v1.InferenceNodeMessage
-	(*ControlPlaneMessage)(nil),                  // 46: onprem_ai.platform.v1.ControlPlaneMessage
-	(*ManagementStreamHeartbeat)(nil),            // 47: onprem_ai.platform.v1.ManagementStreamHeartbeat
-	(*InferenceNodeCertificateRenewal)(nil),      // 48: onprem_ai.platform.v1.InferenceNodeCertificateRenewal
-	(*InferenceNodeCertificateIssued)(nil),       // 49: onprem_ai.platform.v1.InferenceNodeCertificateIssued
-	(*AdoptIdentity)(nil),                        // 50: onprem_ai.platform.v1.AdoptIdentity
-	(*NodeHello)(nil),                            // 51: onprem_ai.platform.v1.NodeHello
-	(*NodeCapabilities)(nil),                     // 52: onprem_ai.platform.v1.NodeCapabilities
-	(*ProbeEvidence)(nil),                        // 53: onprem_ai.platform.v1.ProbeEvidence
-	(*InferenceEngineDetection)(nil),             // 54: onprem_ai.platform.v1.InferenceEngineDetection
-	(*ProviderDetection)(nil),                    // 55: onprem_ai.platform.v1.ProviderDetection
-	(*ProviderDependencyVersion)(nil),            // 56: onprem_ai.platform.v1.ProviderDependencyVersion
-	(*ProviderCapability)(nil),                   // 57: onprem_ai.platform.v1.ProviderCapability
-	(*DetectedHardware)(nil),                     // 58: onprem_ai.platform.v1.DetectedHardware
-	(*ControlHello)(nil),                         // 59: onprem_ai.platform.v1.ControlHello
-	(*ControlPlaneTopology)(nil),                 // 60: onprem_ai.platform.v1.ControlPlaneTopology
-	(*ControlPlaneEndpoint)(nil),                 // 61: onprem_ai.platform.v1.ControlPlaneEndpoint
-	(*DesiredState)(nil),                         // 62: onprem_ai.platform.v1.DesiredState
-	(*LifecycleManagerReleaseSpec)(nil),          // 63: onprem_ai.platform.v1.LifecycleManagerReleaseSpec
-	(*ModelStorageSpec)(nil),                     // 64: onprem_ai.platform.v1.ModelStorageSpec
-	(*ErrorReportSettings)(nil),                  // 65: onprem_ai.platform.v1.ErrorReportSettings
-	(*ModelWeightSpec)(nil),                      // 66: onprem_ai.platform.v1.ModelWeightSpec
-	(*CachedFileSets)(nil),                       // 67: onprem_ai.platform.v1.CachedFileSets
-	(*CachedFileSetSpec)(nil),                    // 68: onprem_ai.platform.v1.CachedFileSetSpec
-	(*CachedFileSetSource)(nil),                  // 69: onprem_ai.platform.v1.CachedFileSetSource
-	(*FileSelection)(nil),                        // 70: onprem_ai.platform.v1.FileSelection
-	(*OnpremAiModelSource)(nil),                  // 71: onprem_ai.platform.v1.OnpremAiModelSource
-	(*HuggingFaceModelSource)(nil),               // 72: onprem_ai.platform.v1.HuggingFaceModelSource
-	(*ModelImageSpec)(nil),                       // 73: onprem_ai.platform.v1.ModelImageSpec
-	(*ConnectionSpec)(nil),                       // 74: onprem_ai.platform.v1.ConnectionSpec
-	(*DesiredStateResult)(nil),                   // 75: onprem_ai.platform.v1.DesiredStateResult
-	(*ResourceResult)(nil),                       // 76: onprem_ai.platform.v1.ResourceResult
-	(*InferenceServiceReplicaSpec)(nil),          // 77: onprem_ai.platform.v1.InferenceServiceReplicaSpec
-	(*GatewayUpstream)(nil),                      // 78: onprem_ai.platform.v1.GatewayUpstream
-	(*GatewayPathPrefix)(nil),                    // 79: onprem_ai.platform.v1.GatewayPathPrefix
-	(*ApiFamilyUpstream)(nil),                    // 80: onprem_ai.platform.v1.ApiFamilyUpstream
-	(*DeploymentPlanReference)(nil),              // 81: onprem_ai.platform.v1.DeploymentPlanReference
-	(*PinnedEnvFile)(nil),                        // 82: onprem_ai.platform.v1.PinnedEnvFile
-	(*DeploymentPlanFile)(nil),                   // 83: onprem_ai.platform.v1.DeploymentPlanFile
-	(*DirectProcessExecutionSpec)(nil),           // 84: onprem_ai.platform.v1.DirectProcessExecutionSpec
-	(*EnvironmentVariable)(nil),                  // 85: onprem_ai.platform.v1.EnvironmentVariable
-	(*HealthCheckSpec)(nil),                      // 86: onprem_ai.platform.v1.HealthCheckSpec
-	(*HttpHealthCheck)(nil),                      // 87: onprem_ai.platform.v1.HttpHealthCheck
-	(*TcpHealthCheck)(nil),                       // 88: onprem_ai.platform.v1.TcpHealthCheck
-	(*ReplicaTransitionPolicy)(nil),              // 89: onprem_ai.platform.v1.ReplicaTransitionPolicy
-	(*GpuDrainPolicy)(nil),                       // 90: onprem_ai.platform.v1.GpuDrainPolicy
-	(*GpuRequest)(nil),                           // 91: onprem_ai.platform.v1.GpuRequest
-	(*NodeSnapshot)(nil),                         // 92: onprem_ai.platform.v1.NodeSnapshot
-	(*GpuHealthMonitoringStatus)(nil),            // 93: onprem_ai.platform.v1.GpuHealthMonitoringStatus
-	(*ObservedPublicAddress)(nil),                // 94: onprem_ai.platform.v1.ObservedPublicAddress
-	(*NodeDataDirectories)(nil),                  // 95: onprem_ai.platform.v1.NodeDataDirectories
-	(*NodeHardwareInventory)(nil),                // 96: onprem_ai.platform.v1.NodeHardwareInventory
-	(*DiskIdentity)(nil),                         // 97: onprem_ai.platform.v1.DiskIdentity
-	(*FilesystemIdentity)(nil),                   // 98: onprem_ai.platform.v1.FilesystemIdentity
-	(*OperatingSystemIdentity)(nil),              // 99: onprem_ai.platform.v1.OperatingSystemIdentity
-	(*SystemIdentity)(nil),                       // 100: onprem_ai.platform.v1.SystemIdentity
-	(*BaseboardIdentity)(nil),                    // 101: onprem_ai.platform.v1.BaseboardIdentity
-	(*FirmwareIdentity)(nil),                     // 102: onprem_ai.platform.v1.FirmwareIdentity
-	(*ProcessorIdentity)(nil),                    // 103: onprem_ai.platform.v1.ProcessorIdentity
-	(*ComputeDevice)(nil),                        // 104: onprem_ai.platform.v1.ComputeDevice
-	(*GpuPairConnection)(nil),                    // 105: onprem_ai.platform.v1.GpuPairConnection
-	(*PciIdentity)(nil),                          // 106: onprem_ai.platform.v1.PciIdentity
-	(*ComputeDeviceMemory)(nil),                  // 107: onprem_ai.platform.v1.ComputeDeviceMemory
-	(*ComputeDeviceAccessBackend)(nil),           // 108: onprem_ai.platform.v1.ComputeDeviceAccessBackend
-	(*IdentitySource)(nil),                       // 109: onprem_ai.platform.v1.IdentitySource
-	(*StorageInventory)(nil),                     // 110: onprem_ai.platform.v1.StorageInventory
-	(*ModelWeightDirectory)(nil),                 // 111: onprem_ai.platform.v1.ModelWeightDirectory
-	(*CachedFileSet)(nil),                        // 112: onprem_ai.platform.v1.CachedFileSet
-	(*LocalArtifact)(nil),                        // 113: onprem_ai.platform.v1.LocalArtifact
-	(*ModelImage)(nil),                           // 114: onprem_ai.platform.v1.ModelImage
-	(*TransferProgress)(nil),                     // 115: onprem_ai.platform.v1.TransferProgress
-	(*InferenceServiceReplicaStatus)(nil),        // 116: onprem_ai.platform.v1.InferenceServiceReplicaStatus
-	(*InferenceGatewayRouteStatus)(nil),          // 117: onprem_ai.platform.v1.InferenceGatewayRouteStatus
-	(*GpuAllocation)(nil),                        // 118: onprem_ai.platform.v1.GpuAllocation
-	(*PortAllocation)(nil),                       // 119: onprem_ai.platform.v1.PortAllocation
-	(*ContainerStatus)(nil),                      // 120: onprem_ai.platform.v1.ContainerStatus
-	(*AnnouncedControlPlaneEndpointCheck)(nil),   // 121: onprem_ai.platform.v1.AnnouncedControlPlaneEndpointCheck
-	(*ConnectionStatus)(nil),                     // 122: onprem_ai.platform.v1.ConnectionStatus
-	(*NodeEvent)(nil),                            // 123: onprem_ai.platform.v1.NodeEvent
-	(*SoftwareUpdateNotice)(nil),                 // 124: onprem_ai.platform.v1.SoftwareUpdateNotice
-	(*NodeTelemetry)(nil),                        // 125: onprem_ai.platform.v1.NodeTelemetry
-	(*ReplicaGpuUsage)(nil),                      // 126: onprem_ai.platform.v1.ReplicaGpuUsage
-	(*ContainerTelemetry)(nil),                   // 127: onprem_ai.platform.v1.ContainerTelemetry
-	(*HostTelemetry)(nil),                        // 128: onprem_ai.platform.v1.HostTelemetry
-	(*FilesystemUsage)(nil),                      // 129: onprem_ai.platform.v1.FilesystemUsage
-	(*GpuTelemetry)(nil),                         // 130: onprem_ai.platform.v1.GpuTelemetry
-	(*MigDeviceTelemetry)(nil),                   // 131: onprem_ai.platform.v1.MigDeviceTelemetry
-	(*ModelStorageRequest)(nil),                  // 132: onprem_ai.platform.v1.ModelStorageRequest
-	(*ModelStorageListFilesRequest)(nil),         // 133: onprem_ai.platform.v1.ModelStorageListFilesRequest
-	(*ModelStorageAccessRequest)(nil),            // 134: onprem_ai.platform.v1.ModelStorageAccessRequest
-	(*ModelStorageResponse)(nil),                 // 135: onprem_ai.platform.v1.ModelStorageResponse
-	(*ModelStorageFileList)(nil),                 // 136: onprem_ai.platform.v1.ModelStorageFileList
-	(*ModelStorageFile)(nil),                     // 137: onprem_ai.platform.v1.ModelStorageFile
-	(*ModelStorageAccess)(nil),                   // 138: onprem_ai.platform.v1.ModelStorageAccess
-	(*InferenceServiceReplicaEvent)(nil),         // 139: onprem_ai.platform.v1.InferenceServiceReplicaEvent
-	(*SnapshotRequest)(nil),                      // 140: onprem_ai.platform.v1.SnapshotRequest
-	(*FileTransferRequest)(nil),                  // 141: onprem_ai.platform.v1.FileTransferRequest
-	(*FileTransferCompleted)(nil),                // 142: onprem_ai.platform.v1.FileTransferCompleted
-	(*ErrorDetail)(nil),                          // 143: onprem_ai.platform.v1.ErrorDetail
-	(*ErrorReportPackageFile)(nil),               // 144: onprem_ai.platform.v1.ErrorReportPackageFile
-	(*ErrorReport)(nil),                          // 145: onprem_ai.platform.v1.ErrorReport
-	(*ComputeDeviceProcessRequest)(nil),          // 146: onprem_ai.platform.v1.ComputeDeviceProcessRequest
-	(*ComputeDeviceProcess)(nil),                 // 147: onprem_ai.platform.v1.ComputeDeviceProcess
-	(*ComputeDeviceProcessResult)(nil),           // 148: onprem_ai.platform.v1.ComputeDeviceProcessResult
-	(*TerminateComputeDeviceProcessRequest)(nil), // 149: onprem_ai.platform.v1.TerminateComputeDeviceProcessRequest
-	(*TerminateComputeDeviceProcessResult)(nil),  // 150: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult
-	(*ChangeCachedFileSetDirectoryRequest)(nil),  // 151: onprem_ai.platform.v1.ChangeCachedFileSetDirectoryRequest
-	(*ChangeCachedFileSetDirectoryResult)(nil),   // 152: onprem_ai.platform.v1.ChangeCachedFileSetDirectoryResult
-	(*RestartLifecycleManagerRequest)(nil),       // 153: onprem_ai.platform.v1.RestartLifecycleManagerRequest
-	(*RestartLifecycleManagerResult)(nil),        // 154: onprem_ai.platform.v1.RestartLifecycleManagerResult
-	(*ContainerInspectRequest)(nil),              // 155: onprem_ai.platform.v1.ContainerInspectRequest
-	(*ContainerInspectResult)(nil),               // 156: onprem_ai.platform.v1.ContainerInspectResult
-	(*HostLogReadRequest)(nil),                   // 157: onprem_ai.platform.v1.HostLogReadRequest
-	(*HostLogReadResult)(nil),                    // 158: onprem_ai.platform.v1.HostLogReadResult
-	(*ContainerProcessRow)(nil),                  // 159: onprem_ai.platform.v1.ContainerProcessRow
-	(*ContainerMount)(nil),                       // 160: onprem_ai.platform.v1.ContainerMount
-	(*ConsoleLogChunk)(nil),                      // 161: onprem_ai.platform.v1.ConsoleLogChunk
-	(*ConsoleLogFollowRequest)(nil),              // 162: onprem_ai.platform.v1.ConsoleLogFollowRequest
-	(*InferenceServiceReplicaOutputTarget)(nil),  // 163: onprem_ai.platform.v1.InferenceServiceReplicaOutputTarget
-	(*ConsoleLogFollowStop)(nil),                 // 164: onprem_ai.platform.v1.ConsoleLogFollowStop
-	(*InferenceServiceReplicaJobRequest)(nil),    // 165: onprem_ai.platform.v1.InferenceServiceReplicaJobRequest
-	(*StartInferenceServiceReplicaJob)(nil),      // 166: onprem_ai.platform.v1.StartInferenceServiceReplicaJob
-	(*ReadInferenceServiceReplicaJob)(nil),       // 167: onprem_ai.platform.v1.ReadInferenceServiceReplicaJob
-	(*CancelInferenceServiceReplicaJob)(nil),     // 168: onprem_ai.platform.v1.CancelInferenceServiceReplicaJob
-	(*InferenceServiceReplicaJobResult)(nil),     // 169: onprem_ai.platform.v1.InferenceServiceReplicaJobResult
-	(*InferenceServiceReplicaJob)(nil),           // 170: onprem_ai.platform.v1.InferenceServiceReplicaJob
-	(*InferenceServiceReplicaJobOutputLine)(nil), // 171: onprem_ai.platform.v1.InferenceServiceReplicaJobOutputLine
-	(*NodeMaintenance)(nil),                      // 172: onprem_ai.platform.v1.NodeMaintenance
-	(*MaintenanceRequester)(nil),                 // 173: onprem_ai.platform.v1.MaintenanceRequester
-	(*ControlPlaneMaintenanceRequest)(nil),       // 174: onprem_ai.platform.v1.ControlPlaneMaintenanceRequest
-	(*NodeAutomaticMaintenance)(nil),             // 175: onprem_ai.platform.v1.NodeAutomaticMaintenance
-	(*MaintenanceRequest)(nil),                   // 176: onprem_ai.platform.v1.MaintenanceRequest
-	(*StartMaintenance)(nil),                     // 177: onprem_ai.platform.v1.StartMaintenance
-	(*EndMaintenance)(nil),                       // 178: onprem_ai.platform.v1.EndMaintenance
-	(*MaintenanceResult)(nil),                    // 179: onprem_ai.platform.v1.MaintenanceResult
-	nil,                                          // 180: onprem_ai.platform.v1.ModelStorageAccess.ChecksumsEntry
-	nil,                                          // 181: onprem_ai.platform.v1.ModelStorageAccess.RequiredHeadersEntry
-	nil,                                          // 182: onprem_ai.platform.v1.InferenceServiceReplicaEvent.ContextEntry
-	nil,                                          // 183: onprem_ai.platform.v1.ErrorDetail.ContextEntry
-	nil,                                          // 184: onprem_ai.platform.v1.ErrorReport.InvolvedObjectIdsEntry
-	(*timestamppb.Timestamp)(nil),                // 185: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),                  // 186: google.protobuf.Duration
+	(DiskUseType)(0),                             // 18: onprem_ai.platform.v1.DiskUseType
+	(StorageKind)(0),                             // 19: onprem_ai.platform.v1.StorageKind
+	(TransferPhase)(0),                           // 20: onprem_ai.platform.v1.TransferPhase
+	(GpuHealth)(0),                               // 21: onprem_ai.platform.v1.GpuHealth
+	(InferenceGatewayRoutePhase)(0),              // 22: onprem_ai.platform.v1.InferenceGatewayRoutePhase
+	(ContainerState)(0),                          // 23: onprem_ai.platform.v1.ContainerState
+	(ContainerHealth)(0),                         // 24: onprem_ai.platform.v1.ContainerHealth
+	(InferenceServiceReplicaPhase)(0),            // 25: onprem_ai.platform.v1.InferenceServiceReplicaPhase
+	(ConnectionKind)(0),                          // 26: onprem_ai.platform.v1.ConnectionKind
+	(ConnectionPhase)(0),                         // 27: onprem_ai.platform.v1.ConnectionPhase
+	(FileTransferDirection)(0),                   // 28: onprem_ai.platform.v1.FileTransferDirection
+	(ErrorReportPlane)(0),                        // 29: onprem_ai.platform.v1.ErrorReportPlane
+	(ErrorReportPackageState)(0),                 // 30: onprem_ai.platform.v1.ErrorReportPackageState
+	(DeviceProcessAttribution)(0),                // 31: onprem_ai.platform.v1.DeviceProcessAttribution
+	(ComputeDeviceProcessOwnership)(0),           // 32: onprem_ai.platform.v1.ComputeDeviceProcessOwnership
+	(TerminationOutcome)(0),                      // 33: onprem_ai.platform.v1.TerminationOutcome
+	(TerminationMechanism)(0),                    // 34: onprem_ai.platform.v1.TerminationMechanism
+	(HostLog)(0),                                 // 35: onprem_ai.platform.v1.HostLog
+	(ConsoleLogSource)(0),                        // 36: onprem_ai.platform.v1.ConsoleLogSource
+	(ConsoleLogStreamOutcome)(0),                 // 37: onprem_ai.platform.v1.ConsoleLogStreamOutcome
+	(InferenceServiceReplicaJobState)(0),         // 38: onprem_ai.platform.v1.InferenceServiceReplicaJobState
+	(MaintenancePhase)(0),                        // 39: onprem_ai.platform.v1.MaintenancePhase
+	(MaintenanceReason)(0),                       // 40: onprem_ai.platform.v1.MaintenanceReason
+	(GpuHealthMonitoringStatus_State)(0),         // 41: onprem_ai.platform.v1.GpuHealthMonitoringStatus.State
+	(*EnrollInferenceNodeRequest)(nil),           // 42: onprem_ai.platform.v1.EnrollInferenceNodeRequest
+	(*EnrollInferenceNodeResponse)(nil),          // 43: onprem_ai.platform.v1.EnrollInferenceNodeResponse
+	(*LeaveInferenceNodeRequest)(nil),            // 44: onprem_ai.platform.v1.LeaveInferenceNodeRequest
+	(*LeaveInferenceNodeResponse)(nil),           // 45: onprem_ai.platform.v1.LeaveInferenceNodeResponse
+	(*InferenceNodeMessage)(nil),                 // 46: onprem_ai.platform.v1.InferenceNodeMessage
+	(*ControlPlaneMessage)(nil),                  // 47: onprem_ai.platform.v1.ControlPlaneMessage
+	(*ManagementStreamHeartbeat)(nil),            // 48: onprem_ai.platform.v1.ManagementStreamHeartbeat
+	(*InferenceNodeCertificateRenewal)(nil),      // 49: onprem_ai.platform.v1.InferenceNodeCertificateRenewal
+	(*InferenceNodeCertificateIssued)(nil),       // 50: onprem_ai.platform.v1.InferenceNodeCertificateIssued
+	(*AdoptIdentity)(nil),                        // 51: onprem_ai.platform.v1.AdoptIdentity
+	(*NodeHello)(nil),                            // 52: onprem_ai.platform.v1.NodeHello
+	(*NodeCapabilities)(nil),                     // 53: onprem_ai.platform.v1.NodeCapabilities
+	(*ProbeEvidence)(nil),                        // 54: onprem_ai.platform.v1.ProbeEvidence
+	(*InferenceEngineDetection)(nil),             // 55: onprem_ai.platform.v1.InferenceEngineDetection
+	(*ProviderDetection)(nil),                    // 56: onprem_ai.platform.v1.ProviderDetection
+	(*ProviderDependencyVersion)(nil),            // 57: onprem_ai.platform.v1.ProviderDependencyVersion
+	(*ProviderCapability)(nil),                   // 58: onprem_ai.platform.v1.ProviderCapability
+	(*DetectedHardware)(nil),                     // 59: onprem_ai.platform.v1.DetectedHardware
+	(*ControlHello)(nil),                         // 60: onprem_ai.platform.v1.ControlHello
+	(*ControlPlaneTopology)(nil),                 // 61: onprem_ai.platform.v1.ControlPlaneTopology
+	(*ControlPlaneEndpoint)(nil),                 // 62: onprem_ai.platform.v1.ControlPlaneEndpoint
+	(*DesiredState)(nil),                         // 63: onprem_ai.platform.v1.DesiredState
+	(*LifecycleManagerReleaseSpec)(nil),          // 64: onprem_ai.platform.v1.LifecycleManagerReleaseSpec
+	(*ModelStorageSpec)(nil),                     // 65: onprem_ai.platform.v1.ModelStorageSpec
+	(*ErrorReportSettings)(nil),                  // 66: onprem_ai.platform.v1.ErrorReportSettings
+	(*ModelWeightSpec)(nil),                      // 67: onprem_ai.platform.v1.ModelWeightSpec
+	(*CachedFileSets)(nil),                       // 68: onprem_ai.platform.v1.CachedFileSets
+	(*CachedFileSetSpec)(nil),                    // 69: onprem_ai.platform.v1.CachedFileSetSpec
+	(*CachedFileSetSource)(nil),                  // 70: onprem_ai.platform.v1.CachedFileSetSource
+	(*FileSelection)(nil),                        // 71: onprem_ai.platform.v1.FileSelection
+	(*OnpremAiModelSource)(nil),                  // 72: onprem_ai.platform.v1.OnpremAiModelSource
+	(*HuggingFaceModelSource)(nil),               // 73: onprem_ai.platform.v1.HuggingFaceModelSource
+	(*ModelImageSpec)(nil),                       // 74: onprem_ai.platform.v1.ModelImageSpec
+	(*ConnectionSpec)(nil),                       // 75: onprem_ai.platform.v1.ConnectionSpec
+	(*DesiredStateResult)(nil),                   // 76: onprem_ai.platform.v1.DesiredStateResult
+	(*ResourceResult)(nil),                       // 77: onprem_ai.platform.v1.ResourceResult
+	(*InferenceServiceReplicaSpec)(nil),          // 78: onprem_ai.platform.v1.InferenceServiceReplicaSpec
+	(*GatewayUpstream)(nil),                      // 79: onprem_ai.platform.v1.GatewayUpstream
+	(*GatewayPathPrefix)(nil),                    // 80: onprem_ai.platform.v1.GatewayPathPrefix
+	(*ApiFamilyUpstream)(nil),                    // 81: onprem_ai.platform.v1.ApiFamilyUpstream
+	(*DeploymentPlanReference)(nil),              // 82: onprem_ai.platform.v1.DeploymentPlanReference
+	(*PinnedEnvFile)(nil),                        // 83: onprem_ai.platform.v1.PinnedEnvFile
+	(*DeploymentPlanFile)(nil),                   // 84: onprem_ai.platform.v1.DeploymentPlanFile
+	(*DirectProcessExecutionSpec)(nil),           // 85: onprem_ai.platform.v1.DirectProcessExecutionSpec
+	(*EnvironmentVariable)(nil),                  // 86: onprem_ai.platform.v1.EnvironmentVariable
+	(*HealthCheckSpec)(nil),                      // 87: onprem_ai.platform.v1.HealthCheckSpec
+	(*HttpHealthCheck)(nil),                      // 88: onprem_ai.platform.v1.HttpHealthCheck
+	(*TcpHealthCheck)(nil),                       // 89: onprem_ai.platform.v1.TcpHealthCheck
+	(*ReplicaTransitionPolicy)(nil),              // 90: onprem_ai.platform.v1.ReplicaTransitionPolicy
+	(*GpuDrainPolicy)(nil),                       // 91: onprem_ai.platform.v1.GpuDrainPolicy
+	(*GpuRequest)(nil),                           // 92: onprem_ai.platform.v1.GpuRequest
+	(*NodeSnapshot)(nil),                         // 93: onprem_ai.platform.v1.NodeSnapshot
+	(*DiskUse)(nil),                              // 94: onprem_ai.platform.v1.DiskUse
+	(*GpuHealthMonitoringStatus)(nil),            // 95: onprem_ai.platform.v1.GpuHealthMonitoringStatus
+	(*ObservedPublicAddress)(nil),                // 96: onprem_ai.platform.v1.ObservedPublicAddress
+	(*NodeDataDirectories)(nil),                  // 97: onprem_ai.platform.v1.NodeDataDirectories
+	(*NodeHardwareInventory)(nil),                // 98: onprem_ai.platform.v1.NodeHardwareInventory
+	(*DiskIdentity)(nil),                         // 99: onprem_ai.platform.v1.DiskIdentity
+	(*FilesystemIdentity)(nil),                   // 100: onprem_ai.platform.v1.FilesystemIdentity
+	(*OperatingSystemIdentity)(nil),              // 101: onprem_ai.platform.v1.OperatingSystemIdentity
+	(*SystemIdentity)(nil),                       // 102: onprem_ai.platform.v1.SystemIdentity
+	(*BaseboardIdentity)(nil),                    // 103: onprem_ai.platform.v1.BaseboardIdentity
+	(*FirmwareIdentity)(nil),                     // 104: onprem_ai.platform.v1.FirmwareIdentity
+	(*ProcessorIdentity)(nil),                    // 105: onprem_ai.platform.v1.ProcessorIdentity
+	(*ComputeDevice)(nil),                        // 106: onprem_ai.platform.v1.ComputeDevice
+	(*GpuPairConnection)(nil),                    // 107: onprem_ai.platform.v1.GpuPairConnection
+	(*PciIdentity)(nil),                          // 108: onprem_ai.platform.v1.PciIdentity
+	(*ComputeDeviceMemory)(nil),                  // 109: onprem_ai.platform.v1.ComputeDeviceMemory
+	(*ComputeDeviceAccessBackend)(nil),           // 110: onprem_ai.platform.v1.ComputeDeviceAccessBackend
+	(*IdentitySource)(nil),                       // 111: onprem_ai.platform.v1.IdentitySource
+	(*StorageInventory)(nil),                     // 112: onprem_ai.platform.v1.StorageInventory
+	(*ModelWeightDirectory)(nil),                 // 113: onprem_ai.platform.v1.ModelWeightDirectory
+	(*CachedFileSet)(nil),                        // 114: onprem_ai.platform.v1.CachedFileSet
+	(*LocalArtifact)(nil),                        // 115: onprem_ai.platform.v1.LocalArtifact
+	(*ModelImage)(nil),                           // 116: onprem_ai.platform.v1.ModelImage
+	(*TransferProgress)(nil),                     // 117: onprem_ai.platform.v1.TransferProgress
+	(*InferenceServiceReplicaStatus)(nil),        // 118: onprem_ai.platform.v1.InferenceServiceReplicaStatus
+	(*InferenceGatewayRouteStatus)(nil),          // 119: onprem_ai.platform.v1.InferenceGatewayRouteStatus
+	(*GpuAllocation)(nil),                        // 120: onprem_ai.platform.v1.GpuAllocation
+	(*PortAllocation)(nil),                       // 121: onprem_ai.platform.v1.PortAllocation
+	(*ContainerStatus)(nil),                      // 122: onprem_ai.platform.v1.ContainerStatus
+	(*AnnouncedControlPlaneEndpointCheck)(nil),   // 123: onprem_ai.platform.v1.AnnouncedControlPlaneEndpointCheck
+	(*ConnectionStatus)(nil),                     // 124: onprem_ai.platform.v1.ConnectionStatus
+	(*NodeEvent)(nil),                            // 125: onprem_ai.platform.v1.NodeEvent
+	(*SoftwareUpdateNotice)(nil),                 // 126: onprem_ai.platform.v1.SoftwareUpdateNotice
+	(*NodeTelemetry)(nil),                        // 127: onprem_ai.platform.v1.NodeTelemetry
+	(*ReplicaGpuUsage)(nil),                      // 128: onprem_ai.platform.v1.ReplicaGpuUsage
+	(*ContainerTelemetry)(nil),                   // 129: onprem_ai.platform.v1.ContainerTelemetry
+	(*HostTelemetry)(nil),                        // 130: onprem_ai.platform.v1.HostTelemetry
+	(*FilesystemUsage)(nil),                      // 131: onprem_ai.platform.v1.FilesystemUsage
+	(*GpuTelemetry)(nil),                         // 132: onprem_ai.platform.v1.GpuTelemetry
+	(*MigDeviceTelemetry)(nil),                   // 133: onprem_ai.platform.v1.MigDeviceTelemetry
+	(*ModelStorageRequest)(nil),                  // 134: onprem_ai.platform.v1.ModelStorageRequest
+	(*ModelStorageListFilesRequest)(nil),         // 135: onprem_ai.platform.v1.ModelStorageListFilesRequest
+	(*ModelStorageAccessRequest)(nil),            // 136: onprem_ai.platform.v1.ModelStorageAccessRequest
+	(*ModelStorageResponse)(nil),                 // 137: onprem_ai.platform.v1.ModelStorageResponse
+	(*ModelStorageFileList)(nil),                 // 138: onprem_ai.platform.v1.ModelStorageFileList
+	(*ModelStorageFile)(nil),                     // 139: onprem_ai.platform.v1.ModelStorageFile
+	(*ModelStorageAccess)(nil),                   // 140: onprem_ai.platform.v1.ModelStorageAccess
+	(*InferenceServiceReplicaEvent)(nil),         // 141: onprem_ai.platform.v1.InferenceServiceReplicaEvent
+	(*SnapshotRequest)(nil),                      // 142: onprem_ai.platform.v1.SnapshotRequest
+	(*FileTransferRequest)(nil),                  // 143: onprem_ai.platform.v1.FileTransferRequest
+	(*FileTransferCompleted)(nil),                // 144: onprem_ai.platform.v1.FileTransferCompleted
+	(*ErrorDetail)(nil),                          // 145: onprem_ai.platform.v1.ErrorDetail
+	(*ErrorReportPackageFile)(nil),               // 146: onprem_ai.platform.v1.ErrorReportPackageFile
+	(*ErrorReport)(nil),                          // 147: onprem_ai.platform.v1.ErrorReport
+	(*ComputeDeviceProcessRequest)(nil),          // 148: onprem_ai.platform.v1.ComputeDeviceProcessRequest
+	(*ComputeDeviceProcess)(nil),                 // 149: onprem_ai.platform.v1.ComputeDeviceProcess
+	(*ComputeDeviceProcessResult)(nil),           // 150: onprem_ai.platform.v1.ComputeDeviceProcessResult
+	(*TerminateComputeDeviceProcessRequest)(nil), // 151: onprem_ai.platform.v1.TerminateComputeDeviceProcessRequest
+	(*TerminateComputeDeviceProcessResult)(nil),  // 152: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult
+	(*ChangeCachedFileSetDirectoryRequest)(nil),  // 153: onprem_ai.platform.v1.ChangeCachedFileSetDirectoryRequest
+	(*ChangeCachedFileSetDirectoryResult)(nil),   // 154: onprem_ai.platform.v1.ChangeCachedFileSetDirectoryResult
+	(*RestartLifecycleManagerRequest)(nil),       // 155: onprem_ai.platform.v1.RestartLifecycleManagerRequest
+	(*RestartLifecycleManagerResult)(nil),        // 156: onprem_ai.platform.v1.RestartLifecycleManagerResult
+	(*ContainerInspectRequest)(nil),              // 157: onprem_ai.platform.v1.ContainerInspectRequest
+	(*ContainerInspectResult)(nil),               // 158: onprem_ai.platform.v1.ContainerInspectResult
+	(*HostLogReadRequest)(nil),                   // 159: onprem_ai.platform.v1.HostLogReadRequest
+	(*HostLogReadResult)(nil),                    // 160: onprem_ai.platform.v1.HostLogReadResult
+	(*ContainerProcessRow)(nil),                  // 161: onprem_ai.platform.v1.ContainerProcessRow
+	(*ContainerMount)(nil),                       // 162: onprem_ai.platform.v1.ContainerMount
+	(*ConsoleLogChunk)(nil),                      // 163: onprem_ai.platform.v1.ConsoleLogChunk
+	(*ConsoleLogFollowRequest)(nil),              // 164: onprem_ai.platform.v1.ConsoleLogFollowRequest
+	(*InferenceServiceReplicaOutputTarget)(nil),  // 165: onprem_ai.platform.v1.InferenceServiceReplicaOutputTarget
+	(*ConsoleLogFollowStop)(nil),                 // 166: onprem_ai.platform.v1.ConsoleLogFollowStop
+	(*InferenceServiceReplicaJobRequest)(nil),    // 167: onprem_ai.platform.v1.InferenceServiceReplicaJobRequest
+	(*StartInferenceServiceReplicaJob)(nil),      // 168: onprem_ai.platform.v1.StartInferenceServiceReplicaJob
+	(*ReadInferenceServiceReplicaJob)(nil),       // 169: onprem_ai.platform.v1.ReadInferenceServiceReplicaJob
+	(*CancelInferenceServiceReplicaJob)(nil),     // 170: onprem_ai.platform.v1.CancelInferenceServiceReplicaJob
+	(*InferenceServiceReplicaJobResult)(nil),     // 171: onprem_ai.platform.v1.InferenceServiceReplicaJobResult
+	(*InferenceServiceReplicaJob)(nil),           // 172: onprem_ai.platform.v1.InferenceServiceReplicaJob
+	(*InferenceServiceReplicaJobOutputLine)(nil), // 173: onprem_ai.platform.v1.InferenceServiceReplicaJobOutputLine
+	(*NodeMaintenance)(nil),                      // 174: onprem_ai.platform.v1.NodeMaintenance
+	(*MaintenanceRequester)(nil),                 // 175: onprem_ai.platform.v1.MaintenanceRequester
+	(*ControlPlaneMaintenanceRequest)(nil),       // 176: onprem_ai.platform.v1.ControlPlaneMaintenanceRequest
+	(*NodeAutomaticMaintenance)(nil),             // 177: onprem_ai.platform.v1.NodeAutomaticMaintenance
+	(*MaintenanceRequest)(nil),                   // 178: onprem_ai.platform.v1.MaintenanceRequest
+	(*StartMaintenance)(nil),                     // 179: onprem_ai.platform.v1.StartMaintenance
+	(*EndMaintenance)(nil),                       // 180: onprem_ai.platform.v1.EndMaintenance
+	(*MaintenanceResult)(nil),                    // 181: onprem_ai.platform.v1.MaintenanceResult
+	nil,                                          // 182: onprem_ai.platform.v1.ModelStorageAccess.ChecksumsEntry
+	nil,                                          // 183: onprem_ai.platform.v1.ModelStorageAccess.RequiredHeadersEntry
+	nil,                                          // 184: onprem_ai.platform.v1.InferenceServiceReplicaEvent.ContextEntry
+	nil,                                          // 185: onprem_ai.platform.v1.ErrorDetail.ContextEntry
+	nil,                                          // 186: onprem_ai.platform.v1.ErrorReport.InvolvedObjectIdsEntry
+	(*timestamppb.Timestamp)(nil),                // 187: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),                  // 188: google.protobuf.Duration
 }
 var file_onprem_ai_platform_v1_inference_management_proto_depIdxs = []int32{
-	185, // 0: onprem_ai.platform.v1.InferenceNodeMessage.sent_at:type_name -> google.protobuf.Timestamp
-	51,  // 1: onprem_ai.platform.v1.InferenceNodeMessage.hello:type_name -> onprem_ai.platform.v1.NodeHello
-	92,  // 2: onprem_ai.platform.v1.InferenceNodeMessage.snapshot:type_name -> onprem_ai.platform.v1.NodeSnapshot
-	75,  // 3: onprem_ai.platform.v1.InferenceNodeMessage.desired_state_result:type_name -> onprem_ai.platform.v1.DesiredStateResult
-	123, // 4: onprem_ai.platform.v1.InferenceNodeMessage.event:type_name -> onprem_ai.platform.v1.NodeEvent
-	125, // 5: onprem_ai.platform.v1.InferenceNodeMessage.telemetry:type_name -> onprem_ai.platform.v1.NodeTelemetry
-	132, // 6: onprem_ai.platform.v1.InferenceNodeMessage.model_storage_request:type_name -> onprem_ai.platform.v1.ModelStorageRequest
-	142, // 7: onprem_ai.platform.v1.InferenceNodeMessage.file_transfer_completed:type_name -> onprem_ai.platform.v1.FileTransferCompleted
-	148, // 8: onprem_ai.platform.v1.InferenceNodeMessage.compute_device_process_result:type_name -> onprem_ai.platform.v1.ComputeDeviceProcessResult
-	150, // 9: onprem_ai.platform.v1.InferenceNodeMessage.terminate_compute_device_process_result:type_name -> onprem_ai.platform.v1.TerminateComputeDeviceProcessResult
-	161, // 10: onprem_ai.platform.v1.InferenceNodeMessage.console_log_chunk:type_name -> onprem_ai.platform.v1.ConsoleLogChunk
-	152, // 11: onprem_ai.platform.v1.InferenceNodeMessage.change_cached_file_set_directory_result:type_name -> onprem_ai.platform.v1.ChangeCachedFileSetDirectoryResult
-	154, // 12: onprem_ai.platform.v1.InferenceNodeMessage.restart_lifecycle_manager_result:type_name -> onprem_ai.platform.v1.RestartLifecycleManagerResult
-	156, // 13: onprem_ai.platform.v1.InferenceNodeMessage.container_inspect_result:type_name -> onprem_ai.platform.v1.ContainerInspectResult
-	48,  // 14: onprem_ai.platform.v1.InferenceNodeMessage.inference_node_certificate_renewal:type_name -> onprem_ai.platform.v1.InferenceNodeCertificateRenewal
-	47,  // 15: onprem_ai.platform.v1.InferenceNodeMessage.management_stream_heartbeat:type_name -> onprem_ai.platform.v1.ManagementStreamHeartbeat
-	169, // 16: onprem_ai.platform.v1.InferenceNodeMessage.inference_service_replica_job_result:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaJobResult
-	179, // 17: onprem_ai.platform.v1.InferenceNodeMessage.maintenance_result:type_name -> onprem_ai.platform.v1.MaintenanceResult
-	158, // 18: onprem_ai.platform.v1.InferenceNodeMessage.host_log_read_result:type_name -> onprem_ai.platform.v1.HostLogReadResult
-	185, // 19: onprem_ai.platform.v1.ControlPlaneMessage.sent_at:type_name -> google.protobuf.Timestamp
-	59,  // 20: onprem_ai.platform.v1.ControlPlaneMessage.hello:type_name -> onprem_ai.platform.v1.ControlHello
-	62,  // 21: onprem_ai.platform.v1.ControlPlaneMessage.desired_state:type_name -> onprem_ai.platform.v1.DesiredState
-	140, // 22: onprem_ai.platform.v1.ControlPlaneMessage.snapshot_request:type_name -> onprem_ai.platform.v1.SnapshotRequest
-	60,  // 23: onprem_ai.platform.v1.ControlPlaneMessage.topology:type_name -> onprem_ai.platform.v1.ControlPlaneTopology
-	135, // 24: onprem_ai.platform.v1.ControlPlaneMessage.model_storage_response:type_name -> onprem_ai.platform.v1.ModelStorageResponse
-	141, // 25: onprem_ai.platform.v1.ControlPlaneMessage.file_transfer_request:type_name -> onprem_ai.platform.v1.FileTransferRequest
-	146, // 26: onprem_ai.platform.v1.ControlPlaneMessage.compute_device_process_request:type_name -> onprem_ai.platform.v1.ComputeDeviceProcessRequest
-	149, // 27: onprem_ai.platform.v1.ControlPlaneMessage.terminate_compute_device_process_request:type_name -> onprem_ai.platform.v1.TerminateComputeDeviceProcessRequest
-	50,  // 28: onprem_ai.platform.v1.ControlPlaneMessage.adopt_identity:type_name -> onprem_ai.platform.v1.AdoptIdentity
-	151, // 29: onprem_ai.platform.v1.ControlPlaneMessage.change_cached_file_set_directory_request:type_name -> onprem_ai.platform.v1.ChangeCachedFileSetDirectoryRequest
-	153, // 30: onprem_ai.platform.v1.ControlPlaneMessage.restart_lifecycle_manager_request:type_name -> onprem_ai.platform.v1.RestartLifecycleManagerRequest
-	162, // 31: onprem_ai.platform.v1.ControlPlaneMessage.console_log_follow_request:type_name -> onprem_ai.platform.v1.ConsoleLogFollowRequest
-	164, // 32: onprem_ai.platform.v1.ControlPlaneMessage.console_log_follow_stop:type_name -> onprem_ai.platform.v1.ConsoleLogFollowStop
-	155, // 33: onprem_ai.platform.v1.ControlPlaneMessage.container_inspect_request:type_name -> onprem_ai.platform.v1.ContainerInspectRequest
-	49,  // 34: onprem_ai.platform.v1.ControlPlaneMessage.inference_node_certificate_issued:type_name -> onprem_ai.platform.v1.InferenceNodeCertificateIssued
-	47,  // 35: onprem_ai.platform.v1.ControlPlaneMessage.management_stream_heartbeat:type_name -> onprem_ai.platform.v1.ManagementStreamHeartbeat
-	165, // 36: onprem_ai.platform.v1.ControlPlaneMessage.inference_service_replica_job_request:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaJobRequest
-	176, // 37: onprem_ai.platform.v1.ControlPlaneMessage.maintenance_request:type_name -> onprem_ai.platform.v1.MaintenanceRequest
-	157, // 38: onprem_ai.platform.v1.ControlPlaneMessage.host_log_read_request:type_name -> onprem_ai.platform.v1.HostLogReadRequest
-	143, // 39: onprem_ai.platform.v1.InferenceNodeCertificateIssued.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	52,  // 40: onprem_ai.platform.v1.NodeHello.capabilities:type_name -> onprem_ai.platform.v1.NodeCapabilities
+	187, // 0: onprem_ai.platform.v1.InferenceNodeMessage.sent_at:type_name -> google.protobuf.Timestamp
+	52,  // 1: onprem_ai.platform.v1.InferenceNodeMessage.hello:type_name -> onprem_ai.platform.v1.NodeHello
+	93,  // 2: onprem_ai.platform.v1.InferenceNodeMessage.snapshot:type_name -> onprem_ai.platform.v1.NodeSnapshot
+	76,  // 3: onprem_ai.platform.v1.InferenceNodeMessage.desired_state_result:type_name -> onprem_ai.platform.v1.DesiredStateResult
+	125, // 4: onprem_ai.platform.v1.InferenceNodeMessage.event:type_name -> onprem_ai.platform.v1.NodeEvent
+	127, // 5: onprem_ai.platform.v1.InferenceNodeMessage.telemetry:type_name -> onprem_ai.platform.v1.NodeTelemetry
+	134, // 6: onprem_ai.platform.v1.InferenceNodeMessage.model_storage_request:type_name -> onprem_ai.platform.v1.ModelStorageRequest
+	144, // 7: onprem_ai.platform.v1.InferenceNodeMessage.file_transfer_completed:type_name -> onprem_ai.platform.v1.FileTransferCompleted
+	150, // 8: onprem_ai.platform.v1.InferenceNodeMessage.compute_device_process_result:type_name -> onprem_ai.platform.v1.ComputeDeviceProcessResult
+	152, // 9: onprem_ai.platform.v1.InferenceNodeMessage.terminate_compute_device_process_result:type_name -> onprem_ai.platform.v1.TerminateComputeDeviceProcessResult
+	163, // 10: onprem_ai.platform.v1.InferenceNodeMessage.console_log_chunk:type_name -> onprem_ai.platform.v1.ConsoleLogChunk
+	154, // 11: onprem_ai.platform.v1.InferenceNodeMessage.change_cached_file_set_directory_result:type_name -> onprem_ai.platform.v1.ChangeCachedFileSetDirectoryResult
+	156, // 12: onprem_ai.platform.v1.InferenceNodeMessage.restart_lifecycle_manager_result:type_name -> onprem_ai.platform.v1.RestartLifecycleManagerResult
+	158, // 13: onprem_ai.platform.v1.InferenceNodeMessage.container_inspect_result:type_name -> onprem_ai.platform.v1.ContainerInspectResult
+	49,  // 14: onprem_ai.platform.v1.InferenceNodeMessage.inference_node_certificate_renewal:type_name -> onprem_ai.platform.v1.InferenceNodeCertificateRenewal
+	48,  // 15: onprem_ai.platform.v1.InferenceNodeMessage.management_stream_heartbeat:type_name -> onprem_ai.platform.v1.ManagementStreamHeartbeat
+	171, // 16: onprem_ai.platform.v1.InferenceNodeMessage.inference_service_replica_job_result:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaJobResult
+	181, // 17: onprem_ai.platform.v1.InferenceNodeMessage.maintenance_result:type_name -> onprem_ai.platform.v1.MaintenanceResult
+	160, // 18: onprem_ai.platform.v1.InferenceNodeMessage.host_log_read_result:type_name -> onprem_ai.platform.v1.HostLogReadResult
+	187, // 19: onprem_ai.platform.v1.ControlPlaneMessage.sent_at:type_name -> google.protobuf.Timestamp
+	60,  // 20: onprem_ai.platform.v1.ControlPlaneMessage.hello:type_name -> onprem_ai.platform.v1.ControlHello
+	63,  // 21: onprem_ai.platform.v1.ControlPlaneMessage.desired_state:type_name -> onprem_ai.platform.v1.DesiredState
+	142, // 22: onprem_ai.platform.v1.ControlPlaneMessage.snapshot_request:type_name -> onprem_ai.platform.v1.SnapshotRequest
+	61,  // 23: onprem_ai.platform.v1.ControlPlaneMessage.topology:type_name -> onprem_ai.platform.v1.ControlPlaneTopology
+	137, // 24: onprem_ai.platform.v1.ControlPlaneMessage.model_storage_response:type_name -> onprem_ai.platform.v1.ModelStorageResponse
+	143, // 25: onprem_ai.platform.v1.ControlPlaneMessage.file_transfer_request:type_name -> onprem_ai.platform.v1.FileTransferRequest
+	148, // 26: onprem_ai.platform.v1.ControlPlaneMessage.compute_device_process_request:type_name -> onprem_ai.platform.v1.ComputeDeviceProcessRequest
+	151, // 27: onprem_ai.platform.v1.ControlPlaneMessage.terminate_compute_device_process_request:type_name -> onprem_ai.platform.v1.TerminateComputeDeviceProcessRequest
+	51,  // 28: onprem_ai.platform.v1.ControlPlaneMessage.adopt_identity:type_name -> onprem_ai.platform.v1.AdoptIdentity
+	153, // 29: onprem_ai.platform.v1.ControlPlaneMessage.change_cached_file_set_directory_request:type_name -> onprem_ai.platform.v1.ChangeCachedFileSetDirectoryRequest
+	155, // 30: onprem_ai.platform.v1.ControlPlaneMessage.restart_lifecycle_manager_request:type_name -> onprem_ai.platform.v1.RestartLifecycleManagerRequest
+	164, // 31: onprem_ai.platform.v1.ControlPlaneMessage.console_log_follow_request:type_name -> onprem_ai.platform.v1.ConsoleLogFollowRequest
+	166, // 32: onprem_ai.platform.v1.ControlPlaneMessage.console_log_follow_stop:type_name -> onprem_ai.platform.v1.ConsoleLogFollowStop
+	157, // 33: onprem_ai.platform.v1.ControlPlaneMessage.container_inspect_request:type_name -> onprem_ai.platform.v1.ContainerInspectRequest
+	50,  // 34: onprem_ai.platform.v1.ControlPlaneMessage.inference_node_certificate_issued:type_name -> onprem_ai.platform.v1.InferenceNodeCertificateIssued
+	48,  // 35: onprem_ai.platform.v1.ControlPlaneMessage.management_stream_heartbeat:type_name -> onprem_ai.platform.v1.ManagementStreamHeartbeat
+	167, // 36: onprem_ai.platform.v1.ControlPlaneMessage.inference_service_replica_job_request:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaJobRequest
+	178, // 37: onprem_ai.platform.v1.ControlPlaneMessage.maintenance_request:type_name -> onprem_ai.platform.v1.MaintenanceRequest
+	159, // 38: onprem_ai.platform.v1.ControlPlaneMessage.host_log_read_request:type_name -> onprem_ai.platform.v1.HostLogReadRequest
+	145, // 39: onprem_ai.platform.v1.InferenceNodeCertificateIssued.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	53,  // 40: onprem_ai.platform.v1.NodeHello.capabilities:type_name -> onprem_ai.platform.v1.NodeCapabilities
 	6,   // 41: onprem_ai.platform.v1.NodeCapabilities.execution_class:type_name -> onprem_ai.platform.v1.ExecutionClass
 	15,  // 42: onprem_ai.platform.v1.NodeCapabilities.supported_gpu_modes:type_name -> onprem_ai.platform.v1.GpuMode
-	143, // 43: onprem_ai.platform.v1.NodeCapabilities.container_runtime_error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	53,  // 44: onprem_ai.platform.v1.NodeCapabilities.container_runtime_probe_evidence:type_name -> onprem_ai.platform.v1.ProbeEvidence
-	55,  // 45: onprem_ai.platform.v1.NodeCapabilities.provider_detections:type_name -> onprem_ai.platform.v1.ProviderDetection
-	54,  // 46: onprem_ai.platform.v1.NodeCapabilities.inference_engine_detections:type_name -> onprem_ai.platform.v1.InferenceEngineDetection
+	145, // 43: onprem_ai.platform.v1.NodeCapabilities.container_runtime_error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	54,  // 44: onprem_ai.platform.v1.NodeCapabilities.container_runtime_probe_evidence:type_name -> onprem_ai.platform.v1.ProbeEvidence
+	56,  // 45: onprem_ai.platform.v1.NodeCapabilities.provider_detections:type_name -> onprem_ai.platform.v1.ProviderDetection
+	55,  // 46: onprem_ai.platform.v1.NodeCapabilities.inference_engine_detections:type_name -> onprem_ai.platform.v1.InferenceEngineDetection
 	0,   // 47: onprem_ai.platform.v1.InferenceEngineDetection.status:type_name -> onprem_ai.platform.v1.InferenceEngineDetectionStatus
-	53,  // 48: onprem_ai.platform.v1.InferenceEngineDetection.probe_evidence:type_name -> onprem_ai.platform.v1.ProbeEvidence
+	54,  // 48: onprem_ai.platform.v1.InferenceEngineDetection.probe_evidence:type_name -> onprem_ai.platform.v1.ProbeEvidence
 	4,   // 49: onprem_ai.platform.v1.ProviderDetection.overall:type_name -> onprem_ai.platform.v1.DetectionStatus
-	58,  // 50: onprem_ai.platform.v1.ProviderDetection.devices:type_name -> onprem_ai.platform.v1.DetectedHardware
-	57,  // 51: onprem_ai.platform.v1.ProviderDetection.capabilities:type_name -> onprem_ai.platform.v1.ProviderCapability
-	56,  // 52: onprem_ai.platform.v1.ProviderDetection.dependency_versions:type_name -> onprem_ai.platform.v1.ProviderDependencyVersion
-	53,  // 53: onprem_ai.platform.v1.ProviderDetection.probe_evidence:type_name -> onprem_ai.platform.v1.ProbeEvidence
+	59,  // 50: onprem_ai.platform.v1.ProviderDetection.devices:type_name -> onprem_ai.platform.v1.DetectedHardware
+	58,  // 51: onprem_ai.platform.v1.ProviderDetection.capabilities:type_name -> onprem_ai.platform.v1.ProviderCapability
+	57,  // 52: onprem_ai.platform.v1.ProviderDetection.dependency_versions:type_name -> onprem_ai.platform.v1.ProviderDependencyVersion
+	54,  // 53: onprem_ai.platform.v1.ProviderDetection.probe_evidence:type_name -> onprem_ai.platform.v1.ProbeEvidence
 	2,   // 54: onprem_ai.platform.v1.ProviderDependencyVersion.state:type_name -> onprem_ai.platform.v1.ProviderDependencyState
 	1,   // 55: onprem_ai.platform.v1.ProviderDependencyVersion.form:type_name -> onprem_ai.platform.v1.ProviderDependencyForm
 	3,   // 56: onprem_ai.platform.v1.ProviderCapability.status:type_name -> onprem_ai.platform.v1.CapabilityStatus
 	5,   // 57: onprem_ai.platform.v1.DetectedHardware.usability:type_name -> onprem_ai.platform.v1.HardwareUsability
-	61,  // 58: onprem_ai.platform.v1.ControlPlaneTopology.endpoints:type_name -> onprem_ai.platform.v1.ControlPlaneEndpoint
-	185, // 59: onprem_ai.platform.v1.DesiredState.created_at:type_name -> google.protobuf.Timestamp
-	66,  // 60: onprem_ai.platform.v1.DesiredState.model_weights:type_name -> onprem_ai.platform.v1.ModelWeightSpec
-	73,  // 61: onprem_ai.platform.v1.DesiredState.model_images:type_name -> onprem_ai.platform.v1.ModelImageSpec
-	77,  // 62: onprem_ai.platform.v1.DesiredState.inference_service_replicas:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaSpec
-	74,  // 63: onprem_ai.platform.v1.DesiredState.connections:type_name -> onprem_ai.platform.v1.ConnectionSpec
-	64,  // 64: onprem_ai.platform.v1.DesiredState.model_storage:type_name -> onprem_ai.platform.v1.ModelStorageSpec
-	65,  // 65: onprem_ai.platform.v1.DesiredState.error_reports:type_name -> onprem_ai.platform.v1.ErrorReportSettings
-	63,  // 66: onprem_ai.platform.v1.DesiredState.lifecycle_manager_release:type_name -> onprem_ai.platform.v1.LifecycleManagerReleaseSpec
-	186, // 67: onprem_ai.platform.v1.DesiredState.replica_removal_request_grace:type_name -> google.protobuf.Duration
-	67,  // 68: onprem_ai.platform.v1.DesiredState.cached_file_sets:type_name -> onprem_ai.platform.v1.CachedFileSets
+	62,  // 58: onprem_ai.platform.v1.ControlPlaneTopology.endpoints:type_name -> onprem_ai.platform.v1.ControlPlaneEndpoint
+	187, // 59: onprem_ai.platform.v1.DesiredState.created_at:type_name -> google.protobuf.Timestamp
+	67,  // 60: onprem_ai.platform.v1.DesiredState.model_weights:type_name -> onprem_ai.platform.v1.ModelWeightSpec
+	74,  // 61: onprem_ai.platform.v1.DesiredState.model_images:type_name -> onprem_ai.platform.v1.ModelImageSpec
+	78,  // 62: onprem_ai.platform.v1.DesiredState.inference_service_replicas:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaSpec
+	75,  // 63: onprem_ai.platform.v1.DesiredState.connections:type_name -> onprem_ai.platform.v1.ConnectionSpec
+	65,  // 64: onprem_ai.platform.v1.DesiredState.model_storage:type_name -> onprem_ai.platform.v1.ModelStorageSpec
+	66,  // 65: onprem_ai.platform.v1.DesiredState.error_reports:type_name -> onprem_ai.platform.v1.ErrorReportSettings
+	64,  // 66: onprem_ai.platform.v1.DesiredState.lifecycle_manager_release:type_name -> onprem_ai.platform.v1.LifecycleManagerReleaseSpec
+	188, // 67: onprem_ai.platform.v1.DesiredState.replica_removal_request_grace:type_name -> google.protobuf.Duration
+	68,  // 68: onprem_ai.platform.v1.DesiredState.cached_file_sets:type_name -> onprem_ai.platform.v1.CachedFileSets
 	9,   // 69: onprem_ai.platform.v1.ModelWeightSpec.retention:type_name -> onprem_ai.platform.v1.RetentionPolicy
-	69,  // 70: onprem_ai.platform.v1.ModelWeightSpec.source:type_name -> onprem_ai.platform.v1.CachedFileSetSource
-	68,  // 71: onprem_ai.platform.v1.CachedFileSets.specs:type_name -> onprem_ai.platform.v1.CachedFileSetSpec
+	70,  // 70: onprem_ai.platform.v1.ModelWeightSpec.source:type_name -> onprem_ai.platform.v1.CachedFileSetSource
+	69,  // 71: onprem_ai.platform.v1.CachedFileSets.specs:type_name -> onprem_ai.platform.v1.CachedFileSetSpec
 	8,   // 72: onprem_ai.platform.v1.CachedFileSetSpec.content_kind:type_name -> onprem_ai.platform.v1.ContentKind
 	9,   // 73: onprem_ai.platform.v1.CachedFileSetSpec.retention:type_name -> onprem_ai.platform.v1.RetentionPolicy
-	69,  // 74: onprem_ai.platform.v1.CachedFileSetSpec.source:type_name -> onprem_ai.platform.v1.CachedFileSetSource
-	71,  // 75: onprem_ai.platform.v1.CachedFileSetSource.onprem_ai:type_name -> onprem_ai.platform.v1.OnpremAiModelSource
-	72,  // 76: onprem_ai.platform.v1.CachedFileSetSource.huggingface:type_name -> onprem_ai.platform.v1.HuggingFaceModelSource
-	70,  // 77: onprem_ai.platform.v1.OnpremAiModelSource.selection:type_name -> onprem_ai.platform.v1.FileSelection
-	70,  // 78: onprem_ai.platform.v1.HuggingFaceModelSource.selection:type_name -> onprem_ai.platform.v1.FileSelection
+	70,  // 74: onprem_ai.platform.v1.CachedFileSetSpec.source:type_name -> onprem_ai.platform.v1.CachedFileSetSource
+	72,  // 75: onprem_ai.platform.v1.CachedFileSetSource.onprem_ai:type_name -> onprem_ai.platform.v1.OnpremAiModelSource
+	73,  // 76: onprem_ai.platform.v1.CachedFileSetSource.huggingface:type_name -> onprem_ai.platform.v1.HuggingFaceModelSource
+	71,  // 77: onprem_ai.platform.v1.OnpremAiModelSource.selection:type_name -> onprem_ai.platform.v1.FileSelection
+	71,  // 78: onprem_ai.platform.v1.HuggingFaceModelSource.selection:type_name -> onprem_ai.platform.v1.FileSelection
 	9,   // 79: onprem_ai.platform.v1.ModelImageSpec.retention:type_name -> onprem_ai.platform.v1.RetentionPolicy
 	10,  // 80: onprem_ai.platform.v1.DesiredStateResult.state:type_name -> onprem_ai.platform.v1.ApplyState
-	76,  // 81: onprem_ai.platform.v1.DesiredStateResult.resources:type_name -> onprem_ai.platform.v1.ResourceResult
-	143, // 82: onprem_ai.platform.v1.DesiredStateResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	77,  // 81: onprem_ai.platform.v1.DesiredStateResult.resources:type_name -> onprem_ai.platform.v1.ResourceResult
+	145, // 82: onprem_ai.platform.v1.DesiredStateResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
 	11,  // 83: onprem_ai.platform.v1.ResourceResult.kind:type_name -> onprem_ai.platform.v1.ResourceKind
 	12,  // 84: onprem_ai.platform.v1.ResourceResult.phase:type_name -> onprem_ai.platform.v1.ResourcePhase
-	143, // 85: onprem_ai.platform.v1.ResourceResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	91,  // 86: onprem_ai.platform.v1.InferenceServiceReplicaSpec.gpu:type_name -> onprem_ai.platform.v1.GpuRequest
-	89,  // 87: onprem_ai.platform.v1.InferenceServiceReplicaSpec.transition:type_name -> onprem_ai.platform.v1.ReplicaTransitionPolicy
-	185, // 88: onprem_ai.platform.v1.InferenceServiceReplicaSpec.restarted_at:type_name -> google.protobuf.Timestamp
-	79,  // 89: onprem_ai.platform.v1.InferenceServiceReplicaSpec.gateway_path_prefixes:type_name -> onprem_ai.platform.v1.GatewayPathPrefix
-	80,  // 90: onprem_ai.platform.v1.InferenceServiceReplicaSpec.api_family_upstreams:type_name -> onprem_ai.platform.v1.ApiFamilyUpstream
-	78,  // 91: onprem_ai.platform.v1.InferenceServiceReplicaSpec.byte_stream_upstreams:type_name -> onprem_ai.platform.v1.GatewayUpstream
-	84,  // 92: onprem_ai.platform.v1.InferenceServiceReplicaSpec.direct_process:type_name -> onprem_ai.platform.v1.DirectProcessExecutionSpec
-	81,  // 93: onprem_ai.platform.v1.InferenceServiceReplicaSpec.deployment_plan:type_name -> onprem_ai.platform.v1.DeploymentPlanReference
-	78,  // 94: onprem_ai.platform.v1.GatewayPathPrefix.gateway_upstream:type_name -> onprem_ai.platform.v1.GatewayUpstream
+	145, // 85: onprem_ai.platform.v1.ResourceResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	92,  // 86: onprem_ai.platform.v1.InferenceServiceReplicaSpec.gpu:type_name -> onprem_ai.platform.v1.GpuRequest
+	90,  // 87: onprem_ai.platform.v1.InferenceServiceReplicaSpec.transition:type_name -> onprem_ai.platform.v1.ReplicaTransitionPolicy
+	187, // 88: onprem_ai.platform.v1.InferenceServiceReplicaSpec.restarted_at:type_name -> google.protobuf.Timestamp
+	80,  // 89: onprem_ai.platform.v1.InferenceServiceReplicaSpec.gateway_path_prefixes:type_name -> onprem_ai.platform.v1.GatewayPathPrefix
+	81,  // 90: onprem_ai.platform.v1.InferenceServiceReplicaSpec.api_family_upstreams:type_name -> onprem_ai.platform.v1.ApiFamilyUpstream
+	79,  // 91: onprem_ai.platform.v1.InferenceServiceReplicaSpec.byte_stream_upstreams:type_name -> onprem_ai.platform.v1.GatewayUpstream
+	85,  // 92: onprem_ai.platform.v1.InferenceServiceReplicaSpec.direct_process:type_name -> onprem_ai.platform.v1.DirectProcessExecutionSpec
+	82,  // 93: onprem_ai.platform.v1.InferenceServiceReplicaSpec.deployment_plan:type_name -> onprem_ai.platform.v1.DeploymentPlanReference
+	79,  // 94: onprem_ai.platform.v1.GatewayPathPrefix.gateway_upstream:type_name -> onprem_ai.platform.v1.GatewayUpstream
 	13,  // 95: onprem_ai.platform.v1.ApiFamilyUpstream.api_protocol:type_name -> onprem_ai.platform.v1.ApiProtocol
-	78,  // 96: onprem_ai.platform.v1.ApiFamilyUpstream.gateway_upstream:type_name -> onprem_ai.platform.v1.GatewayUpstream
-	83,  // 97: onprem_ai.platform.v1.DeploymentPlanReference.files:type_name -> onprem_ai.platform.v1.DeploymentPlanFile
-	82,  // 98: onprem_ai.platform.v1.DeploymentPlanReference.pinned_env_files:type_name -> onprem_ai.platform.v1.PinnedEnvFile
+	79,  // 96: onprem_ai.platform.v1.ApiFamilyUpstream.gateway_upstream:type_name -> onprem_ai.platform.v1.GatewayUpstream
+	84,  // 97: onprem_ai.platform.v1.DeploymentPlanReference.files:type_name -> onprem_ai.platform.v1.DeploymentPlanFile
+	83,  // 98: onprem_ai.platform.v1.DeploymentPlanReference.pinned_env_files:type_name -> onprem_ai.platform.v1.PinnedEnvFile
 	7,   // 99: onprem_ai.platform.v1.DirectProcessExecutionSpec.engine:type_name -> onprem_ai.platform.v1.InferenceEngine
-	85,  // 100: onprem_ai.platform.v1.DirectProcessExecutionSpec.environment:type_name -> onprem_ai.platform.v1.EnvironmentVariable
-	86,  // 101: onprem_ai.platform.v1.DirectProcessExecutionSpec.health_check:type_name -> onprem_ai.platform.v1.HealthCheckSpec
-	87,  // 102: onprem_ai.platform.v1.HealthCheckSpec.http:type_name -> onprem_ai.platform.v1.HttpHealthCheck
-	88,  // 103: onprem_ai.platform.v1.HealthCheckSpec.tcp:type_name -> onprem_ai.platform.v1.TcpHealthCheck
-	186, // 104: onprem_ai.platform.v1.HealthCheckSpec.interval:type_name -> google.protobuf.Duration
-	186, // 105: onprem_ai.platform.v1.HealthCheckSpec.timeout:type_name -> google.protobuf.Duration
-	186, // 106: onprem_ai.platform.v1.HealthCheckSpec.start_period:type_name -> google.protobuf.Duration
+	86,  // 100: onprem_ai.platform.v1.DirectProcessExecutionSpec.environment:type_name -> onprem_ai.platform.v1.EnvironmentVariable
+	87,  // 101: onprem_ai.platform.v1.DirectProcessExecutionSpec.health_check:type_name -> onprem_ai.platform.v1.HealthCheckSpec
+	88,  // 102: onprem_ai.platform.v1.HealthCheckSpec.http:type_name -> onprem_ai.platform.v1.HttpHealthCheck
+	89,  // 103: onprem_ai.platform.v1.HealthCheckSpec.tcp:type_name -> onprem_ai.platform.v1.TcpHealthCheck
+	188, // 104: onprem_ai.platform.v1.HealthCheckSpec.interval:type_name -> google.protobuf.Duration
+	188, // 105: onprem_ai.platform.v1.HealthCheckSpec.timeout:type_name -> google.protobuf.Duration
+	188, // 106: onprem_ai.platform.v1.HealthCheckSpec.start_period:type_name -> google.protobuf.Duration
 	14,  // 107: onprem_ai.platform.v1.ReplicaTransitionPolicy.replacement_strategy:type_name -> onprem_ai.platform.v1.ReplacementStrategy
-	90,  // 108: onprem_ai.platform.v1.ReplicaTransitionPolicy.gpu_drain:type_name -> onprem_ai.platform.v1.GpuDrainPolicy
-	186, // 109: onprem_ai.platform.v1.GpuDrainPolicy.stable_for:type_name -> google.protobuf.Duration
-	186, // 110: onprem_ai.platform.v1.GpuDrainPolicy.timeout:type_name -> google.protobuf.Duration
-	186, // 111: onprem_ai.platform.v1.GpuDrainPolicy.poll_interval:type_name -> google.protobuf.Duration
+	91,  // 108: onprem_ai.platform.v1.ReplicaTransitionPolicy.gpu_drain:type_name -> onprem_ai.platform.v1.GpuDrainPolicy
+	188, // 109: onprem_ai.platform.v1.GpuDrainPolicy.stable_for:type_name -> google.protobuf.Duration
+	188, // 110: onprem_ai.platform.v1.GpuDrainPolicy.timeout:type_name -> google.protobuf.Duration
+	188, // 111: onprem_ai.platform.v1.GpuDrainPolicy.poll_interval:type_name -> google.protobuf.Duration
 	15,  // 112: onprem_ai.platform.v1.GpuRequest.mode:type_name -> onprem_ai.platform.v1.GpuMode
-	185, // 113: onprem_ai.platform.v1.NodeSnapshot.observed_at:type_name -> google.protobuf.Timestamp
-	110, // 114: onprem_ai.platform.v1.NodeSnapshot.storage:type_name -> onprem_ai.platform.v1.StorageInventory
-	111, // 115: onprem_ai.platform.v1.NodeSnapshot.model_weights:type_name -> onprem_ai.platform.v1.ModelWeightDirectory
-	114, // 116: onprem_ai.platform.v1.NodeSnapshot.model_images:type_name -> onprem_ai.platform.v1.ModelImage
-	115, // 117: onprem_ai.platform.v1.NodeSnapshot.transfers:type_name -> onprem_ai.platform.v1.TransferProgress
-	116, // 118: onprem_ai.platform.v1.NodeSnapshot.inference_service_replicas:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaStatus
-	122, // 119: onprem_ai.platform.v1.NodeSnapshot.connections:type_name -> onprem_ai.platform.v1.ConnectionStatus
-	96,  // 120: onprem_ai.platform.v1.NodeSnapshot.hardware_inventory:type_name -> onprem_ai.platform.v1.NodeHardwareInventory
-	95,  // 121: onprem_ai.platform.v1.NodeSnapshot.data_directories:type_name -> onprem_ai.platform.v1.NodeDataDirectories
-	94,  // 122: onprem_ai.platform.v1.NodeSnapshot.observed_public_address:type_name -> onprem_ai.platform.v1.ObservedPublicAddress
-	93,  // 123: onprem_ai.platform.v1.NodeSnapshot.gpu_health_monitoring:type_name -> onprem_ai.platform.v1.GpuHealthMonitoringStatus
-	185, // 124: onprem_ai.platform.v1.NodeSnapshot.announced_control_plane_endpoints_unreachable_since:type_name -> google.protobuf.Timestamp
-	121, // 125: onprem_ai.platform.v1.NodeSnapshot.announced_control_plane_endpoint_checks:type_name -> onprem_ai.platform.v1.AnnouncedControlPlaneEndpointCheck
-	172, // 126: onprem_ai.platform.v1.NodeSnapshot.maintenance:type_name -> onprem_ai.platform.v1.NodeMaintenance
-	112, // 127: onprem_ai.platform.v1.NodeSnapshot.cached_file_sets:type_name -> onprem_ai.platform.v1.CachedFileSet
-	40,  // 128: onprem_ai.platform.v1.GpuHealthMonitoringStatus.state:type_name -> onprem_ai.platform.v1.GpuHealthMonitoringStatus.State
-	185, // 129: onprem_ai.platform.v1.ObservedPublicAddress.observed_at:type_name -> google.protobuf.Timestamp
-	185, // 130: onprem_ai.platform.v1.NodeHardwareInventory.observed_at:type_name -> google.protobuf.Timestamp
-	99,  // 131: onprem_ai.platform.v1.NodeHardwareInventory.operating_system:type_name -> onprem_ai.platform.v1.OperatingSystemIdentity
-	100, // 132: onprem_ai.platform.v1.NodeHardwareInventory.system:type_name -> onprem_ai.platform.v1.SystemIdentity
-	103, // 133: onprem_ai.platform.v1.NodeHardwareInventory.processors:type_name -> onprem_ai.platform.v1.ProcessorIdentity
-	104, // 134: onprem_ai.platform.v1.NodeHardwareInventory.compute_devices:type_name -> onprem_ai.platform.v1.ComputeDevice
-	101, // 135: onprem_ai.platform.v1.NodeHardwareInventory.baseboard:type_name -> onprem_ai.platform.v1.BaseboardIdentity
-	102, // 136: onprem_ai.platform.v1.NodeHardwareInventory.firmware:type_name -> onprem_ai.platform.v1.FirmwareIdentity
-	97,  // 137: onprem_ai.platform.v1.NodeHardwareInventory.disks:type_name -> onprem_ai.platform.v1.DiskIdentity
-	98,  // 138: onprem_ai.platform.v1.NodeHardwareInventory.filesystems:type_name -> onprem_ai.platform.v1.FilesystemIdentity
-	105, // 139: onprem_ai.platform.v1.NodeHardwareInventory.gpu_pair_connections:type_name -> onprem_ai.platform.v1.GpuPairConnection
-	109, // 140: onprem_ai.platform.v1.SystemIdentity.identity_source:type_name -> onprem_ai.platform.v1.IdentitySource
-	109, // 141: onprem_ai.platform.v1.ProcessorIdentity.identity_source:type_name -> onprem_ai.platform.v1.IdentitySource
-	106, // 142: onprem_ai.platform.v1.ComputeDevice.pci:type_name -> onprem_ai.platform.v1.PciIdentity
-	107, // 143: onprem_ai.platform.v1.ComputeDevice.memory:type_name -> onprem_ai.platform.v1.ComputeDeviceMemory
-	108, // 144: onprem_ai.platform.v1.ComputeDevice.access_backends:type_name -> onprem_ai.platform.v1.ComputeDeviceAccessBackend
-	109, // 145: onprem_ai.platform.v1.ComputeDevice.identity_source:type_name -> onprem_ai.platform.v1.IdentitySource
-	18,  // 146: onprem_ai.platform.v1.StorageInventory.kind:type_name -> onprem_ai.platform.v1.StorageKind
-	143, // 147: onprem_ai.platform.v1.StorageInventory.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	113, // 148: onprem_ai.platform.v1.ModelWeightDirectory.files:type_name -> onprem_ai.platform.v1.LocalArtifact
-	12,  // 149: onprem_ai.platform.v1.ModelWeightDirectory.phase:type_name -> onprem_ai.platform.v1.ResourcePhase
-	143, // 150: onprem_ai.platform.v1.ModelWeightDirectory.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	8,   // 151: onprem_ai.platform.v1.CachedFileSet.content_kind:type_name -> onprem_ai.platform.v1.ContentKind
-	113, // 152: onprem_ai.platform.v1.CachedFileSet.files:type_name -> onprem_ai.platform.v1.LocalArtifact
-	12,  // 153: onprem_ai.platform.v1.CachedFileSet.phase:type_name -> onprem_ai.platform.v1.ResourcePhase
-	143, // 154: onprem_ai.platform.v1.CachedFileSet.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	12,  // 155: onprem_ai.platform.v1.ModelImage.phase:type_name -> onprem_ai.platform.v1.ResourcePhase
-	143, // 156: onprem_ai.platform.v1.ModelImage.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	11,  // 157: onprem_ai.platform.v1.TransferProgress.resource_kind:type_name -> onprem_ai.platform.v1.ResourceKind
-	19,  // 158: onprem_ai.platform.v1.TransferProgress.phase:type_name -> onprem_ai.platform.v1.TransferPhase
-	185, // 159: onprem_ai.platform.v1.TransferProgress.started_at:type_name -> google.protobuf.Timestamp
-	185, // 160: onprem_ai.platform.v1.TransferProgress.updated_at:type_name -> google.protobuf.Timestamp
-	143, // 161: onprem_ai.platform.v1.TransferProgress.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	185, // 162: onprem_ai.platform.v1.TransferProgress.next_retry_at:type_name -> google.protobuf.Timestamp
-	24,  // 163: onprem_ai.platform.v1.InferenceServiceReplicaStatus.phase:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaPhase
-	118, // 164: onprem_ai.platform.v1.InferenceServiceReplicaStatus.gpu_allocations:type_name -> onprem_ai.platform.v1.GpuAllocation
-	119, // 165: onprem_ai.platform.v1.InferenceServiceReplicaStatus.port_allocations:type_name -> onprem_ai.platform.v1.PortAllocation
-	143, // 166: onprem_ai.platform.v1.InferenceServiceReplicaStatus.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	120, // 167: onprem_ai.platform.v1.InferenceServiceReplicaStatus.containers:type_name -> onprem_ai.platform.v1.ContainerStatus
-	117, // 168: onprem_ai.platform.v1.InferenceServiceReplicaStatus.inference_gateway_route:type_name -> onprem_ai.platform.v1.InferenceGatewayRouteStatus
-	117, // 169: onprem_ai.platform.v1.InferenceServiceReplicaStatus.inference_gateway_routes:type_name -> onprem_ai.platform.v1.InferenceGatewayRouteStatus
-	21,  // 170: onprem_ai.platform.v1.InferenceGatewayRouteStatus.phase:type_name -> onprem_ai.platform.v1.InferenceGatewayRoutePhase
-	185, // 171: onprem_ai.platform.v1.InferenceGatewayRouteStatus.changed_at:type_name -> google.protobuf.Timestamp
-	143, // 172: onprem_ai.platform.v1.InferenceGatewayRouteStatus.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	17,  // 173: onprem_ai.platform.v1.PortAllocation.protocol:type_name -> onprem_ai.platform.v1.TransportProtocol
-	16,  // 174: onprem_ai.platform.v1.PortAllocation.exposure:type_name -> onprem_ai.platform.v1.IngressExposure
-	22,  // 175: onprem_ai.platform.v1.ContainerStatus.state:type_name -> onprem_ai.platform.v1.ContainerState
-	23,  // 176: onprem_ai.platform.v1.ContainerStatus.health:type_name -> onprem_ai.platform.v1.ContainerHealth
-	185, // 177: onprem_ai.platform.v1.ContainerStatus.started_at:type_name -> google.protobuf.Timestamp
-	185, // 178: onprem_ai.platform.v1.ContainerStatus.finished_at:type_name -> google.protobuf.Timestamp
-	185, // 179: onprem_ai.platform.v1.AnnouncedControlPlaneEndpointCheck.checked_at:type_name -> google.protobuf.Timestamp
-	143, // 180: onprem_ai.platform.v1.AnnouncedControlPlaneEndpointCheck.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	25,  // 181: onprem_ai.platform.v1.ConnectionStatus.kind:type_name -> onprem_ai.platform.v1.ConnectionKind
-	26,  // 182: onprem_ai.platform.v1.ConnectionStatus.phase:type_name -> onprem_ai.platform.v1.ConnectionPhase
-	185, // 183: onprem_ai.platform.v1.ConnectionStatus.changed_at:type_name -> google.protobuf.Timestamp
-	143, // 184: onprem_ai.platform.v1.ConnectionStatus.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	122, // 185: onprem_ai.platform.v1.ConnectionStatus.inference_gateway_connections:type_name -> onprem_ai.platform.v1.ConnectionStatus
-	185, // 186: onprem_ai.platform.v1.NodeEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	115, // 187: onprem_ai.platform.v1.NodeEvent.transfer:type_name -> onprem_ai.platform.v1.TransferProgress
-	116, // 188: onprem_ai.platform.v1.NodeEvent.inference_service_replica:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaStatus
-	122, // 189: onprem_ai.platform.v1.NodeEvent.connection:type_name -> onprem_ai.platform.v1.ConnectionStatus
-	139, // 190: onprem_ai.platform.v1.NodeEvent.inference_service_replica_event:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaEvent
-	145, // 191: onprem_ai.platform.v1.NodeEvent.error_report:type_name -> onprem_ai.platform.v1.ErrorReport
-	124, // 192: onprem_ai.platform.v1.NodeEvent.software_update:type_name -> onprem_ai.platform.v1.SoftwareUpdateNotice
-	185, // 193: onprem_ai.platform.v1.NodeTelemetry.observed_at:type_name -> google.protobuf.Timestamp
-	128, // 194: onprem_ai.platform.v1.NodeTelemetry.host:type_name -> onprem_ai.platform.v1.HostTelemetry
-	130, // 195: onprem_ai.platform.v1.NodeTelemetry.gpu_devices:type_name -> onprem_ai.platform.v1.GpuTelemetry
-	127, // 196: onprem_ai.platform.v1.NodeTelemetry.containers:type_name -> onprem_ai.platform.v1.ContainerTelemetry
-	126, // 197: onprem_ai.platform.v1.NodeTelemetry.replica_gpu_usage:type_name -> onprem_ai.platform.v1.ReplicaGpuUsage
-	118, // 198: onprem_ai.platform.v1.ReplicaGpuUsage.gpu_allocations:type_name -> onprem_ai.platform.v1.GpuAllocation
-	129, // 199: onprem_ai.platform.v1.HostTelemetry.filesystem_usage:type_name -> onprem_ai.platform.v1.FilesystemUsage
-	143, // 200: onprem_ai.platform.v1.FilesystemUsage.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	20,  // 201: onprem_ai.platform.v1.GpuTelemetry.health:type_name -> onprem_ai.platform.v1.GpuHealth
-	131, // 202: onprem_ai.platform.v1.GpuTelemetry.mig_devices:type_name -> onprem_ai.platform.v1.MigDeviceTelemetry
-	133, // 203: onprem_ai.platform.v1.ModelStorageRequest.list_files:type_name -> onprem_ai.platform.v1.ModelStorageListFilesRequest
-	134, // 204: onprem_ai.platform.v1.ModelStorageRequest.access:type_name -> onprem_ai.platform.v1.ModelStorageAccessRequest
-	143, // 205: onprem_ai.platform.v1.ModelStorageResponse.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	136, // 206: onprem_ai.platform.v1.ModelStorageResponse.file_list:type_name -> onprem_ai.platform.v1.ModelStorageFileList
-	138, // 207: onprem_ai.platform.v1.ModelStorageResponse.access:type_name -> onprem_ai.platform.v1.ModelStorageAccess
-	137, // 208: onprem_ai.platform.v1.ModelStorageFileList.objects:type_name -> onprem_ai.platform.v1.ModelStorageFile
-	185, // 209: onprem_ai.platform.v1.ModelStorageAccess.expires_at:type_name -> google.protobuf.Timestamp
-	180, // 210: onprem_ai.platform.v1.ModelStorageAccess.checksums:type_name -> onprem_ai.platform.v1.ModelStorageAccess.ChecksumsEntry
-	181, // 211: onprem_ai.platform.v1.ModelStorageAccess.required_headers:type_name -> onprem_ai.platform.v1.ModelStorageAccess.RequiredHeadersEntry
-	185, // 212: onprem_ai.platform.v1.InferenceServiceReplicaEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	24,  // 213: onprem_ai.platform.v1.InferenceServiceReplicaEvent.phase_from:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaPhase
-	24,  // 214: onprem_ai.platform.v1.InferenceServiceReplicaEvent.phase_to:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaPhase
-	143, // 215: onprem_ai.platform.v1.InferenceServiceReplicaEvent.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	182, // 216: onprem_ai.platform.v1.InferenceServiceReplicaEvent.context:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaEvent.ContextEntry
-	27,  // 217: onprem_ai.platform.v1.FileTransferRequest.direction:type_name -> onprem_ai.platform.v1.FileTransferDirection
-	185, // 218: onprem_ai.platform.v1.FileTransferRequest.deadline:type_name -> google.protobuf.Timestamp
-	143, // 219: onprem_ai.platform.v1.FileTransferCompleted.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	183, // 220: onprem_ai.platform.v1.ErrorDetail.context:type_name -> onprem_ai.platform.v1.ErrorDetail.ContextEntry
-	185, // 221: onprem_ai.platform.v1.ErrorReport.occurred_at:type_name -> google.protobuf.Timestamp
-	28,  // 222: onprem_ai.platform.v1.ErrorReport.plane:type_name -> onprem_ai.platform.v1.ErrorReportPlane
-	143, // 223: onprem_ai.platform.v1.ErrorReport.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	184, // 224: onprem_ai.platform.v1.ErrorReport.involved_object_ids:type_name -> onprem_ai.platform.v1.ErrorReport.InvolvedObjectIdsEntry
-	144, // 225: onprem_ai.platform.v1.ErrorReport.package_files:type_name -> onprem_ai.platform.v1.ErrorReportPackageFile
-	185, // 226: onprem_ai.platform.v1.ErrorReport.last_occurred_at:type_name -> google.protobuf.Timestamp
-	29,  // 227: onprem_ai.platform.v1.ErrorReport.package_state:type_name -> onprem_ai.platform.v1.ErrorReportPackageState
-	30,  // 228: onprem_ai.platform.v1.ComputeDeviceProcess.attribution:type_name -> onprem_ai.platform.v1.DeviceProcessAttribution
-	185, // 229: onprem_ai.platform.v1.ComputeDeviceProcess.started_at:type_name -> google.protobuf.Timestamp
-	31,  // 230: onprem_ai.platform.v1.ComputeDeviceProcess.ownership:type_name -> onprem_ai.platform.v1.ComputeDeviceProcessOwnership
-	185, // 231: onprem_ai.platform.v1.ComputeDeviceProcessResult.observed_at:type_name -> google.protobuf.Timestamp
-	147, // 232: onprem_ai.platform.v1.ComputeDeviceProcessResult.processes:type_name -> onprem_ai.platform.v1.ComputeDeviceProcess
-	143, // 233: onprem_ai.platform.v1.ComputeDeviceProcessResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	186, // 234: onprem_ai.platform.v1.TerminateComputeDeviceProcessRequest.term_grace:type_name -> google.protobuf.Duration
-	186, // 235: onprem_ai.platform.v1.TerminateComputeDeviceProcessRequest.kill_grace:type_name -> google.protobuf.Duration
-	32,  // 236: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult.outcome:type_name -> onprem_ai.platform.v1.TerminationOutcome
-	33,  // 237: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult.mechanism:type_name -> onprem_ai.platform.v1.TerminationMechanism
-	148, // 238: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult.device_after:type_name -> onprem_ai.platform.v1.ComputeDeviceProcessResult
-	143, // 239: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	143, // 240: onprem_ai.platform.v1.ChangeCachedFileSetDirectoryResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	143, // 241: onprem_ai.platform.v1.RestartLifecycleManagerResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	185, // 242: onprem_ai.platform.v1.ContainerInspectResult.observed_at:type_name -> google.protobuf.Timestamp
-	159, // 243: onprem_ai.platform.v1.ContainerInspectResult.processes:type_name -> onprem_ai.platform.v1.ContainerProcessRow
-	160, // 244: onprem_ai.platform.v1.ContainerInspectResult.mounts:type_name -> onprem_ai.platform.v1.ContainerMount
-	143, // 245: onprem_ai.platform.v1.ContainerInspectResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	34,  // 246: onprem_ai.platform.v1.HostLogReadRequest.host_log:type_name -> onprem_ai.platform.v1.HostLog
-	185, // 247: onprem_ai.platform.v1.HostLogReadRequest.since:type_name -> google.protobuf.Timestamp
-	185, // 248: onprem_ai.platform.v1.HostLogReadRequest.until:type_name -> google.protobuf.Timestamp
-	185, // 249: onprem_ai.platform.v1.HostLogReadResult.observed_at:type_name -> google.protobuf.Timestamp
-	143, // 250: onprem_ai.platform.v1.HostLogReadResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	35,  // 251: onprem_ai.platform.v1.ConsoleLogChunk.console_log_source:type_name -> onprem_ai.platform.v1.ConsoleLogSource
-	36,  // 252: onprem_ai.platform.v1.ConsoleLogChunk.stream_finished:type_name -> onprem_ai.platform.v1.ConsoleLogStreamOutcome
-	163, // 253: onprem_ai.platform.v1.ConsoleLogFollowRequest.inference_service_replica:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaOutputTarget
-	185, // 254: onprem_ai.platform.v1.ConsoleLogFollowRequest.follow_until:type_name -> google.protobuf.Timestamp
-	166, // 255: onprem_ai.platform.v1.InferenceServiceReplicaJobRequest.start:type_name -> onprem_ai.platform.v1.StartInferenceServiceReplicaJob
-	167, // 256: onprem_ai.platform.v1.InferenceServiceReplicaJobRequest.read:type_name -> onprem_ai.platform.v1.ReadInferenceServiceReplicaJob
-	168, // 257: onprem_ai.platform.v1.InferenceServiceReplicaJobRequest.cancel:type_name -> onprem_ai.platform.v1.CancelInferenceServiceReplicaJob
-	81,  // 258: onprem_ai.platform.v1.StartInferenceServiceReplicaJob.deployment_plan:type_name -> onprem_ai.platform.v1.DeploymentPlanReference
-	170, // 259: onprem_ai.platform.v1.InferenceServiceReplicaJobResult.job:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaJob
-	143, // 260: onprem_ai.platform.v1.InferenceServiceReplicaJobResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	37,  // 261: onprem_ai.platform.v1.InferenceServiceReplicaJob.state:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaJobState
-	185, // 262: onprem_ai.platform.v1.InferenceServiceReplicaJob.started_at:type_name -> google.protobuf.Timestamp
-	185, // 263: onprem_ai.platform.v1.InferenceServiceReplicaJob.finished_at:type_name -> google.protobuf.Timestamp
-	171, // 264: onprem_ai.platform.v1.InferenceServiceReplicaJob.output_lines:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaJobOutputLine
-	143, // 265: onprem_ai.platform.v1.InferenceServiceReplicaJob.failure:type_name -> onprem_ai.platform.v1.ErrorDetail
-	143, // 266: onprem_ai.platform.v1.InferenceServiceReplicaJob.cancellation:type_name -> onprem_ai.platform.v1.ErrorDetail
-	38,  // 267: onprem_ai.platform.v1.NodeMaintenance.phase:type_name -> onprem_ai.platform.v1.MaintenancePhase
-	39,  // 268: onprem_ai.platform.v1.NodeMaintenance.reason:type_name -> onprem_ai.platform.v1.MaintenanceReason
-	173, // 269: onprem_ai.platform.v1.NodeMaintenance.requester:type_name -> onprem_ai.platform.v1.MaintenanceRequester
-	185, // 270: onprem_ai.platform.v1.NodeMaintenance.grace_period_ends_at:type_name -> google.protobuf.Timestamp
-	185, // 271: onprem_ai.platform.v1.NodeMaintenance.changed_at:type_name -> google.protobuf.Timestamp
-	174, // 272: onprem_ai.platform.v1.MaintenanceRequester.control_plane_request:type_name -> onprem_ai.platform.v1.ControlPlaneMaintenanceRequest
-	175, // 273: onprem_ai.platform.v1.MaintenanceRequester.node_automatic:type_name -> onprem_ai.platform.v1.NodeAutomaticMaintenance
-	177, // 274: onprem_ai.platform.v1.MaintenanceRequest.start:type_name -> onprem_ai.platform.v1.StartMaintenance
-	178, // 275: onprem_ai.platform.v1.MaintenanceRequest.end:type_name -> onprem_ai.platform.v1.EndMaintenance
-	186, // 276: onprem_ai.platform.v1.StartMaintenance.grace_period:type_name -> google.protobuf.Duration
-	172, // 277: onprem_ai.platform.v1.MaintenanceResult.maintenance:type_name -> onprem_ai.platform.v1.NodeMaintenance
-	143, // 278: onprem_ai.platform.v1.MaintenanceResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
-	45,  // 279: onprem_ai.platform.v1.InferenceManagementService.Connect:input_type -> onprem_ai.platform.v1.InferenceNodeMessage
-	41,  // 280: onprem_ai.platform.v1.InferenceNodeEnrollmentService.EnrollInferenceNode:input_type -> onprem_ai.platform.v1.EnrollInferenceNodeRequest
-	43,  // 281: onprem_ai.platform.v1.InferenceNodeEnrollmentService.LeaveInferenceNode:input_type -> onprem_ai.platform.v1.LeaveInferenceNodeRequest
-	46,  // 282: onprem_ai.platform.v1.InferenceManagementService.Connect:output_type -> onprem_ai.platform.v1.ControlPlaneMessage
-	42,  // 283: onprem_ai.platform.v1.InferenceNodeEnrollmentService.EnrollInferenceNode:output_type -> onprem_ai.platform.v1.EnrollInferenceNodeResponse
-	44,  // 284: onprem_ai.platform.v1.InferenceNodeEnrollmentService.LeaveInferenceNode:output_type -> onprem_ai.platform.v1.LeaveInferenceNodeResponse
-	282, // [282:285] is the sub-list for method output_type
-	279, // [279:282] is the sub-list for method input_type
-	279, // [279:279] is the sub-list for extension type_name
-	279, // [279:279] is the sub-list for extension extendee
-	0,   // [0:279] is the sub-list for field type_name
+	187, // 113: onprem_ai.platform.v1.NodeSnapshot.observed_at:type_name -> google.protobuf.Timestamp
+	112, // 114: onprem_ai.platform.v1.NodeSnapshot.storage:type_name -> onprem_ai.platform.v1.StorageInventory
+	113, // 115: onprem_ai.platform.v1.NodeSnapshot.model_weights:type_name -> onprem_ai.platform.v1.ModelWeightDirectory
+	116, // 116: onprem_ai.platform.v1.NodeSnapshot.model_images:type_name -> onprem_ai.platform.v1.ModelImage
+	117, // 117: onprem_ai.platform.v1.NodeSnapshot.transfers:type_name -> onprem_ai.platform.v1.TransferProgress
+	118, // 118: onprem_ai.platform.v1.NodeSnapshot.inference_service_replicas:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaStatus
+	124, // 119: onprem_ai.platform.v1.NodeSnapshot.connections:type_name -> onprem_ai.platform.v1.ConnectionStatus
+	98,  // 120: onprem_ai.platform.v1.NodeSnapshot.hardware_inventory:type_name -> onprem_ai.platform.v1.NodeHardwareInventory
+	97,  // 121: onprem_ai.platform.v1.NodeSnapshot.data_directories:type_name -> onprem_ai.platform.v1.NodeDataDirectories
+	96,  // 122: onprem_ai.platform.v1.NodeSnapshot.observed_public_address:type_name -> onprem_ai.platform.v1.ObservedPublicAddress
+	95,  // 123: onprem_ai.platform.v1.NodeSnapshot.gpu_health_monitoring:type_name -> onprem_ai.platform.v1.GpuHealthMonitoringStatus
+	187, // 124: onprem_ai.platform.v1.NodeSnapshot.announced_control_plane_endpoints_unreachable_since:type_name -> google.protobuf.Timestamp
+	123, // 125: onprem_ai.platform.v1.NodeSnapshot.announced_control_plane_endpoint_checks:type_name -> onprem_ai.platform.v1.AnnouncedControlPlaneEndpointCheck
+	174, // 126: onprem_ai.platform.v1.NodeSnapshot.maintenance:type_name -> onprem_ai.platform.v1.NodeMaintenance
+	114, // 127: onprem_ai.platform.v1.NodeSnapshot.cached_file_sets:type_name -> onprem_ai.platform.v1.CachedFileSet
+	94,  // 128: onprem_ai.platform.v1.NodeSnapshot.disk_use:type_name -> onprem_ai.platform.v1.DiskUse
+	18,  // 129: onprem_ai.platform.v1.DiskUse.type:type_name -> onprem_ai.platform.v1.DiskUseType
+	145, // 130: onprem_ai.platform.v1.DiskUse.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	187, // 131: onprem_ai.platform.v1.DiskUse.measured_at:type_name -> google.protobuf.Timestamp
+	41,  // 132: onprem_ai.platform.v1.GpuHealthMonitoringStatus.state:type_name -> onprem_ai.platform.v1.GpuHealthMonitoringStatus.State
+	187, // 133: onprem_ai.platform.v1.ObservedPublicAddress.observed_at:type_name -> google.protobuf.Timestamp
+	187, // 134: onprem_ai.platform.v1.NodeHardwareInventory.observed_at:type_name -> google.protobuf.Timestamp
+	101, // 135: onprem_ai.platform.v1.NodeHardwareInventory.operating_system:type_name -> onprem_ai.platform.v1.OperatingSystemIdentity
+	102, // 136: onprem_ai.platform.v1.NodeHardwareInventory.system:type_name -> onprem_ai.platform.v1.SystemIdentity
+	105, // 137: onprem_ai.platform.v1.NodeHardwareInventory.processors:type_name -> onprem_ai.platform.v1.ProcessorIdentity
+	106, // 138: onprem_ai.platform.v1.NodeHardwareInventory.compute_devices:type_name -> onprem_ai.platform.v1.ComputeDevice
+	103, // 139: onprem_ai.platform.v1.NodeHardwareInventory.baseboard:type_name -> onprem_ai.platform.v1.BaseboardIdentity
+	104, // 140: onprem_ai.platform.v1.NodeHardwareInventory.firmware:type_name -> onprem_ai.platform.v1.FirmwareIdentity
+	99,  // 141: onprem_ai.platform.v1.NodeHardwareInventory.disks:type_name -> onprem_ai.platform.v1.DiskIdentity
+	100, // 142: onprem_ai.platform.v1.NodeHardwareInventory.filesystems:type_name -> onprem_ai.platform.v1.FilesystemIdentity
+	107, // 143: onprem_ai.platform.v1.NodeHardwareInventory.gpu_pair_connections:type_name -> onprem_ai.platform.v1.GpuPairConnection
+	111, // 144: onprem_ai.platform.v1.SystemIdentity.identity_source:type_name -> onprem_ai.platform.v1.IdentitySource
+	111, // 145: onprem_ai.platform.v1.ProcessorIdentity.identity_source:type_name -> onprem_ai.platform.v1.IdentitySource
+	108, // 146: onprem_ai.platform.v1.ComputeDevice.pci:type_name -> onprem_ai.platform.v1.PciIdentity
+	109, // 147: onprem_ai.platform.v1.ComputeDevice.memory:type_name -> onprem_ai.platform.v1.ComputeDeviceMemory
+	110, // 148: onprem_ai.platform.v1.ComputeDevice.access_backends:type_name -> onprem_ai.platform.v1.ComputeDeviceAccessBackend
+	111, // 149: onprem_ai.platform.v1.ComputeDevice.identity_source:type_name -> onprem_ai.platform.v1.IdentitySource
+	19,  // 150: onprem_ai.platform.v1.StorageInventory.kind:type_name -> onprem_ai.platform.v1.StorageKind
+	145, // 151: onprem_ai.platform.v1.StorageInventory.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	115, // 152: onprem_ai.platform.v1.ModelWeightDirectory.files:type_name -> onprem_ai.platform.v1.LocalArtifact
+	12,  // 153: onprem_ai.platform.v1.ModelWeightDirectory.phase:type_name -> onprem_ai.platform.v1.ResourcePhase
+	145, // 154: onprem_ai.platform.v1.ModelWeightDirectory.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	8,   // 155: onprem_ai.platform.v1.CachedFileSet.content_kind:type_name -> onprem_ai.platform.v1.ContentKind
+	115, // 156: onprem_ai.platform.v1.CachedFileSet.files:type_name -> onprem_ai.platform.v1.LocalArtifact
+	12,  // 157: onprem_ai.platform.v1.CachedFileSet.phase:type_name -> onprem_ai.platform.v1.ResourcePhase
+	145, // 158: onprem_ai.platform.v1.CachedFileSet.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	187, // 159: onprem_ai.platform.v1.CachedFileSet.last_used_at:type_name -> google.protobuf.Timestamp
+	12,  // 160: onprem_ai.platform.v1.ModelImage.phase:type_name -> onprem_ai.platform.v1.ResourcePhase
+	145, // 161: onprem_ai.platform.v1.ModelImage.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	187, // 162: onprem_ai.platform.v1.ModelImage.last_used_at:type_name -> google.protobuf.Timestamp
+	11,  // 163: onprem_ai.platform.v1.TransferProgress.resource_kind:type_name -> onprem_ai.platform.v1.ResourceKind
+	20,  // 164: onprem_ai.platform.v1.TransferProgress.phase:type_name -> onprem_ai.platform.v1.TransferPhase
+	187, // 165: onprem_ai.platform.v1.TransferProgress.started_at:type_name -> google.protobuf.Timestamp
+	187, // 166: onprem_ai.platform.v1.TransferProgress.updated_at:type_name -> google.protobuf.Timestamp
+	145, // 167: onprem_ai.platform.v1.TransferProgress.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	187, // 168: onprem_ai.platform.v1.TransferProgress.next_retry_at:type_name -> google.protobuf.Timestamp
+	25,  // 169: onprem_ai.platform.v1.InferenceServiceReplicaStatus.phase:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaPhase
+	120, // 170: onprem_ai.platform.v1.InferenceServiceReplicaStatus.gpu_allocations:type_name -> onprem_ai.platform.v1.GpuAllocation
+	121, // 171: onprem_ai.platform.v1.InferenceServiceReplicaStatus.port_allocations:type_name -> onprem_ai.platform.v1.PortAllocation
+	145, // 172: onprem_ai.platform.v1.InferenceServiceReplicaStatus.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	122, // 173: onprem_ai.platform.v1.InferenceServiceReplicaStatus.containers:type_name -> onprem_ai.platform.v1.ContainerStatus
+	119, // 174: onprem_ai.platform.v1.InferenceServiceReplicaStatus.inference_gateway_route:type_name -> onprem_ai.platform.v1.InferenceGatewayRouteStatus
+	119, // 175: onprem_ai.platform.v1.InferenceServiceReplicaStatus.inference_gateway_routes:type_name -> onprem_ai.platform.v1.InferenceGatewayRouteStatus
+	22,  // 176: onprem_ai.platform.v1.InferenceGatewayRouteStatus.phase:type_name -> onprem_ai.platform.v1.InferenceGatewayRoutePhase
+	187, // 177: onprem_ai.platform.v1.InferenceGatewayRouteStatus.changed_at:type_name -> google.protobuf.Timestamp
+	145, // 178: onprem_ai.platform.v1.InferenceGatewayRouteStatus.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	17,  // 179: onprem_ai.platform.v1.PortAllocation.protocol:type_name -> onprem_ai.platform.v1.TransportProtocol
+	16,  // 180: onprem_ai.platform.v1.PortAllocation.exposure:type_name -> onprem_ai.platform.v1.IngressExposure
+	23,  // 181: onprem_ai.platform.v1.ContainerStatus.state:type_name -> onprem_ai.platform.v1.ContainerState
+	24,  // 182: onprem_ai.platform.v1.ContainerStatus.health:type_name -> onprem_ai.platform.v1.ContainerHealth
+	187, // 183: onprem_ai.platform.v1.ContainerStatus.started_at:type_name -> google.protobuf.Timestamp
+	187, // 184: onprem_ai.platform.v1.ContainerStatus.finished_at:type_name -> google.protobuf.Timestamp
+	187, // 185: onprem_ai.platform.v1.AnnouncedControlPlaneEndpointCheck.checked_at:type_name -> google.protobuf.Timestamp
+	145, // 186: onprem_ai.platform.v1.AnnouncedControlPlaneEndpointCheck.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	26,  // 187: onprem_ai.platform.v1.ConnectionStatus.kind:type_name -> onprem_ai.platform.v1.ConnectionKind
+	27,  // 188: onprem_ai.platform.v1.ConnectionStatus.phase:type_name -> onprem_ai.platform.v1.ConnectionPhase
+	187, // 189: onprem_ai.platform.v1.ConnectionStatus.changed_at:type_name -> google.protobuf.Timestamp
+	145, // 190: onprem_ai.platform.v1.ConnectionStatus.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	124, // 191: onprem_ai.platform.v1.ConnectionStatus.inference_gateway_connections:type_name -> onprem_ai.platform.v1.ConnectionStatus
+	187, // 192: onprem_ai.platform.v1.NodeEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	117, // 193: onprem_ai.platform.v1.NodeEvent.transfer:type_name -> onprem_ai.platform.v1.TransferProgress
+	118, // 194: onprem_ai.platform.v1.NodeEvent.inference_service_replica:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaStatus
+	124, // 195: onprem_ai.platform.v1.NodeEvent.connection:type_name -> onprem_ai.platform.v1.ConnectionStatus
+	141, // 196: onprem_ai.platform.v1.NodeEvent.inference_service_replica_event:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaEvent
+	147, // 197: onprem_ai.platform.v1.NodeEvent.error_report:type_name -> onprem_ai.platform.v1.ErrorReport
+	126, // 198: onprem_ai.platform.v1.NodeEvent.software_update:type_name -> onprem_ai.platform.v1.SoftwareUpdateNotice
+	187, // 199: onprem_ai.platform.v1.NodeTelemetry.observed_at:type_name -> google.protobuf.Timestamp
+	130, // 200: onprem_ai.platform.v1.NodeTelemetry.host:type_name -> onprem_ai.platform.v1.HostTelemetry
+	132, // 201: onprem_ai.platform.v1.NodeTelemetry.gpu_devices:type_name -> onprem_ai.platform.v1.GpuTelemetry
+	129, // 202: onprem_ai.platform.v1.NodeTelemetry.containers:type_name -> onprem_ai.platform.v1.ContainerTelemetry
+	128, // 203: onprem_ai.platform.v1.NodeTelemetry.replica_gpu_usage:type_name -> onprem_ai.platform.v1.ReplicaGpuUsage
+	120, // 204: onprem_ai.platform.v1.ReplicaGpuUsage.gpu_allocations:type_name -> onprem_ai.platform.v1.GpuAllocation
+	131, // 205: onprem_ai.platform.v1.HostTelemetry.filesystem_usage:type_name -> onprem_ai.platform.v1.FilesystemUsage
+	145, // 206: onprem_ai.platform.v1.FilesystemUsage.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	21,  // 207: onprem_ai.platform.v1.GpuTelemetry.health:type_name -> onprem_ai.platform.v1.GpuHealth
+	133, // 208: onprem_ai.platform.v1.GpuTelemetry.mig_devices:type_name -> onprem_ai.platform.v1.MigDeviceTelemetry
+	135, // 209: onprem_ai.platform.v1.ModelStorageRequest.list_files:type_name -> onprem_ai.platform.v1.ModelStorageListFilesRequest
+	136, // 210: onprem_ai.platform.v1.ModelStorageRequest.access:type_name -> onprem_ai.platform.v1.ModelStorageAccessRequest
+	145, // 211: onprem_ai.platform.v1.ModelStorageResponse.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	138, // 212: onprem_ai.platform.v1.ModelStorageResponse.file_list:type_name -> onprem_ai.platform.v1.ModelStorageFileList
+	140, // 213: onprem_ai.platform.v1.ModelStorageResponse.access:type_name -> onprem_ai.platform.v1.ModelStorageAccess
+	139, // 214: onprem_ai.platform.v1.ModelStorageFileList.objects:type_name -> onprem_ai.platform.v1.ModelStorageFile
+	187, // 215: onprem_ai.platform.v1.ModelStorageAccess.expires_at:type_name -> google.protobuf.Timestamp
+	182, // 216: onprem_ai.platform.v1.ModelStorageAccess.checksums:type_name -> onprem_ai.platform.v1.ModelStorageAccess.ChecksumsEntry
+	183, // 217: onprem_ai.platform.v1.ModelStorageAccess.required_headers:type_name -> onprem_ai.platform.v1.ModelStorageAccess.RequiredHeadersEntry
+	187, // 218: onprem_ai.platform.v1.InferenceServiceReplicaEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	25,  // 219: onprem_ai.platform.v1.InferenceServiceReplicaEvent.phase_from:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaPhase
+	25,  // 220: onprem_ai.platform.v1.InferenceServiceReplicaEvent.phase_to:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaPhase
+	145, // 221: onprem_ai.platform.v1.InferenceServiceReplicaEvent.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	184, // 222: onprem_ai.platform.v1.InferenceServiceReplicaEvent.context:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaEvent.ContextEntry
+	28,  // 223: onprem_ai.platform.v1.FileTransferRequest.direction:type_name -> onprem_ai.platform.v1.FileTransferDirection
+	187, // 224: onprem_ai.platform.v1.FileTransferRequest.deadline:type_name -> google.protobuf.Timestamp
+	145, // 225: onprem_ai.platform.v1.FileTransferCompleted.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	185, // 226: onprem_ai.platform.v1.ErrorDetail.context:type_name -> onprem_ai.platform.v1.ErrorDetail.ContextEntry
+	187, // 227: onprem_ai.platform.v1.ErrorReport.occurred_at:type_name -> google.protobuf.Timestamp
+	29,  // 228: onprem_ai.platform.v1.ErrorReport.plane:type_name -> onprem_ai.platform.v1.ErrorReportPlane
+	145, // 229: onprem_ai.platform.v1.ErrorReport.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	186, // 230: onprem_ai.platform.v1.ErrorReport.involved_object_ids:type_name -> onprem_ai.platform.v1.ErrorReport.InvolvedObjectIdsEntry
+	146, // 231: onprem_ai.platform.v1.ErrorReport.package_files:type_name -> onprem_ai.platform.v1.ErrorReportPackageFile
+	187, // 232: onprem_ai.platform.v1.ErrorReport.last_occurred_at:type_name -> google.protobuf.Timestamp
+	30,  // 233: onprem_ai.platform.v1.ErrorReport.package_state:type_name -> onprem_ai.platform.v1.ErrorReportPackageState
+	31,  // 234: onprem_ai.platform.v1.ComputeDeviceProcess.attribution:type_name -> onprem_ai.platform.v1.DeviceProcessAttribution
+	187, // 235: onprem_ai.platform.v1.ComputeDeviceProcess.started_at:type_name -> google.protobuf.Timestamp
+	32,  // 236: onprem_ai.platform.v1.ComputeDeviceProcess.ownership:type_name -> onprem_ai.platform.v1.ComputeDeviceProcessOwnership
+	187, // 237: onprem_ai.platform.v1.ComputeDeviceProcessResult.observed_at:type_name -> google.protobuf.Timestamp
+	149, // 238: onprem_ai.platform.v1.ComputeDeviceProcessResult.processes:type_name -> onprem_ai.platform.v1.ComputeDeviceProcess
+	145, // 239: onprem_ai.platform.v1.ComputeDeviceProcessResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	188, // 240: onprem_ai.platform.v1.TerminateComputeDeviceProcessRequest.term_grace:type_name -> google.protobuf.Duration
+	188, // 241: onprem_ai.platform.v1.TerminateComputeDeviceProcessRequest.kill_grace:type_name -> google.protobuf.Duration
+	33,  // 242: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult.outcome:type_name -> onprem_ai.platform.v1.TerminationOutcome
+	34,  // 243: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult.mechanism:type_name -> onprem_ai.platform.v1.TerminationMechanism
+	150, // 244: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult.device_after:type_name -> onprem_ai.platform.v1.ComputeDeviceProcessResult
+	145, // 245: onprem_ai.platform.v1.TerminateComputeDeviceProcessResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	145, // 246: onprem_ai.platform.v1.ChangeCachedFileSetDirectoryResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	145, // 247: onprem_ai.platform.v1.RestartLifecycleManagerResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	187, // 248: onprem_ai.platform.v1.ContainerInspectResult.observed_at:type_name -> google.protobuf.Timestamp
+	161, // 249: onprem_ai.platform.v1.ContainerInspectResult.processes:type_name -> onprem_ai.platform.v1.ContainerProcessRow
+	162, // 250: onprem_ai.platform.v1.ContainerInspectResult.mounts:type_name -> onprem_ai.platform.v1.ContainerMount
+	145, // 251: onprem_ai.platform.v1.ContainerInspectResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	35,  // 252: onprem_ai.platform.v1.HostLogReadRequest.host_log:type_name -> onprem_ai.platform.v1.HostLog
+	187, // 253: onprem_ai.platform.v1.HostLogReadRequest.since:type_name -> google.protobuf.Timestamp
+	187, // 254: onprem_ai.platform.v1.HostLogReadRequest.until:type_name -> google.protobuf.Timestamp
+	187, // 255: onprem_ai.platform.v1.HostLogReadResult.observed_at:type_name -> google.protobuf.Timestamp
+	145, // 256: onprem_ai.platform.v1.HostLogReadResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	36,  // 257: onprem_ai.platform.v1.ConsoleLogChunk.console_log_source:type_name -> onprem_ai.platform.v1.ConsoleLogSource
+	37,  // 258: onprem_ai.platform.v1.ConsoleLogChunk.stream_finished:type_name -> onprem_ai.platform.v1.ConsoleLogStreamOutcome
+	165, // 259: onprem_ai.platform.v1.ConsoleLogFollowRequest.inference_service_replica:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaOutputTarget
+	187, // 260: onprem_ai.platform.v1.ConsoleLogFollowRequest.follow_until:type_name -> google.protobuf.Timestamp
+	168, // 261: onprem_ai.platform.v1.InferenceServiceReplicaJobRequest.start:type_name -> onprem_ai.platform.v1.StartInferenceServiceReplicaJob
+	169, // 262: onprem_ai.platform.v1.InferenceServiceReplicaJobRequest.read:type_name -> onprem_ai.platform.v1.ReadInferenceServiceReplicaJob
+	170, // 263: onprem_ai.platform.v1.InferenceServiceReplicaJobRequest.cancel:type_name -> onprem_ai.platform.v1.CancelInferenceServiceReplicaJob
+	82,  // 264: onprem_ai.platform.v1.StartInferenceServiceReplicaJob.deployment_plan:type_name -> onprem_ai.platform.v1.DeploymentPlanReference
+	172, // 265: onprem_ai.platform.v1.InferenceServiceReplicaJobResult.job:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaJob
+	145, // 266: onprem_ai.platform.v1.InferenceServiceReplicaJobResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	38,  // 267: onprem_ai.platform.v1.InferenceServiceReplicaJob.state:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaJobState
+	187, // 268: onprem_ai.platform.v1.InferenceServiceReplicaJob.started_at:type_name -> google.protobuf.Timestamp
+	187, // 269: onprem_ai.platform.v1.InferenceServiceReplicaJob.finished_at:type_name -> google.protobuf.Timestamp
+	173, // 270: onprem_ai.platform.v1.InferenceServiceReplicaJob.output_lines:type_name -> onprem_ai.platform.v1.InferenceServiceReplicaJobOutputLine
+	145, // 271: onprem_ai.platform.v1.InferenceServiceReplicaJob.failure:type_name -> onprem_ai.platform.v1.ErrorDetail
+	145, // 272: onprem_ai.platform.v1.InferenceServiceReplicaJob.cancellation:type_name -> onprem_ai.platform.v1.ErrorDetail
+	39,  // 273: onprem_ai.platform.v1.NodeMaintenance.phase:type_name -> onprem_ai.platform.v1.MaintenancePhase
+	40,  // 274: onprem_ai.platform.v1.NodeMaintenance.reason:type_name -> onprem_ai.platform.v1.MaintenanceReason
+	175, // 275: onprem_ai.platform.v1.NodeMaintenance.requester:type_name -> onprem_ai.platform.v1.MaintenanceRequester
+	187, // 276: onprem_ai.platform.v1.NodeMaintenance.grace_period_ends_at:type_name -> google.protobuf.Timestamp
+	187, // 277: onprem_ai.platform.v1.NodeMaintenance.changed_at:type_name -> google.protobuf.Timestamp
+	176, // 278: onprem_ai.platform.v1.MaintenanceRequester.control_plane_request:type_name -> onprem_ai.platform.v1.ControlPlaneMaintenanceRequest
+	177, // 279: onprem_ai.platform.v1.MaintenanceRequester.node_automatic:type_name -> onprem_ai.platform.v1.NodeAutomaticMaintenance
+	179, // 280: onprem_ai.platform.v1.MaintenanceRequest.start:type_name -> onprem_ai.platform.v1.StartMaintenance
+	180, // 281: onprem_ai.platform.v1.MaintenanceRequest.end:type_name -> onprem_ai.platform.v1.EndMaintenance
+	188, // 282: onprem_ai.platform.v1.StartMaintenance.grace_period:type_name -> google.protobuf.Duration
+	174, // 283: onprem_ai.platform.v1.MaintenanceResult.maintenance:type_name -> onprem_ai.platform.v1.NodeMaintenance
+	145, // 284: onprem_ai.platform.v1.MaintenanceResult.error:type_name -> onprem_ai.platform.v1.ErrorDetail
+	46,  // 285: onprem_ai.platform.v1.InferenceManagementService.Connect:input_type -> onprem_ai.platform.v1.InferenceNodeMessage
+	42,  // 286: onprem_ai.platform.v1.InferenceNodeEnrollmentService.EnrollInferenceNode:input_type -> onprem_ai.platform.v1.EnrollInferenceNodeRequest
+	44,  // 287: onprem_ai.platform.v1.InferenceNodeEnrollmentService.LeaveInferenceNode:input_type -> onprem_ai.platform.v1.LeaveInferenceNodeRequest
+	47,  // 288: onprem_ai.platform.v1.InferenceManagementService.Connect:output_type -> onprem_ai.platform.v1.ControlPlaneMessage
+	43,  // 289: onprem_ai.platform.v1.InferenceNodeEnrollmentService.EnrollInferenceNode:output_type -> onprem_ai.platform.v1.EnrollInferenceNodeResponse
+	45,  // 290: onprem_ai.platform.v1.InferenceNodeEnrollmentService.LeaveInferenceNode:output_type -> onprem_ai.platform.v1.LeaveInferenceNodeResponse
+	288, // [288:291] is the sub-list for method output_type
+	285, // [285:288] is the sub-list for method input_type
+	285, // [285:285] is the sub-list for extension type_name
+	285, // [285:285] is the sub-list for extension extendee
+	0,   // [0:285] is the sub-list for field type_name
 }
 
 func init() { file_onprem_ai_platform_v1_inference_management_proto_init() }
@@ -17902,7 +18146,6 @@ func file_onprem_ai_platform_v1_inference_management_proto_init() {
 		(*HealthCheckSpec_Tcp)(nil),
 	}
 	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[51].OneofWrappers = []any{}
-	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[55].OneofWrappers = []any{}
 	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[56].OneofWrappers = []any{}
 	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[57].OneofWrappers = []any{}
 	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[58].OneofWrappers = []any{}
@@ -17915,8 +18158,9 @@ func file_onprem_ai_platform_v1_inference_management_proto_init() {
 	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[65].OneofWrappers = []any{}
 	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[66].OneofWrappers = []any{}
 	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[67].OneofWrappers = []any{}
-	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[71].OneofWrappers = []any{}
-	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[82].OneofWrappers = []any{
+	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[68].OneofWrappers = []any{}
+	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[72].OneofWrappers = []any{}
+	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[83].OneofWrappers = []any{
 		(*NodeEvent_Transfer)(nil),
 		(*NodeEvent_InferenceServiceReplica)(nil),
 		(*NodeEvent_Connection)(nil),
@@ -17924,36 +18168,36 @@ func file_onprem_ai_platform_v1_inference_management_proto_init() {
 		(*NodeEvent_ErrorReport)(nil),
 		(*NodeEvent_SoftwareUpdate)(nil),
 	}
-	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[86].OneofWrappers = []any{}
 	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[87].OneofWrappers = []any{}
 	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[88].OneofWrappers = []any{}
 	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[89].OneofWrappers = []any{}
-	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[91].OneofWrappers = []any{
+	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[90].OneofWrappers = []any{}
+	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[92].OneofWrappers = []any{
 		(*ModelStorageRequest_ListFiles)(nil),
 		(*ModelStorageRequest_Access)(nil),
 	}
-	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[94].OneofWrappers = []any{
+	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[95].OneofWrappers = []any{
 		(*ModelStorageResponse_FileList)(nil),
 		(*ModelStorageResponse_Access)(nil),
 	}
-	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[106].OneofWrappers = []any{}
-	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[109].OneofWrappers = []any{}
-	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[119].OneofWrappers = []any{}
-	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[121].OneofWrappers = []any{
+	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[107].OneofWrappers = []any{}
+	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[110].OneofWrappers = []any{}
+	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[120].OneofWrappers = []any{}
+	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[122].OneofWrappers = []any{
 		(*ConsoleLogFollowRequest_InferenceServiceReplica)(nil),
 	}
-	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[124].OneofWrappers = []any{
+	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[125].OneofWrappers = []any{
 		(*InferenceServiceReplicaJobRequest_Start)(nil),
 		(*InferenceServiceReplicaJobRequest_Read)(nil),
 		(*InferenceServiceReplicaJobRequest_Cancel)(nil),
 	}
-	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[129].OneofWrappers = []any{}
-	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[132].OneofWrappers = []any{
+	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[130].OneofWrappers = []any{}
+	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[133].OneofWrappers = []any{
 		(*MaintenanceRequester_ControlPlaneRequest)(nil),
 		(*MaintenanceRequester_NodeCommandUser)(nil),
 		(*MaintenanceRequester_NodeAutomatic)(nil),
 	}
-	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[135].OneofWrappers = []any{
+	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[136].OneofWrappers = []any{
 		(*MaintenanceRequest_Start)(nil),
 		(*MaintenanceRequest_End)(nil),
 	}
@@ -17962,8 +18206,8 @@ func file_onprem_ai_platform_v1_inference_management_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_onprem_ai_platform_v1_inference_management_proto_rawDesc), len(file_onprem_ai_platform_v1_inference_management_proto_rawDesc)),
-			NumEnums:      41,
-			NumMessages:   144,
+			NumEnums:      42,
+			NumMessages:   145,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

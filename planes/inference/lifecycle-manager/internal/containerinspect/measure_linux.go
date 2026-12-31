@@ -37,3 +37,17 @@ func measureHostFilesystem(_ context.Context, hostPath string) (hostFilesystem, 
 	measured.AvailableBytes = stat.Bavail * blockSize
 	return measured, nil
 }
+
+// DeviceOf is the device of the filesystem a host path lives on, from the
+// kernel's mount table: the longest mount point that contains the path.
+func DeviceOf(hostPath string) (string, error) {
+	content, err := os.ReadFile(mountInfoPath)
+	if err != nil {
+		return "", fmt.Errorf("could not read this inference node's mount table %s: %w", mountInfoPath, err)
+	}
+	entry, found := filesystemOf(hostPath, parseMountInfo(string(content)))
+	if !found {
+		return "", fmt.Errorf("no filesystem in this inference node's mount table contains %s", hostPath)
+	}
+	return entry.Device, nil
+}

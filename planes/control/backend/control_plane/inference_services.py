@@ -33,6 +33,7 @@ from control_plane.audit_refusals import audited
 from control_plane.auth import holds_permission, permission_refusal, require_permission
 from control_plane.permissions import Permission
 from control_plane.catalog import (
+    CatalogModelImage,
     DeployProfileError,
     DeployProfileNotFoundError,
     DeployProfileReference,
@@ -74,6 +75,7 @@ from control_plane.deployment_plans import (
     DeploymentPlanError,
     PlanEnvFile,
     RenderedDeploymentPlan,
+    profile_model_images,
     render_deployment_plan,
     store_deployment_plan,
 )
@@ -122,6 +124,7 @@ from control_plane.replica_placement import (
 from control_plane.replica_reasons import (
     GPU_ALREADY_IN_LIST,
     GPU_NOT_REPORTED,
+    DISK_SPACE_INSUFFICIENT,
     ReplicaWarning,
     placement_warning,
     profile_check_warning,
@@ -150,12 +153,21 @@ from control_plane.wait_for_change import (
     wait_for_change,
 )
 from control_plane.model_weights import (
+    RequestedOnNode,
     add_desired_model_images,
     add_desired_model_weights,
     announce_desired_state_change,
+    image_download_bytes_by_id,
+    images_shortfall,
+    node_storage_facts,
     observed_progress_cache_of,
     require_inference_node,
+    requested_on_nodes,
+    storage_facts_of,
+    weights_shortfall,
 )
+from control_plane.image_registry_sizes import image_registry_client_of
+from control_plane.outbound_http import AsyncHttpClient
 from control_plane.models import (
     DEPLOY_PROFILE_PATH_MAX_LENGTH,
     ObservedInferenceNodeMaintenanceRow,
@@ -347,7 +359,8 @@ class DeployInferenceServiceRequest(BaseModel):
             "deployment plan, and answer them without deploying: nothing is stored, booked, sent to "
             "an inference node or downloaded, no inference service is created, and no "
             "audit record is written, a refusal included. Answered 200 with `dry_run_result` (the rendered "
-            "plans) and the warnings; a refusal is the same refusal the deploy would "
+            "plans) and the warnings, a disk too small for the downloads among them; a "
+            "refusal is the same refusal the deploy would "
             "answer. deploy_request_id is never looked up or recorded: the real deploy may "
             "send the same one, and a dry run with an id an earlier deploy already used "
             "still previews (that real deploy would answer the earlier service instead). "
@@ -2491,10 +2504,14 @@ class ReplicaPreparationServices:
         document_object_store: DocumentObjectStore,
         observed_progress_cache: InferenceNodeObservedProgressCache | None,
         telemetry_cache: InferenceNodeTelemetryCache | None,
+        image_registry_client: Callable[[], AsyncHttpClient] | None,
     ) -> None:
         self.document_object_store = document_object_store
         self.observed_progress_cache = observed_progress_cache
         self.telemetry_cache = telemetry_cache
+        # Called only when an image's download size is asked, which is when a node
+        # reports its image storage and the deploy adds an image to it.
+        self.image_registry_client = image_registry_client
 
     @classmethod
     def of(cls, request: Request) -> "ReplicaPreparationServices":
@@ -2502,6 +2519,7 @@ class ReplicaPreparationServices:
             document_object_store=document_object_store_of(request),
             observed_progress_cache=observed_progress_cache_of(request),
             telemetry_cache=telemetry_cache_of(request),
+            image_registry_client=lambda: image_registry_client_of(request),
         )
 
 
@@ -2579,6 +2597,142 @@ async def _loaded_sent_profile(
     )
 
 
+class _DiskNeed(BaseModel):
+    """What a deploy would add to one inference node's disk, learned before the node's
+    row is locked: what the node already has desired, and what each new image
+    downloads."""
+
+    model_config = _STRICT
+
+    requested: RequestedOnNode
+    download_bytes_by_image_id: dict[str, int]
+
+
+async def _disk_needs(
+    database_session: AsyncSession,
+    image_registry_client: Callable[[], AsyncHttpClient] | None,
+    loaded: LoadedAiDeployProfile,
+    inference_node_ids: list[uuid.UUID],
+    where: str,
+) -> dict[uuid.UUID, _DiskNeed]:
+    """Each named node's ``_DiskNeed`` for the profile, read before any row is locked.
+
+    A registry answers within ``REGISTRY_LOOKUP_TIMEOUT_SECONDS``; the node rows stay
+    unlocked meanwhile, so the node's own reports, which write those rows, never wait
+    on a registry. An image is asked once per architecture, and only for a node that
+    reports its image storage and does not have the image desired yet. Without a
+    registry client (the start-up redeploy) the images are not judged.
+    """
+    requested_by_node = await requested_on_nodes(database_session, inference_node_ids)
+    try:
+        images = profile_model_images(loaded.compose_profile, where)
+    except DeploymentPlanError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
+        ) from error
+    new_images_by_node: dict[uuid.UUID, list[CatalogModelImage]] = {}
+    architecture_by_node: dict[uuid.UUID, str | None] = {}
+    for inference_node_id, display_name, storage_inventory, hardware_inventory in (
+        await database_session.execute(
+            select(
+                InferenceNodeRow.inference_node_id,
+                InferenceNodeRow.display_name,
+                InferenceNodeRow.storage_inventory,
+                InferenceNodeRow.hardware_inventory,
+            ).where(InferenceNodeRow.inference_node_id.in_(inference_node_ids))
+        )
+    ).tuples():
+        facts = storage_facts_of(display_name, storage_inventory, hardware_inventory)
+        new_images = [
+            image
+            for image in images
+            if image.model_image_id not in requested_by_node[inference_node_id].model_image_ids
+        ]
+        if new_images and facts.images_available_bytes is not None:
+            new_images_by_node[inference_node_id] = new_images
+            architecture_by_node[inference_node_id] = facts.architecture
+    download_bytes_by_architecture: dict[str | None, dict[str, int]] = {}
+    if image_registry_client is not None and new_images_by_node:
+        client = image_registry_client()
+        for architecture in set(architecture_by_node.values()):
+            asked = {
+                image.model_image_id: image
+                for inference_node_id, new_images in new_images_by_node.items()
+                if architecture_by_node[inference_node_id] == architecture
+                for image in new_images
+            }
+            download_bytes_by_architecture[architecture] = await image_download_bytes_by_id(
+                client, list(asked.values()), architecture
+            )
+    return {
+        inference_node_id: _DiskNeed(
+            requested=requested_by_node[inference_node_id],
+            download_bytes_by_image_id={
+                image.model_image_id: size
+                for image in new_images_by_node.get(inference_node_id, [])
+                if (
+                    size := download_bytes_by_architecture.get(
+                        architecture_by_node[inference_node_id], {}
+                    ).get(image.model_image_id)
+                )
+                is not None
+            },
+        )
+        for inference_node_id in inference_node_ids
+    }
+
+
+def _disk_warnings(
+    inference_nodes: list[InferenceNodeRow],
+    disk_needs: dict[uuid.UUID, _DiskNeed],
+    loaded: LoadedAiDeployProfile,
+    plan: RenderedDeploymentPlan | None,
+) -> list[ReplicaWarning]:
+    """One warning for each node whose disk cannot hold what the deploy downloads onto it.
+
+    Judged as a download request judges (``require_space_for_model_artifacts``), against
+    the free space the locked node row holds: the profile's declared weights size, and
+    what each image not yet desired on the node downloads. A node holding several
+    replicas of the request downloads them once, so it is judged once. Advice, never a
+    refusal: the download stops when the disk is full, and the operator may free space
+    meanwhile.
+    """
+    if plan is None:
+        return []
+    warnings: list[ReplicaWarning] = []
+    for inference_node in inference_nodes:
+        need = disk_needs[inference_node.inference_node_id]
+        facts = node_storage_facts(inference_node)
+        shortfalls = [
+            sentence
+            for sentence in (
+                weights_shortfall(
+                    facts,
+                    loaded.document.model.weights_disk_size_bytes,
+                    list(plan.model_weight_sources),
+                    need.requested.weight_keys,
+                ),
+                images_shortfall(facts, need.download_bytes_by_image_id),
+            )
+            if sentence is not None
+        ]
+        if not shortfalls:
+            continue
+        warnings.append(
+            placement_warning(
+                DISK_SPACE_INSUFFICIENT,
+                f"{facts.display_name}: not enough disk space for this deploy's downloads.\n"
+                f"Cause: {' '.join(shortfalls)}\n"
+                "       the download stops when the disk is full, and the replica waits "
+                "for it\n"
+                "Fix:   1. Remove model weights or images that no deployed model uses "
+                "(Downloads).\n"
+                "       2. Or place the replica on another inference node.",
+            )
+        )
+    return warnings
+
+
 async def _prepare_replicas(
     database_session: AsyncSession,
     services: ReplicaPreparationServices,
@@ -2642,12 +2796,29 @@ async def _prepare_replicas(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
         ) from error
+    where = (
+        f"Deploy profile {deploy_profile_path!r} of model catalog {model_catalog_id!r}"
+        if model_catalog_id is not None
+        else f"Deploy profile {deploy_profile_path!r}, which is in no catalog,"
+    )
+    catalog_profile_files: dict[str, bytes] | None = None
+    if deploy_profile_file_replacements:
+        if authenticated_user is None:
+            raise ValueError("A deploy with file replacements needs the account that sent it")
+        edited = await _edited_profile(loaded, deploy_profile_file_replacements, where)
+        _require_profile_edit_permission(loaded, edited, authenticated_user)
+        catalog_profile_files = loaded.profile_files
+        loaded = edited
+    replica_node_ids = sorted({replica.inference_node_id for replica in replicas}, key=str)
+    disk_needs = await _disk_needs(
+        database_session, services.image_registry_client, loaded, replica_node_ids, where
+    )
     # Every named inference node, locked in one fixed order for the rest of this
     # transaction: the VRAM ledger reads every booking already on their GPUs, two
     # concurrent deploys onto one GPU would otherwise neither see the other, and a fixed
     # order means two multi-node deploys never wait on each other in a cycle.
     inference_nodes_by_id: dict[uuid.UUID, InferenceNodeRow] = {}
-    for inference_node_id in sorted({replica.inference_node_id for replica in replicas}, key=str):
+    for inference_node_id in replica_node_ids:
         inference_nodes_by_id[inference_node_id] = await require_inference_node(
             database_session, inference_node_id, for_update=True
         )
@@ -2656,11 +2827,6 @@ async def _prepare_replicas(
         _require_deployable_inference_node(inference_node)
     observed_progress_cache = services.observed_progress_cache
 
-    where = (
-        f"Deploy profile {deploy_profile_path!r} of model catalog {model_catalog_id!r}"
-        if model_catalog_id is not None
-        else f"Deploy profile {deploy_profile_path!r}, which is in no catalog,"
-    )
     plan_format_versions_by_node: dict[uuid.UUID, list[int]] = {}
     for inference_node_id in inference_nodes_by_id:
         _refuse_a_plan_format_the_node_does_not_run(
@@ -2681,14 +2847,6 @@ async def _prepare_replicas(
         )
         for replica in replicas
     ]
-    catalog_profile_files: dict[str, bytes] | None = None
-    if deploy_profile_file_replacements:
-        if authenticated_user is None:
-            raise ValueError("A deploy with file replacements needs the account that sent it")
-        edited = await _edited_profile(loaded, deploy_profile_file_replacements, where)
-        _require_profile_edit_permission(loaded, edited, authenticated_user)
-        catalog_profile_files = loaded.profile_files
-        loaded = edited
     latest_telemetry = await read_latest_telemetry(services.telemetry_cache)
     ledgers = await read_gpu_vram_ledgers(
         database_session,
@@ -2791,6 +2949,14 @@ async def _prepare_replicas(
             ]
         )
         rendered.append((replica, plan, attached_env_files))
+    warnings.extend(
+        _disk_warnings(
+            [inference_nodes_by_id[inference_node_id] for inference_node_id in replica_node_ids],
+            disk_needs,
+            loaded,
+            rendered[0][1] if rendered else None,
+        )
+    )
 
     if not store_plans:
         return _PreparedReplicas(
@@ -3010,7 +3176,10 @@ async def deploy_inference_service(
     own GPUs. Every replica books VRAM on each of its GPUs. The operator's GPU choices are
     advised, never refused: another count or product than the profile is qualified on, a
     GPU without enough free VRAM, or an engine not held to its booking deploys with a
-    warning naming the replica. The one refusal is a GPU named for two replicas of the
+    warning naming the replica. A node whose disk, as it last reported it, cannot hold the
+    weights and images the deploy downloads onto it gets a warning with the bytes needed
+    and free: the profile's model.weights_disk_size_bytes, and each new image's size from
+    its registry. The one refusal is a GPU named for two replicas of the
     service. A request repeating an earlier one's ``deploy_request_id`` is answered with
     the service that request created.
 

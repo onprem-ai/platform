@@ -94,6 +94,9 @@ type StateRecord struct {
 	// and always "" for a pinned image.
 	ResolvedDigest       string
 	DesiredStateRevision int64
+	// LastUsedAt is when a replica that ran it was last released; nil for
+	// none. Read for the report only: UpsertModelImage never writes it.
+	LastUsedAt *time.Time
 }
 
 // Digest is the digest the tracked image is on this node: the expected

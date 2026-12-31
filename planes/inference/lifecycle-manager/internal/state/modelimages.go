@@ -24,6 +24,10 @@ type ModelImageRow struct {
 	DesiredStateRevision int64
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
+	// LastUsedAt is when a replica that ran it was last released; nil when
+	// none has been since this was recorded. UpsertModelImage leaves it as
+	// it is.
+	LastUsedAt *time.Time
 }
 
 // UpsertModelImage inserts or updates one model-image row.
@@ -71,7 +75,7 @@ func (s *Store) ListModelImages(ctx context.Context) ([]ModelImageRow, error) {
 
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT model_image_id, image_reference, expected_digest, resolved_digest,
-			desired_state_revision, created_at, updated_at
+			desired_state_revision, created_at, updated_at, last_used_at
 		FROM model_images
 		ORDER BY model_image_id
 	`)
@@ -85,10 +89,10 @@ func (s *Store) ListModelImages(ctx context.Context) ([]ModelImageRow, error) {
 	for rows.Next() {
 		var row ModelImageRow
 		var createdAt, updatedAt string
-		var resolvedDigest sql.NullString
+		var resolvedDigest, lastUsedAt sql.NullString
 		if err := rows.Scan(
 			&row.ModelImageID, &row.ImageReference, &row.ExpectedDigest, &resolvedDigest,
-			&row.DesiredStateRevision, &createdAt, &updatedAt,
+			&row.DesiredStateRevision, &createdAt, &updatedAt, &lastUsedAt,
 		); err != nil {
 			return nil, fmt.Errorf("could not read a model image row: %w", err)
 		}
@@ -98,6 +102,9 @@ func (s *Store) ListModelImages(ctx context.Context) ([]ModelImageRow, error) {
 		}
 		if row.UpdatedAt, err = time.Parse("2006-01-02T15:04:05.000000-07:00", updatedAt); err != nil {
 			return nil, fmt.Errorf("could not read the model image row's updated_at %q: %w", updatedAt, err)
+		}
+		if row.LastUsedAt, err = parseOptionalTimestamp(lastUsedAt); err != nil {
+			return nil, fmt.Errorf("could not read the model image row %s's last_used_at: %w", row.ModelImageID, err)
 		}
 		result = append(result, row)
 	}

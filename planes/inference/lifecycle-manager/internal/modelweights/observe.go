@@ -79,6 +79,9 @@ type directoryObservation struct {
 	UnsharedSizeBytes int64
 	Phase             string
 	Error             *ResourceError
+	// LastUsedAt is when a replica that mounted it was last released; nil
+	// for none, and for a directory the lifecycle manager did not create.
+	LastUsedAt *time.Time
 }
 
 // TransferObservation is one observed transfer.
@@ -471,6 +474,7 @@ func (r *Reconciler) observeLocked() (Observation, []downloadFailureReport) {
 			UnsharedSizeBytes: scan.directoryUnsharedSizeBytes[destination],
 			Phase:             phase,
 			Error:             phaseError,
+			LastUsedAt:        record.LastUsedAt,
 		})
 		resourceResults = append(resourceResults, resourceResultObservation{
 			ResourceID:   record.ModelWeightsCacheKey,

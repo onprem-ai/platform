@@ -53,8 +53,12 @@ WORKLOAD_IDS: tuple[str, ...] = ("max-prefill/1.0.0", "max-decode/1.1.0", "mixed
 EARLIER_WORKLOAD_IDS: tuple[str, ...] = ("max-decode/1.0.0", "mixed-load/1.0.0")
 #: The coding workloads: text generation workloads that send the real prompts of the
 #: coding prompt set (``CODING_PROMPT_SET``) and let every answer end where the model
-#: ends it, for choosing speculative decoding settings. Run only when named.
+#: ends it, for choosing speculative decoding settings.
 CODING_WORKLOAD_IDS: tuple[str, ...] = ("coding-greedy/1.0.0", "coding-sampled/1.0.0")
+#: What a text generation run measures when it names no workloads: the full benchmark. The
+#: model card shows one benchmark file, so one run measures all a card shows; random words
+#: alone do not show what speculative decoding gains on real text.
+FULL_BENCHMARK_WORKLOAD_IDS: tuple[str, ...] = (*WORKLOAD_IDS, "coding-greedy/1.0.0")
 #: Later text generation workload versions: the 1.1.0 ladders continued past 1024 to 4096,
 #: for replicas on the largest nodes. Run only when named, until the node's connection
 #: limits are checked at 4096 requests in flight.
@@ -298,9 +302,9 @@ def benchmark_file_schema_of(workloads: list[str]) -> BenchmarkFileSchema | None
 
 def default_workloads(embedding_model: bool) -> list[str]:
     """The workloads a run measures when none are named: the embeddings workloads for a
-    profile that declares ``model.capabilities.embedding``, else the text generation
-    ones."""
-    return list(EMBEDDING_WORKLOAD_IDS if embedding_model else WORKLOAD_IDS)
+    profile that declares ``model.capabilities.embedding``, else the full text generation
+    benchmark."""
+    return list(EMBEDDING_WORKLOAD_IDS if embedding_model else FULL_BENCHMARK_WORKLOAD_IDS)
 
 
 class BenchmarkTarget(BaseModel):
@@ -711,7 +715,9 @@ class _BenchmarkRunFields(BaseModel):
         description=(
             "The run as a deploy profile benchmark file (YAML text), written against "
             "benchmark_file_schema. Nothing is written or stored anywhere: commit it yourself "
-            "to the deploy profile, at benchmark_file_path. Null while the run runs, and when "
+            "to the deploy profile, at benchmark_file_path. The model card shows the newest file "
+            "only: a later file with fewer workloads hides the others, so commit the file of a "
+            "run that measured them all. Null while the run runs, and when "
             "it has none (benchmark_file_unavailable_reason)."
         )
     )

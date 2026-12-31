@@ -31,6 +31,9 @@ type WorkloadObservation struct {
 	CachedFileSets []*platformv1.CachedFileSet
 	ModelImages    []*platformv1.ModelImage
 	Replicas       []*platformv1.InferenceServiceReplicaStatus
+	// DiskUse is the latest measurement of what the container engine and
+	// the console logs hold on disk, one entry per type.
+	DiskUse []*platformv1.DiskUse
 	// Storage is the model-weights storage inventory the snapshot carries.
 	Storage []*platformv1.StorageInventory
 	// ResourceResults is every resource of the revision — model weights,
@@ -412,11 +415,18 @@ func resourcesFingerprintOf(observation WorkloadObservation) string {
 	slices.SortFunc(fingerprint.fileSets, func(left, right fileSetKey) int {
 		return cmp.Or(cmp.Compare(left.provider, right.provider), cmp.Compare(left.directoryName, right.directoryName))
 	})
-	slices.SortFunc(fingerprint.images, func(left, right imageKey) int { return cmp.Compare(left.resourceID, right.resourceID) })
+	slices.SortFunc(fingerprint.images, func(left, right imageKey) int {
+		return cmp.Or(cmp.Compare(left.resourceID, right.resourceID), cmp.Compare(left.reference, right.reference))
+	})
 	slices.SortFunc(fingerprint.replica, func(left, right replicaKey) int { return cmp.Compare(left.replicaID, right.replicaID) })
 	// The maintenance's every change (phase, reason, note, the grace period)
 	// is a snapshot of its own: the control plane shows it at once.
-	return fmt.Sprintf("%+v|maintenance=%x", fingerprint, deterministicMarshal(observation.Maintenance))
+	// A new disk use measurement (every 10 minutes) is a snapshot of its own.
+	var diskUseMeasuredAt []int64
+	for _, use := range observation.DiskUse {
+		diskUseMeasuredAt = append(diskUseMeasuredAt, use.GetMeasuredAt().AsTime().UnixNano())
+	}
+	return fmt.Sprintf("%+v|maintenance=%x|disk_use=%v", fingerprint, deterministicMarshal(observation.Maintenance), diskUseMeasuredAt)
 }
 
 func deterministicMarshal(message proto.Message) []byte {

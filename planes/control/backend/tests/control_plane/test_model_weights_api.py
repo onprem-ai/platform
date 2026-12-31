@@ -42,7 +42,10 @@ from tests.control_plane.catalog_test_support import (
     MemoryDocumentObjectStore,
     import_default_model_catalog,
 )
-from tests.control_plane.model_weight_test_support import add_connected_inference_node
+from tests.control_plane.model_weight_test_support import (
+    FakeRegistry,
+    add_connected_inference_node,
+)
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 from tests.control_plane.observed_progress_test_support import FakeRedis
 from tests.control_plane.accounts import account
@@ -51,29 +54,6 @@ from control_plane.permissions import Role
 VLLM_IMAGE_ID = "vllm/vllm-openai:v0.19.1-cu130"
 MODEL_A_WEIGHT_ID = profile_model_weights_cache_key("model-a")
 VLLM_DIGEST = "sha256:2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c"
-
-
-class FakeRegistry:
-    """An image registry answering one manifest per image digest, and counting calls;
-    an image it does not know answers 404, as a registry does."""
-
-    def __init__(self) -> None:
-        self.layer_sizes_by_digest: dict[str, list[int]] = {}
-        self.calls = 0
-
-    def handle(self, request: httpx.Request) -> httpx.Response:
-        self.calls += 1
-        digest = request.url.path.rsplit("/", 1)[-1]
-        sizes = self.layer_sizes_by_digest.get(digest)
-        if sizes is None:
-            return httpx.Response(404, json={"errors": [{"code": "MANIFEST_UNKNOWN"}]})
-        return httpx.Response(
-            200,
-            json={
-                "mediaType": "application/vnd.oci.image.manifest.v1+json",
-                "layers": [{"digest": digest, "size": size} for size in sizes],
-            },
-        )
 
 
 class ApiHarness:

@@ -13,6 +13,7 @@ GET /events
 GET /images/{name}/json
 GET /info
 GET /networks
+GET /system/df
 GET /version
 POST /containers/create
 POST /containers/{id}/start

@@ -20,6 +20,7 @@ import (
 	platformv1 "github.com/onprem-ai/platform/contracts/gen/go/onprem_ai/platform/v1"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/audit"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/deploymentplans"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/diskuse"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/domain"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/errorreports"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/hardware"
@@ -53,7 +54,15 @@ type workloadObserver struct {
 	vmagent         *telemetry.VmagentReconciler
 	// deploymentPlans is the store whose held plans every snapshot reports.
 	deploymentPlans *deploymentplans.Store
-	logger          *slog.Logger
+	// diskUse is the latest measurement of what the container engine and
+	// the console logs hold on disk; nil reports none.
+	diskUse *diskuse.Sampler
+	logger  *slog.Logger
+
+	// modelWeightsLocation and deviceOf name the filesystem the cached
+	// filesets' folder is on; either nil leaves it untraced.
+	modelWeightsLocation *modelweights.Location
+	deviceOf             func(path string) (string, error)
 
 	// vmagentReconciliationError is the vmagent reconciler's failure to apply
 	// the desired state it was last handed — the startup replay's persisted
@@ -107,6 +116,11 @@ func (w *workloadObserver) ObserveWorkloads(ctx context.Context) (managementstre
 		w.logger.Error("could not map the model weight storage inventory",
 			"error", err.Error())
 	} else if storage != nil {
+		if w.deviceOf != nil && w.modelWeightsLocation != nil {
+			// The disk usage read places the cached filesets on the
+			// filesystem their folder is on; an untraced one stays empty.
+			storage.Device, _ = w.deviceOf(w.modelWeightsLocation.Root())
+		}
 		observation.Storage = append(observation.Storage, storage)
 	}
 	for _, result := range weights.ResourceResults {
@@ -162,6 +176,16 @@ func (w *workloadObserver) ObserveWorkloads(ctx context.Context) (managementstre
 				continue
 			}
 			observation.ResourceResults = append(observation.ResourceResults, message)
+		}
+	}
+
+	// What the container engine and the console logs hold on disk, and every
+	// image of the engine the node did not pull as a model image.
+	if w.diskUse != nil {
+		if latest := w.diskUse.Latest(); latest != nil {
+			observation.DiskUse = latest.Uses
+			observation.ModelImages = append(observation.ModelImages,
+				imagesNotPulledAsModelImages(latest.Images, observation.ModelImages)...)
 		}
 	}
 

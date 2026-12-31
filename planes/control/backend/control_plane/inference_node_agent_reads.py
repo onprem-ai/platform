@@ -7,6 +7,7 @@
 
 import uuid
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -303,6 +304,10 @@ class ArtifactRow(BaseModel):
     error_report_id: str | None
     #: The deployed models that use it now. Empty: it can be removed.
     used_by_routing_model_ids: list[str | None]
+    #: When a replica that used it last stopped on this node (node clock). Use now:
+    #: used_by_routing_model_ids. None: no replica stopped since the node records it,
+    #: or not the node's own (not created or pulled by it). Benchmark files: None.
+    last_used_at: datetime | None
     #: The first 2 that need it, deployed or not.
     deploy_profile_paths: list[str]
 
@@ -362,6 +367,11 @@ def _artifact_row(
         used_by_routing_model_ids=[
             service.routing_model_id for service in artifact.usage.inference_services
         ],
+        last_used_at=(
+            artifact.last_used_at
+            if isinstance(artifact, ModelWeightStatus | ModelImageStatus)
+            else None
+        ),
         deploy_profile_paths=[
             profile.deploy_profile_path
             for profile in artifact.usage.deploy_profiles[:ARTIFACT_DEPLOY_PROFILES]

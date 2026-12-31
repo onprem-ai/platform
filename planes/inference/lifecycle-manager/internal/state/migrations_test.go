@@ -56,7 +56,7 @@ func TestANewDatabaseStartsAtTheBaselineAndReachesTheCurrentSchema(t *testing.T)
 	defer func() { _ = store.Close() }()
 	ctx := context.Background()
 	steps := appliedSteps(t, store)
-	if strings.Join(steps, ",") != "model-image-resolved-digest,model-weights-cache-key,node-maintenance,cached-file-set-content-kind,cached-file-set-directory" {
+	if strings.Join(steps, ",") != "model-image-resolved-digest,model-weights-cache-key,node-maintenance,cached-file-set-content-kind,cached-file-set-directory,cached-fileset-and-model-image-last-used-at" {
 		t.Fatalf("the applied migrations = %q, want every step after the baseline", steps)
 	}
 	version, err := store.userVersion(ctx)
@@ -87,7 +87,7 @@ func TestADatabaseFromTheBaselineReleaseContinuesWithTheNextStep(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 	steps := appliedSteps(t, store)
-	if strings.Join(steps, ",") != "model-image-resolved-digest,model-weights-cache-key,node-maintenance,cached-file-set-content-kind,cached-file-set-directory" {
+	if strings.Join(steps, ",") != "model-image-resolved-digest,model-weights-cache-key,node-maintenance,cached-file-set-content-kind,cached-file-set-directory,cached-fileset-and-model-image-last-used-at" {
 		t.Fatalf("the applied migrations = %q, want every step after the baseline", steps)
 	}
 	images, err := store.ListModelImages(context.Background())
@@ -434,8 +434,8 @@ func TestADatabaseFromRelease540TakesOnlyTheCachedFileSetSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = store.Close() }()
-	if steps := appliedSteps(t, store); strings.Join(steps, ",") != "cached-file-set-content-kind,cached-file-set-directory" {
-		t.Fatalf("the applied migrations = %q, want only the cached file set steps", steps)
+	if steps := appliedSteps(t, store); strings.Join(steps, ",") != "cached-file-set-content-kind,cached-file-set-directory,cached-fileset-and-model-image-last-used-at" {
+		t.Fatalf("the applied migrations = %q, want the cached file set steps and the last-use step", steps)
 	}
 	record, err := store.Maintenance(ctx)
 	if err != nil || record == nil || record.Phase != MaintenancePhaseIn {
@@ -471,8 +471,8 @@ func TestADatabaseFromRelease550KeepsTheOperatorsDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = store.Close() }()
-	if steps := appliedSteps(t, store); strings.Join(steps, ",") != "cached-file-set-directory" {
-		t.Fatalf("the applied migrations = %q, want only cached-file-set-directory", steps)
+	if steps := appliedSteps(t, store); strings.Join(steps, ",") != "cached-file-set-directory,cached-fileset-and-model-image-last-used-at" {
+		t.Fatalf("the applied migrations = %q, want the two steps after release 5.5.0", steps)
 	}
 	directory, err := store.CachedFileSetDirectory(ctx)
 	if err != nil || directory != "/___probe___/weights" {

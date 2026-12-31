@@ -77,6 +77,10 @@ type updateJobConfiguration struct {
 	// not know), given to the update-job too so it reaches what they reach.
 	// Each is "name:address", validated at startup.
 	ExtraHosts []string
+	// LogMaxSize is the size of one file of the job's log, kept in up to 3
+	// files: 50m on Docker, 150m on Podman, whose log driver keeps one file
+	// whatever max-file says, so the job keeps 150 MB of log on either.
+	LogMaxSize string
 	// HTTPSProxy and NoProxy are the operator's forward proxy, the HTTPS_PROXY
 	// and NO_PROXY settings of the control plane's config file, which compose
 	// gives this service in its own environment, handed on to the update-job:
@@ -212,6 +216,14 @@ func (c updateJobConfiguration) containerCreateBody(request UpdateJobRequest) ([
 			"SecurityOpt":   []string{"no-new-privileges", "label=disable"},
 			"RestartPolicy": map[string]any{"Name": "no"},
 			"ExtraHosts":    c.ExtraHosts,
+			// Capped as every control plane service's log is (the compose
+			// file's x-logging): the job is kept after it exits, and the
+			// engine's default log keeps growing without end. On Podman
+			// json-file is k8s-file, which keeps one file of LogMaxSize.
+			"LogConfig": map[string]any{
+				"Type":   "json-file",
+				"Config": map[string]string{"max-size": c.LogMaxSize, "max-file": "3"},
+			},
 			// Kept after it exits: its log is the update's record until the
 			// next update-job replaces it.
 			"AutoRemove": false,
@@ -236,6 +248,8 @@ func (h *updateJobHandler) ServeHTTP(response http.ResponseWriter, request *http
 	switch {
 	case request.Method == http.MethodGet && request.URL.Path == "/_ping":
 		h.forward(response, request, http.MethodGet, "/_ping", nil)
+	case request.Method == http.MethodGet && request.URL.Path == "/system/df":
+		h.diskUsage(response, request)
 	case request.Method == http.MethodPost && request.URL.Path == "/update-jobs/create":
 		h.create(response, request)
 	case request.Method == http.MethodPost && strings.HasPrefix(request.URL.Path, "/update-jobs/") &&
@@ -253,7 +267,7 @@ func (h *updateJobHandler) ServeHTTP(response http.ResponseWriter, request *http
 			http.MethodGet, "/json")
 	default:
 		h.refuse(response, request, http.StatusForbidden,
-			"this proxy creates, starts and reads update-jobs only; this request is not one of those")
+			"this proxy creates, starts and reads update-jobs, and reads the engine's disk usage, only; this request is not one of those")
 	}
 }
 
@@ -458,4 +472,62 @@ func pullStreamError(stream []byte) string {
 			return line.Error
 		}
 	}
+}
+
+// engineDiskUsage is the part of the engine's GET /system/df answer the
+// control plane's disk usage read adds up: sizes, states and the control
+// plane's own volume names. Everything else the engine answers (container
+// commands, labels, mounts, image tags) stays here: every service on the
+// compose network reaches this proxy.
+type engineDiskUsage struct {
+	LayersSize int64 `json:"LayersSize"`
+	Images     []struct {
+		ID         string `json:"Id"`
+		Size       int64  `json:"Size"`
+		SharedSize int64  `json:"SharedSize"`
+		Containers int64  `json:"Containers"`
+	} `json:"Images"`
+	Containers []struct {
+		SizeRw int64  `json:"SizeRw"`
+		State  string `json:"State"`
+	} `json:"Containers"`
+	Volumes []struct {
+		Name      string `json:"Name"`
+		UsageData struct {
+			Size     int64 `json:"Size"`
+			RefCount int64 `json:"RefCount"`
+		} `json:"UsageData"`
+	} `json:"Volumes"`
+	BuildCache []struct {
+		Size   int64 `json:"Size"`
+		InUse  bool  `json:"InUse"`
+		Shared bool  `json:"Shared"`
+	} `json:"BuildCache"`
+}
+
+// diskUsage answers what the engine's stores hold on disk, for the control
+// plane's disk usage read, in the fields it adds up only.
+func (h *updateJobHandler) diskUsage(response http.ResponseWriter, request *http.Request) {
+	answer, err := h.dockerRequest(request, http.MethodGet, "/system/df", nil)
+	if err != nil {
+		h.refuse(response, request, http.StatusBadGateway, "the Docker socket did not answer: "+err.Error())
+		return
+	}
+	defer func() { _ = answer.Body.Close() }()
+	body, err := io.ReadAll(answer.Body)
+	if err != nil {
+		h.refuse(response, request, http.StatusBadGateway, "could not read the engine's disk usage: "+err.Error())
+		return
+	}
+	if answer.StatusCode != http.StatusOK {
+		h.relayDockerRefusal(response, request, "reading the engine's disk usage", answer.StatusCode, body)
+		return
+	}
+	var usage engineDiskUsage
+	if err := json.Unmarshal(body, &usage); err != nil {
+		h.refuse(response, request, http.StatusBadGateway, "the engine's disk usage is not the JSON it documents: "+err.Error())
+		return
+	}
+	response.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(response).Encode(usage)
 }

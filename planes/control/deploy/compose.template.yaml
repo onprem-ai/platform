@@ -134,14 +134,15 @@
 name: onprem-ai-control-plane
 
 # Every service's log is capped, so a service that logs without end cannot
-# fill the disk (a full disk stops the database): on Docker three files of at
-# most 50 MB, the oldest removed first; on Podman one file of at most 50 MB
-# (Podman ignores max-file). The json-file driver keeps the cap on both, and
-# docker compose logs reads it on both.
+# fill the disk (a full disk stops the database), at the same total on both
+# engines: on Docker three files of at most 50 MB, the oldest removed first;
+# on Podman, which ignores max-file and keeps one file, one of at most 150 MB
+# (onprem-ai-ctl writes CONTAINER_LOG_MAX_SIZE per engine). The json-file
+# driver keeps the cap on both, and docker compose logs reads it on both.
 x-logging: &logging
   driver: json-file
   options:
-    max-size: "50m"
+    max-size: "${CONTAINER_LOG_MAX_SIZE:-50m}"
     max-file: "3"
 
 x-control-plane-image: &control-plane-image "@@IMAGE_BACKEND@@"
@@ -666,6 +667,11 @@ services:
       - ${TRUSTED_CERTIFICATE_AUTHORITIES_DIRECTORY:-/etc/onprem-ai/trusted-certificate-authorities}:/var/lib/onprem-ai/trusted-certificate-authorities:ro
       - *trusted-certificate-authorities-bundle-mount
       - machine-addresses:/var/lib/onprem-ai/machine-addresses:ro
+      # The machine's id, read-only: the same id an inference node on this machine
+      # reports, so one machine has one id.
+      - /etc/machine-id:/var/lib/onprem-ai/machine-id:ro
+      # The data folder, read-only, only to measure how full its filesystem is.
+      - ${CONTROL_PLANE_DATA_DIRECTORY:?the data folder of the control plane is not set, install or update it with onprem-ai-ctl}:/var/lib/onprem-ai/control-plane-data:ro
       # Where this machine's backend writes the alert notification configuration
       # Alertmanager reads (control_plane/alertmanager_delivery.py).
       - alertmanager-config:/etc/alertmanager/generated
@@ -771,7 +777,8 @@ services:
   # the install directory's state/ and the shared trust bundle only,
   # read-only: it writes nothing). The container-admission-control is the one
   # service holding the host's Docker socket, and it creates, starts and
-  # reads update-jobs only (planes/inference/container-admission-control/updatejob.go).
+  # reads update-jobs, and answers the engine's disk usage (GET /system/df) to
+  # the backend, only (planes/inference/container-admission-control/updatejob.go).
   # The update-job it starts is not a compose service, so recreating this
   # stack never stops an update in flight.
   update-sidecar:
@@ -809,7 +816,8 @@ services:
     logging: *logging
     image: "@@IMAGE_CONTAINER_ADMISSION_CONTROL@@"
     # Root, deliberately: the container engine's socket is root's, and this is
-    # the one service that reaches it, for the update job only.
+    # the one service that reaches it, for the update job and the engine's
+    # disk usage only.
     user: "0:0"
     command:
       - -policy
@@ -826,6 +834,9 @@ services:
       - ${SOFTWARE_RELEASE_URL:-https://get.onprem.ai}
       - -update-job-extra-hosts
       - ${UPDATE_JOB_EXTRA_HOSTS:-}
+      # The size of one log file, as every service of this file has it.
+      - -update-job-log-max-size
+      - ${CONTAINER_LOG_MAX_SIZE:-50m}
       # The container engine's socket on the host, which the update job is
       # given at the same path inside its container: Docker's, or Podman's
       # Docker-compatible one (onprem-ai-ctl writes CONTAINER_ENGINE_SOCKET).

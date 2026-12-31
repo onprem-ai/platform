@@ -68,7 +68,7 @@ Before you call an operation the first time, read its arguments with
     minutes. The engine keeps memory it took, so the peak does not fall back.
   - **Benchmark and memory**, when the model card's figures change too (the compose
     file changed, or the operator asks for a benchmark): every workload, and let it end
-    on its own; it takes minutes to an hour.
+    on its own; it takes one to three hours.
 - Start it (`inference_services_change`, operation `replicas_benchmark_start`), and say
   that the replica serves no client while it is measured: the test service has none.
   Read the run (`inference_services_read`, operation `replicas_benchmark_get`) while it

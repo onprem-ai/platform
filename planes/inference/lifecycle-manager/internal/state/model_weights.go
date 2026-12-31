@@ -23,6 +23,9 @@ type ModelWeightDirectoryRecord struct {
 	DesiredStateRevision uint64
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
+	// LastUsedAt is when a replica that mounted it was last released; nil
+	// when none has been since this was recorded.
+	LastUsedAt *time.Time
 }
 
 // ListModelWeightDirectories returns every tracked directory, ordered by
@@ -33,7 +36,7 @@ func (s *Store) ListModelWeightDirectories(ctx context.Context) ([]ModelWeightDi
 	rows, err := s.db.QueryContext(
 		ctx,
 		`SELECT provider, model_weights_cache_key, content_kind, download_job_id, desired_state_revision,
-		created_at, updated_at FROM model_weight_directories
+		created_at, updated_at, last_used_at FROM model_weight_directories
 		ORDER BY provider, model_weights_cache_key`,
 	)
 	if err != nil {
@@ -46,9 +49,10 @@ func (s *Store) ListModelWeightDirectories(ctx context.Context) ([]ModelWeightDi
 	for rows.Next() {
 		var record ModelWeightDirectoryRecord
 		var createdAt, updatedAt string
+		var lastUsedAt sql.NullString
 		if err := rows.Scan(
 			&record.Provider, &record.ModelWeightsCacheKey, &record.ContentKind, &record.DownloadJobID,
-			&record.DesiredStateRevision, &createdAt, &updatedAt,
+			&record.DesiredStateRevision, &createdAt, &updatedAt, &lastUsedAt,
 		); err != nil {
 			return nil, fmt.Errorf("could not read a model weight directory row from %s: %w", s.databasePath, err)
 		}
@@ -57,6 +61,10 @@ func (s *Store) ListModelWeightDirectories(ctx context.Context) ([]ModelWeightDi
 		}
 		if record.UpdatedAt, err = time.Parse("2006-01-02T15:04:05.999999999-07:00", updatedAt); err != nil {
 			return nil, fmt.Errorf("could not parse the updated_at of a model weight directory row: %w", err)
+		}
+		if record.LastUsedAt, err = parseOptionalTimestamp(lastUsedAt); err != nil {
+			return nil, fmt.Errorf("could not parse the last_used_at of the model weight directory row %s/%s: %w",
+				record.Provider, record.ModelWeightsCacheKey, err)
 		}
 		records = append(records, record)
 	}

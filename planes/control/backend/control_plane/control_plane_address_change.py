@@ -270,9 +270,8 @@ async def read_address_change(
     when only the address in effect is announced (or there is none)."""
     if management_address is None:
         return None
-    machine_id = (
-        control_plane_node_id if control_plane_node_id is not None else settings.control_plane_node_id
-    )
+    if control_plane_node_id is None:
+        control_plane_node_id = settings.control_plane_node_id
     port = (
         management_port
         if management_port is not None
@@ -281,7 +280,7 @@ async def read_address_change(
     rows = (
         await database_session.scalars(
             select(ControlPlaneEndpointRow).where(
-                ControlPlaneEndpointRow.control_plane_node_id == machine_id,
+                ControlPlaneEndpointRow.control_plane_node_id == control_plane_node_id,
                 ControlPlaneEndpointRow.enabled.is_(True),
             )
         )

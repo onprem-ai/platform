@@ -54,6 +54,14 @@ func TestTheContainerEngineIsChosenOnceAndRecorded(t *testing.T) {
 			t.Fatalf(".env lacks %q:\n%s", want, rendered)
 		}
 	}
+	// Podman keeps one log file whatever max-file says: it gets Docker's three
+	// as one, so every service keeps the same total on both engines.
+	if !strings.Contains(rendered, "CONTAINER_LOG_MAX_SIZE=150m\n") {
+		t.Fatalf(".env on Podman lacks CONTAINER_LOG_MAX_SIZE=150m:\n%s", rendered)
+	}
+	if onDocker := string(ComposeEnvironment{ContainerEngine: docker}.Render()); !strings.Contains(onDocker, "CONTAINER_LOG_MAX_SIZE=50m\n") {
+		t.Fatalf(".env on Docker lacks CONTAINER_LOG_MAX_SIZE=50m:\n%s", onDocker)
+	}
 	recorded, wasRecorded, err := RecordedContainerEngine(map[string]string{
 		"CONTAINER_ENGINE": "podman", "CONTAINER_ENGINE_SOCKET": "/run/podman/podman.sock"})
 	if err != nil || !wasRecorded || recorded.Socket() != PodmanSocketPath {

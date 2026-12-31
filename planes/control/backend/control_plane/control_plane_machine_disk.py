@@ -32,6 +32,7 @@ DiskUsageType = Literal[
     "container-volumes",
     "container-build-cache",
     "console-logs",
+    "inference-node-data",
     "database",
     "object-storage",
     "metrics",

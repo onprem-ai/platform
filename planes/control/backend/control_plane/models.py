@@ -1588,6 +1588,7 @@ DISK_USE_TYPES = (
     "container-volumes",
     "container-build-cache",
     "console-logs",
+    "inference-node-data",
 )
 
 

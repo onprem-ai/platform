@@ -155,3 +155,47 @@ func TestEachSourceKeepsItsOwnStreak(t *testing.T) {
 		t.Fatalf("reports written %v, repeats %v; want one per source", recorded.written, recorded.occurrences)
 	}
 }
+
+// TestTheDataDirectoryLeavesOutTheTypesOfTheirOwn: the node's data directory
+// counts its database and other files once; the cached filesets and console
+// logs inside it are types of their own and stay out of it.
+func TestTheDataDirectoryLeavesOutTheTypesOfTheirOwn(t *testing.T) {
+	data := t.TempDir()
+	consoleLogs := filepath.Join(data, "console-logs")
+	cachedFileSets := filepath.Join(data, "cached-file-sets")
+	for path, size := range map[string]int{
+		filepath.Join(data, "inference-node.sqlite"):           100,
+		filepath.Join(data, "error-reports", "report.tar"):     20,
+		filepath.Join(consoleLogs, "replica.log"):              7,
+		filepath.Join(cachedFileSets, "org--Model", "weights"): 5000,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recorded := &reports{}
+	sampler := New(Dependencies{
+		ConsoleLogDirectory:    consoleLogs,
+		DataDirectory:          data,
+		CachedFileSetDirectory: func() string { return cachedFileSets },
+		Now:                    func() time.Time { return time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC) },
+		RecordFailure: func(_ context.Context, failure errorreports.ReconciliationFailure) string {
+			recorded.written = append(recorded.written, failure)
+			return "report-1"
+		},
+	})
+	sampler.measure(context.Background())
+	byType := usesByType(sampler.Latest())
+	if got := byType[platformv1.DiskUseType_DISK_USE_TYPE_INFERENCE_NODE_DATA].GetSizeBytes(); got != 120 {
+		t.Fatalf("data directory = %d bytes, want 120 (database and error report only)", got)
+	}
+	if got := byType[platformv1.DiskUseType_DISK_USE_TYPE_CONSOLE_LOGS].GetSizeBytes(); got != 7 {
+		t.Fatalf("console logs = %d bytes, want 7", got)
+	}
+	if len(recorded.written) != 0 {
+		t.Fatalf("a readable data directory wrote %v", recorded.written)
+	}
+}

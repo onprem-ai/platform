@@ -1217,6 +1217,10 @@ enum DiskUseType {
   DISK_USE_TYPE_CONTAINER_BUILD_CACHE = 4;
   // The node's start-up console logs of its replicas.
   DISK_USE_TYPE_CONSOLE_LOGS = 5;
+  // The node's own data directory without its cached filesets and console logs:
+  // its database, identity, error reports, deployment plans and their backups.
+  // Never reclaimable: the node needs all of it.
+  DISK_USE_TYPE_INFERENCE_NODE_DATA = 6;
 }
 
 // The state of this node's GPU health monitoring: running, not applicable, or

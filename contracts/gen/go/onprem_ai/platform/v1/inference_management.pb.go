@@ -1036,6 +1036,10 @@ const (
 	DiskUseType_DISK_USE_TYPE_CONTAINER_BUILD_CACHE DiskUseType = 4
 	// The node's start-up console logs of its replicas.
 	DiskUseType_DISK_USE_TYPE_CONSOLE_LOGS DiskUseType = 5
+	// The node's own data directory without its cached filesets and console logs:
+	// its database, identity, error reports, deployment plans and their backups.
+	// Never reclaimable: the node needs all of it.
+	DiskUseType_DISK_USE_TYPE_INFERENCE_NODE_DATA DiskUseType = 6
 )
 
 // Enum value maps for DiskUseType.
@@ -1047,6 +1051,7 @@ var (
 		3: "DISK_USE_TYPE_CONTAINER_VOLUMES",
 		4: "DISK_USE_TYPE_CONTAINER_BUILD_CACHE",
 		5: "DISK_USE_TYPE_CONSOLE_LOGS",
+		6: "DISK_USE_TYPE_INFERENCE_NODE_DATA",
 	}
 	DiskUseType_value = map[string]int32{
 		"DISK_USE_TYPE_UNSPECIFIED":           0,
@@ -1055,6 +1060,7 @@ var (
 		"DISK_USE_TYPE_CONTAINER_VOLUMES":     3,
 		"DISK_USE_TYPE_CONTAINER_BUILD_CACHE": 4,
 		"DISK_USE_TYPE_CONSOLE_LOGS":          5,
+		"DISK_USE_TYPE_INFERENCE_NODE_DATA":   6,
 	}
 )
 
@@ -17378,14 +17384,15 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\x11TransportProtocol\x12\"\n" +
 	"\x1eTRANSPORT_PROTOCOL_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16TRANSPORT_PROTOCOL_TCP\x10\x01\x12\x1a\n" +
-	"\x16TRANSPORT_PROTOCOL_UDP\x10\x02*\xdc\x01\n" +
+	"\x16TRANSPORT_PROTOCOL_UDP\x10\x02*\x83\x02\n" +
 	"\vDiskUseType\x12\x1d\n" +
 	"\x19DISK_USE_TYPE_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eDISK_USE_TYPE_CONTAINER_IMAGES\x10\x01\x12\x1c\n" +
 	"\x18DISK_USE_TYPE_CONTAINERS\x10\x02\x12#\n" +
 	"\x1fDISK_USE_TYPE_CONTAINER_VOLUMES\x10\x03\x12'\n" +
 	"#DISK_USE_TYPE_CONTAINER_BUILD_CACHE\x10\x04\x12\x1e\n" +
-	"\x1aDISK_USE_TYPE_CONSOLE_LOGS\x10\x05*l\n" +
+	"\x1aDISK_USE_TYPE_CONSOLE_LOGS\x10\x05\x12%\n" +
+	"!DISK_USE_TYPE_INFERENCE_NODE_DATA\x10\x06*l\n" +
 	"\vStorageKind\x12\x1c\n" +
 	"\x18STORAGE_KIND_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aSTORAGE_KIND_MODEL_WEIGHTS\x10\x01\x12\x1f\n" +

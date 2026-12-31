@@ -44,7 +44,7 @@ How an operator backs these up and restores them (PostgreSQL, the object storage
 | Deployment plan file index (path, size, SHA-256) and each replica's plan digest, GPUs, and the VRAM it booked on each (`gpu-memory-allocation.md`) | PostgreSQL | yes |
 | Env file versions (encrypted bytes, SHA-256, variable names), attachments, and each replica's pinned env file versions | PostgreSQL | yes |
 | The cached file sets each inference node should hold (model weights and benchmark files, told apart by `content_kind`) and those it reports it holds (`desired_inference_node_cached_file_sets`, `observed_inference_node_cached_file_sets`) | PostgreSQL | yes |
-| What each inference node last reported its disk holds per type: container images, containers, volumes, build cache, console logs (`observed_inference_node_disk_use`); the machine's `/etc/machine-id` of each control plane node (`control_plane_nodes.machine_id`) | PostgreSQL | no: the node's report, replaced with every snapshot |
+| What each inference node last reported its disk holds per type: container images, containers, volumes, build cache, console logs, its own data directory (`observed_inference_node_disk_use`); the machine's `/etc/machine-id` of each control plane node (`control_plane_nodes.machine_id`) | PostgreSQL | no: the node's report, replaced with every snapshot |
 | Each deploy profile that requested a cached file set or a model image on an inference node, with the catalog revision it was read at and its name then (`desired_inference_node_cached_file_set_profile_requests`, `desired_inference_node_model_image_requests`) | PostgreSQL | yes |
 | Smoke test checks (pass or fail, latency, status code, request target, failure reason), which the Status page, the events timeline, the replica deploy stage, and the `ModelTestRequestsFailing` rule read | VictoriaMetrics, the `onprem_ai_control_plane_smoke_test_*` series | yes |
 | The error message of each distinct smoke test failure, coalesced, within the operator's retention (days, message length, total count, count per model) | PostgreSQL, `smoke_test_failures` | yes |
@@ -124,11 +124,11 @@ run again gets a sweep of its own (file transfer staging has one).
 What fills each machine is one read, `disk-usage/list` and `disk-usage/get` (MCP
 `disk_usage_read`): one machine per `/etc/machine-id`, so an inference node and a control
 plane node on one machine answer as one, each filesystem once, with every type of data on
-it (cached filesets, container images, containers, volumes, build cache, console logs, and
-the control plane's database, object storage and metrics), its owner, its size and the
+it (cached filesets, container images, containers, volumes, build cache, console logs, the
+inference node's own data directory, and the control plane's database, object storage and metrics), its owner, its size and the
 part nothing uses now, and `other_bytes`, what anything else uses. An inference node
-measures its own types (the container engine's `GET /system/df` and its console log
-folder) every 10 minutes and reports them in its snapshot
+measures its own types (the container engine's `GET /system/df`, its console log folder
+and the rest of its data directory) every 10 minutes and reports them in its snapshot
 (`observed_inference_node_disk_use`); a control plane node measures its machine when asked,
 through the same engine read. One container engine serves a machine, so its types are
 answered once, under the control plane node when one runs there.

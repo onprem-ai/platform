@@ -246,6 +246,8 @@ async def test_a_list_row_is_short(
     inventory = await _inventory(monkeypatch)
     [machine] = _machines(inventory, control_plane_machine_id="abc", node_machine_id="abc")
     row = _list_row(machine, "cached-filesets")
+    # The least free filesystem that holds one of the platform's types.
+    assert row.free_bytes == min(each.free_bytes for each in machine.filesystems if each.types)
 
     assert row.type_sizes is not None
     assert (row.type_sizes.size_bytes, row.type_sizes.reclaimable_bytes) == (500 * GIB, 150 * GIB)

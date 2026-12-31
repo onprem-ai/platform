@@ -87,7 +87,8 @@ class DiskUseOfType(BaseModel):
     reclaimable_bytes: int = Field(
         description=(
             "What nothing uses now: removing it frees the space, and it is downloaded or made "
-            "again when needed. Always 0: console-logs, database, object-storage, metrics."
+            "again when needed. Always 0: console-logs, inference-node-data, database, object-storage, "
+            "metrics."
         )
     )
     measured_at: datetime
@@ -175,6 +176,12 @@ class DiskUsageListRow(BaseModel):
     hostname: str
     inference_node_ids: list[uuid.UUID]
     control_plane_node_ids: list[uuid.UUID]
+    free_bytes: int | None = Field(
+        description=(
+            "Free bytes of the least free filesystem that holds the platform's types; null "
+            "when none was traced. The list is ordered by it, least free first."
+        )
+    )
     size_bytes: int = Field(description="The platform's measured types together, every filesystem.")
     reclaimable_bytes: int = Field(
         description="What of size_bytes nothing uses now; get: by type, with what removing costs."
@@ -578,6 +585,7 @@ def _list_row(machine: DiskUsageMachine, type_name: DiskUsageType | None) -> Dis
         hostname=machine.hostname,
         inference_node_ids=machine.inference_node_ids,
         control_plane_node_ids=machine.control_plane_node_ids,
+        free_bytes=_free_bytes(machine),
         size_bytes=machine.size_bytes,
         reclaimable_bytes=machine.reclaimable_bytes,
         measured_at=min((each.measured_at for each in every_type), default=None),
@@ -591,6 +599,15 @@ def _list_row(machine: DiskUsageMachine, type_name: DiskUsageType | None) -> Dis
             else None
         ),
     )
+
+
+def _free_bytes(machine: DiskUsageMachine) -> int | None:
+    return min((each.free_bytes for each in machine.filesystems if each.types), default=None)
+
+
+def _list_order(machine: DiskUsageMachine) -> tuple[bool, int, str]:
+    free = _free_bytes(machine)
+    return (free is None, free or 0, _key_of(machine))
 
 
 def _key_of(machine: DiskUsageMachine) -> str:
@@ -614,12 +631,12 @@ async def list_disk_usage(
     ] = LIST_DEFAULT_LIMIT,
     cursor: Annotated[str | None, Query(description="next_cursor of the previous page.")] = None,
 ) -> DiskUsageListResponse:
-    """Every machine the platform runs on: how much the platform's parts hold, and how
-    much of that nothing uses now.
+    """Every machine the platform runs on, least free first: how much the platform's parts
+    hold, and how much of that nothing uses now.
 
     One machine in full, by filesystem and type: get, with any id the row carries.
     """
-    machines = sorted(await _assemble(database_session), key=_key_of)
+    machines = sorted(await _assemble(database_session), key=_list_order)
     start = 0
     if cursor is not None:
         keys = [_key_of(machine) for machine in machines]

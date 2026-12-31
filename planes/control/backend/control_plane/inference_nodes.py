@@ -171,6 +171,7 @@ DISK_USE_TYPE_NAMES = {
     pb.DISK_USE_TYPE_CONTAINER_VOLUMES: "container-volumes",
     pb.DISK_USE_TYPE_CONTAINER_BUILD_CACHE: "container-build-cache",
     pb.DISK_USE_TYPE_CONSOLE_LOGS: "console-logs",
+    pb.DISK_USE_TYPE_INFERENCE_NODE_DATA: "inference-node-data",
 }
 
 _OBSERVED_CONTENT_KINDS = {

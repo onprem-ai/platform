@@ -1,5 +1,6 @@
-// Package diskuse measures what the inference node's container engine and its
-// own console logs hold on disk, by type, for the snapshot the control plane
+// Package diskuse measures what the inference node's container engine, its
+// own console logs and its data directory hold on disk, by type, for the
+// snapshot the control plane
 // reads. The engine computes its sizes on every call, which takes long on a
 // large store, so the node measures every 10 minutes and the snapshot carries
 // the latest measurement.
@@ -49,13 +50,15 @@ type Measurement struct {
 
 // Sampler measures and keeps the latest measurement.
 type Sampler struct {
-	engine              Engine
-	consoleLogDirectory string
-	deviceOf            func(path string) (string, error)
-	now                 func() time.Time
-	logger              *slog.Logger
-	recordFailure       func(ctx context.Context, failure errorreports.ReconciliationFailure) string
-	countOccurrence     func(errorReportID string)
+	engine                 Engine
+	consoleLogDirectory    string
+	dataDirectory          string
+	cachedFileSetDirectory func() string
+	deviceOf               func(path string) (string, error)
+	now                    func() time.Time
+	logger                 *slog.Logger
+	recordFailure          func(ctx context.Context, failure errorreports.ReconciliationFailure) string
+	countOccurrence        func(errorReportID string)
 
 	mu     sync.Mutex
 	latest *Measurement
@@ -69,6 +72,7 @@ type Sampler struct {
 const (
 	sourceEngine      = "container engine"
 	sourceConsoleLogs = "console logs"
+	sourceData        = "data directory"
 )
 
 // Dependencies are what the sampler measures with. Engine nil: the node has
@@ -76,24 +80,32 @@ const (
 type Dependencies struct {
 	Engine              Engine
 	ConsoleLogDirectory string
-	DeviceOf            func(path string) (string, error)
-	Logger              *slog.Logger
-	Now                 func() time.Time
-	RecordFailure       func(ctx context.Context, failure errorreports.ReconciliationFailure) string
-	CountOccurrence     func(errorReportID string)
+	// DataDirectory is the node's data directory; its cached filesets and
+	// console logs are left out of it, as types of their own.
+	DataDirectory string
+	// CachedFileSetDirectory answers where the cached filesets are now: the
+	// operator may move them, into the data directory or out of it.
+	CachedFileSetDirectory func() string
+	DeviceOf               func(path string) (string, error)
+	Logger                 *slog.Logger
+	Now                    func() time.Time
+	RecordFailure          func(ctx context.Context, failure errorreports.ReconciliationFailure) string
+	CountOccurrence        func(errorReportID string)
 }
 
 // New builds a sampler; it measures nothing until Run or measure.
 func New(deps Dependencies) *Sampler {
 	sampler := &Sampler{
-		engine:              deps.Engine,
-		consoleLogDirectory: deps.ConsoleLogDirectory,
-		deviceOf:            deps.DeviceOf,
-		now:                 deps.Now,
-		logger:              deps.Logger,
-		recordFailure:       deps.RecordFailure,
-		countOccurrence:     deps.CountOccurrence,
-		streakReportIDs:     map[string]string{},
+		engine:                 deps.Engine,
+		consoleLogDirectory:    deps.ConsoleLogDirectory,
+		dataDirectory:          deps.DataDirectory,
+		cachedFileSetDirectory: deps.CachedFileSetDirectory,
+		deviceOf:               deps.DeviceOf,
+		now:                    deps.Now,
+		logger:                 deps.Logger,
+		recordFailure:          deps.RecordFailure,
+		countOccurrence:        deps.CountOccurrence,
+		streakReportIDs:        map[string]string{},
 	}
 	if sampler.now == nil {
 		sampler.now = time.Now
@@ -145,9 +157,20 @@ func (s *Sampler) measure(ctx context.Context) {
 		s.attachStreakReport(ctx, sourceEngine, err, uses)
 		measurement.Uses = append(measurement.Uses, uses...)
 	}
-	consoleLogs, err := s.measureConsoleLogs(measuredAt)
+	consoleLogs, err := s.measureDirectory(measuredAt, platformv1.DiskUseType_DISK_USE_TYPE_CONSOLE_LOGS,
+		"Console log", s.consoleLogDirectory, nil)
 	s.attachStreakReport(ctx, sourceConsoleLogs, err, []*platformv1.DiskUse{consoleLogs})
 	measurement.Uses = append(measurement.Uses, consoleLogs)
+	if s.dataDirectory != "" {
+		skipped := []string{s.consoleLogDirectory}
+		if s.cachedFileSetDirectory != nil {
+			skipped = append(skipped, s.cachedFileSetDirectory())
+		}
+		data, err := s.measureDirectory(measuredAt, platformv1.DiskUseType_DISK_USE_TYPE_INFERENCE_NODE_DATA,
+			"Inference node data", s.dataDirectory, skipped)
+		s.attachStreakReport(ctx, sourceData, err, []*platformv1.DiskUse{data})
+		measurement.Uses = append(measurement.Uses, data)
+	}
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return // the node is stopping; the half measurement is not kept
 	}
@@ -208,23 +231,35 @@ func (s *Sampler) measureEngine(ctx context.Context, measuredAt time.Time) ([]*p
 	return uses, usage.Images, nil
 }
 
-func (s *Sampler) measureConsoleLogs(measuredAt time.Time) (*platformv1.DiskUse, error) {
+// measureDirectory adds up the files under root, leaving out the folders in
+// skipped (each a type of its own).
+func (s *Sampler) measureDirectory(measuredAt time.Time, useType platformv1.DiskUseType, what, root string, skipped []string) (*platformv1.DiskUse, error) {
 	use := &platformv1.DiskUse{
-		Type:       platformv1.DiskUseType_DISK_USE_TYPE_CONSOLE_LOGS,
+		Type:       useType,
 		MeasuredAt: timestamppb.New(measuredAt),
 	}
 	if s.deviceOf != nil {
-		use.Device, _ = s.deviceOf(s.consoleLogDirectory)
+		use.Device, _ = s.deviceOf(root)
+	}
+	left := map[string]bool{}
+	for _, each := range skipped {
+		if each != "" {
+			left[filepath.Clean(each)] = true
+		}
 	}
 	var total int64
-	err := filepath.WalkDir(s.consoleLogDirectory, func(path string, entry fs.DirEntry, err error) error {
-		// A log the retention sweep removed during the walk is simply gone;
-		// only the folder itself missing means no log was written yet.
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		// A file removed during the walk (a log the retention sweep took) is
+		// simply gone; only the folder itself missing means nothing was
+		// written yet.
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) && path != s.consoleLogDirectory {
+			if errors.Is(err, os.ErrNotExist) && path != root {
 				return nil
 			}
 			return err
+		}
+		if entry.IsDir() && path != root && left[filepath.Clean(path)] {
+			return filepath.SkipDir
 		}
 		if entry.Type().IsRegular() {
 			info, err := entry.Info()
@@ -239,14 +274,14 @@ func (s *Sampler) measureConsoleLogs(measuredAt time.Time) (*platformv1.DiskUse,
 		return nil
 	})
 	if errors.Is(err, os.ErrNotExist) {
-		// No replica has written a console log yet.
+		// Nothing was written there yet.
 		return use, nil
 	}
 	if err != nil {
-		reason := fmt.Sprintf("Console log disk use not measured.\n"+
+		reason := fmt.Sprintf("%s disk use not measured.\n"+
 			"Cause: the inference node could not read %s: %s\n"+
 			"Fix: check that the folder is readable by the inference node's service; it measures again within %s.",
-			s.consoleLogDirectory, err.Error(), interval)
+			what, root, err.Error(), interval)
 		use.Error = &platformv1.ErrorDetail{Code: unreadableCode, Message: reason, Retryable: true}
 		return use, errors.New(reason)
 	}

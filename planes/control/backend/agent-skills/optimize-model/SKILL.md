@@ -95,9 +95,9 @@ and backends chosen, every warning. Repeat in every round that can change answer
 
 ## 4. Rounds
 
-Probe: a fixed number of requests in flight against the engine, unique prompts, warm-up, fixed window (the guide's "The
-probe"); calibrate once against the full benchmark; decide on inter-token latency and
-per-user speed (they repeat closely), not on throughput inside the noise. Per lever:
+Probe: the guide's "The probe"; calibrate once against the full benchmark; decide on
+inter-token latency and per-user speed (they repeat closely), not on throughput inside the
+noise. Per lever:
 
 1. Change one setting in the draft's `compose.yaml`; commit, message names setting and value.
 2. Redeploy the test service (`inference_services_change`, operation `redeploy`); wait
@@ -113,6 +113,13 @@ per-user speed (they repeat closely), not on throughput inside the noise. Per le
    combination.
 7. Journal the round at once; tell the operator in one line.
 
+**The GPUs must be the limit, not a value you set**, except for a convincing reason: the goal
+needs the cap, or a higher value measurably lost. Journal it. Name every flat curve's cause
+(the guide's "Find what limits the throughput"). Unless throughput levels off below the request
+limit (`--max-num-seqs`, `--max-running-requests`), probe the coding workload at it and at
+1.5 times it. Requests wait, KV cache far below 1: double it, redeploy, probe again, while
+the KV cache holds the longest promised request. Memory cost: start-up log, no estimate.
+
 ## 5. Decide, full benchmark once
 
 - Choose against the goal; default: best one-user speed that keeps most throughput. Say
@@ -124,7 +131,7 @@ per-user speed (they repeat closely), not on throughput inside the noise. Per le
   last probe's highest concurrency level. Journal entry, section "CPU and host memory":
   value, measured figure, row. Never a value from memory, another profile or an estimate.
 - Commit, redeploy, run the full benchmark on exactly these settings
-  (`inference_services_change`, operation `replicas_benchmark_start`, all workloads; follow
+  (`inference_services_change`, operation `replicas_benchmark_start`, no workloads named: one run, all four; follow
   it with `inference_services_read`, operation `replicas_benchmark_wait_for_change`, then
   read it with `inference_services_read`, operation `replicas_benchmark_get`). GPU memory:
   read the replica's use every half minute while it runs, the highest is the peak (the skill
@@ -133,10 +140,13 @@ per-user speed (they repeat closely), not on throughput inside the noise. Per le
   limit hit. Recompute every value from the table with the benchmark run's figures and the
   start-up's (the higher memory peak). A value other than the committed one: change and
   commit it, and write in the journal that the benchmark measured the compose file before
-  that change. Once the final full benchmark has passed, change no engine setting. Machine lost (unreachable
+  that change. Machine lost (unreachable
   or stopped): bring it back, run again. Other failure: find why first.
+- **Before you give up the GPUs:** a workload levels off exactly at a cap without such a reason: not final.
+  Raise it (step 4), then the full benchmark again; no budget left: tell the operator which
+  cap. No cap left: engine settings are final.
 - One workload fails (a failed request, an engine crash, a collapse at a level): never
-  rerun the full benchmark to test a fix, the passed workloads take most of its hour. Find
+  rerun the full benchmark to test a fix, the passed workloads take most of its time. Find
   the cause, change one setting, run only that workload against the replica
   (`inference_services_change`, operation `replicas_benchmark_start`) past the failing
   level. Only after it passes: the full benchmark once, on the final settings.
@@ -145,6 +155,7 @@ per-user speed (they repeat closely), not on throughput inside the noise. Per le
 
 - Commit the benchmark file at the path the run answers, unchanged except one added line
   naming the journal entry (docs:guides/models-and-deployments/measuring-model-performance.md).
+  One file, every workload: the card shows only the newest file.
   Never edit figures or replace another run's file. Its numbers belong to the compose file
   it measured: measure the committed settings (only the limits of step 5 may change after
   it, with the journal note).

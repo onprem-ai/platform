@@ -1,7 +1,7 @@
 ---
 title: Measuring model performance
 order: 20
-description: Benchmark a replica, the three text generation workloads and their concurrency levels, a run at chosen levels only, the embedding, OCR, decision and coding workloads, and the benchmark files a profile keeps.
+description: Benchmark a replica, the four text generation workloads and their concurrency levels, a run at chosen levels only, the embedding, OCR, decision and coding workloads, and the benchmark files a profile keeps.
 ---
 
 A benchmark measures one replica under a known load and answers its throughput and latency at every concurrency level. A profile keeps each full run as a file, and the model's page shows the newest one. This guide says how a run works and what each workload measures. How to choose between settings with short runs is in [Optimizing model deployments](./optimizing-model-deployments.md).
@@ -10,23 +10,24 @@ A benchmark here measures performance. The OCR and decision runs add an accuracy
 
 ## The benchmark
 
-The full benchmark runs once, on the chosen settings. It measures one replica, on its inference node. The node runs the load generator as a one-off job next to the replica, and the load generator sends requests straight to the engine, not through the API gateway. Start it with `inference_services_change`, operation `replicas_benchmark_start`. It runs in the background for minutes to an hour; read it with `inference_services_read`, operation `replicas_benchmark_get`, until its state is no longer `running`. Stop it early with operation `replicas_benchmark_cancel`.
+The full benchmark runs once, on the chosen settings. It measures one replica, on its inference node. The node runs the load generator as a one-off job next to the replica, and the load generator sends requests straight to the engine, not through the API gateway. Start it with `inference_services_change`, operation `replicas_benchmark_start`. Name no `workloads`: it then measures all four below. It runs in the background for one to three hours; read it with `inference_services_read`, operation `replicas_benchmark_get`, until its state is no longer `running`. Stop it early with operation `replicas_benchmark_cancel`.
 
-It measures three workloads, each with throughput and latency figures at every concurrency level:
+It measures four workloads, each with throughput and latency figures at every concurrency level:
 
 | Workload | Prompt | Answer | Stands for | Plateau decided by |
 |---|---|---|---|---|
 | `max-prefill/1.0.0` | 8192 tokens | 64 tokens | long documents with short answers | prefill tokens per second |
 | `max-decode/1.1.0` | 256 tokens | 1024 tokens | short prompts with long answers | decode tokens per second |
 | `mixed-load/1.1.0` | 128 to 8192 tokens | 64 to 1024 tokens | real traffic: short and long requests batched together | both |
+| `coding-greedy/1.0.0` | real coding requests | to its natural end, at most 4,096 tokens | coding clients, and what speculative decoding gains | decode tokens per second |
 
 In `mixed-load`, each request draws its prompt and answer length from the ranges, as often a short length as a long one by ratio (log-uniform), from a fixed seed: every run sends the same lengths in the same order. Results compare when the workload's name and major version match: a `max-decode/1.1.0` result compares with a `max-decode/1.0.0` one at the levels both have. The load generator's `WORKLOADS.md` defines each workload and every figure.
 
-Each level keeps exactly that many requests in flight and measures in a steady window after a warm-up, over at least 20 requests. The levels 1, 2, 4, 8, 12, 16, 20, 24 and 32 are always measured; after 32, the workload continues with 40, 48, 64, 80, 96, 112 and 128 (`max-prefill`), and then 160, 192, 256, 384, 512, 768 and 1024 (`max-decode`, `mixed-load`) while the throughput still grows, and stops when two levels in a row gain less than 5 percent. A replica that climbs to 1024 takes 15 to 25 minutes longer. `plateau_concurrency` is the lowest level that reaches 95 percent of the best throughput: the most requests the replica takes at once before they only wait longer.
+Each level keeps exactly that many requests in flight and measures in a steady window after a warm-up, over at least 20 requests. The levels 1, 2, 4, 8, 12, 16, 20, 24 and 32 are always measured; after 32, the workload continues with 40, 48, 64, 80, 96, 112 and 128 (`max-prefill`), and then 160, 192, 256, 384, 512, 768 and 1024 (`max-decode`, `mixed-load`, `coding-greedy`) while the throughput still grows, and stops when two levels in a row gain less than 5 percent. A replica that climbs to 1024 takes 15 to 25 minutes longer. `plateau_concurrency` is the lowest level that reaches 95 percent of the best throughput: the most requests the replica takes at once before they only wait longer.
 
 A replica that still gains at 1024, a small model on the largest nodes, is measured further with `max-decode/1.2.0` and `mixed-load/1.2.0`, named in `workloads`: the same workloads with the levels 1536, 2048, 3072 and 4096 after 1024. They compare with their 1.1.0 results at every level both have. They run only when named, and a level keeps the same rule for its sample: 4096 measures 8,192 requests, so only a replica that has not reached its plateau climbs that far.
 
-When the full benchmark fails on one workload (a failed request, an engine crash, a sudden drop at some level), do not rerun the whole benchmark to test a fix: the workloads that passed take most of its hour. Find the cause in the replica's log, change one setting, and run only the failing workload (`replicas_benchmark_start` with `workloads` naming it, and `concurrency_levels` naming the level where it failed and the one above) to check the fix. Run the full benchmark again once that workload passes, on the final settings.
+When the full benchmark fails on one workload (a failed request, an engine crash, a sudden drop at some level), do not rerun the whole benchmark to test a fix: the workloads that passed take most of its time. Find the cause in the replica's log, change one setting, and run only the failing workload (`replicas_benchmark_start` with `workloads` naming it, and `concurrency_levels` naming the level where it failed and the one above) to check the fix. Run the full benchmark again once that workload passes, on the final settings.
 
 A benchmark loads the replica to its limit. It is refused on a replica that clients sent requests in the last 15 minutes, and the refusal says how many and when. Measure a test service that no client calls instead, or set `measure_while_serving_clients` to accept that clients wait longer and change the figures. The control plane's own requests (the smoke test, the playground, the capability tests, the DevOps agent) do not count. Only one job of a replica runs at a time. The inference node keeps the latest one of each replica until the replica is removed or the node restarts; nothing else keeps it.
 
@@ -74,7 +75,7 @@ A full run takes about 15 to 25 minutes on one GPU. The cases reach the inferenc
 
 ## The coding workloads
 
-Speculative decoding guesses the next tokens with a small drafter and keeps the guesses the model agrees with. How much it gains depends on what the model writes, so it is measured with real requests. The workloads `coding-greedy/1.0.0` and `coding-sampled/1.0.0` send 10,000 real coding requests (edit a file, write code, explain or fix pasted code), taken from public datasets, and let every answer end where the model ends it, at most 4,096 tokens. `coding-greedy` answers at temperature 0: every speculative decoding setting of one model then writes the same answers, so their speeds compare exactly. `coding-sampled` answers at temperature 0.7, as clients usually ask, and accepts fewer guesses. They are text generation workloads: name them in `workloads`, alone or with the other text generation workloads. They run only when named, and only on a model with a context of at least 12,288 tokens; for a smaller one the run lists them in `not_run` with that reason.
+Speculative decoding guesses the next tokens with a small drafter and keeps the guesses the model agrees with. How much it gains depends on what the model writes, so it is measured with real requests. The workloads `coding-greedy/1.0.0` and `coding-sampled/1.0.0` send 10,000 real coding requests (edit a file, write code, explain or fix pasted code), taken from public datasets, and let every answer end where the model ends it, at most 4,096 tokens. `coding-greedy` answers at temperature 0: every speculative decoding setting of one model then writes the same answers, so their speeds compare exactly. `coding-sampled` answers at temperature 0.7, as clients usually ask, and accepts fewer guesses. They are text generation workloads. The full benchmark includes `coding-greedy`; `coding-sampled` runs only when named. Both need a context of at least 12,288 tokens; for a smaller one the run lists them in `not_run` with that reason.
 
 Code is predictable text, so these workloads show speculative decoding at its best. Settings tuned on them suit a coding model: say so in the deploy profile's description.
 
@@ -85,9 +86,11 @@ Each level adds figures to the text generation figures; the run keeps them in th
 - `prompt_tokens_cached`: near 0 when no request was answered from the prefix cache. Every request starts with a sentence of its own and asks the engine not to reuse a cached prefix.
 - `prompts_reused` and `answers_truncated`: requests that repeated an earlier request of the run, and answers cut at 4,096 tokens. A drafter that learns from earlier answers (n-gram or suffix speculation) guesses a repeated request too well; it also remembers an earlier run, so restart the replica between two runs you compare.
 
-The requests reach the inference node once, like the OCR page images: the first coding run on a node adds them to its downloads under "Cached benchmark files", and waits until they are downloaded.
+The requests reach the inference node once, like the OCR page images: the first coding run on a node adds them to its downloads under "Cached benchmark files", and waits until they are downloaded. The download needs a license key and internet access. Without them, name the other three workloads.
 
 ## The benchmark files
+
+**One full benchmark, one file, all its workloads.** The model card shows the newest file only, so a later file with one workload hides the others. A workload is missing from the file: run the full benchmark again, never that workload alone for a second file.
 
 Commit a full run's `benchmark_file` as it is, at its `benchmark_file_path` (`benchmarks/<YYYY-MM-DD>-<HHMM>Z-llmperfbench.yaml`, the UTC date, hour and minute the run started, such as `2026-11-10-0428Z-llmperfbench.yaml`, so the runs of one day sort in the order they ran; never replace another run's file, and only when a file of that exact name is already there add a short id of your own before `.yaml`). Add only `journal`, naming the journal entry of the session that measured it. The model card shows the newest benchmark on the GPUs the profile is qualified on. The numbers belong to the compose file they are committed with, so measure the final settings, never an earlier round.
 

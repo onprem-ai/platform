@@ -107,9 +107,19 @@ async def test_a_coding_start_requests_the_prompt_set_and_names_it_with_prompts(
     assert arguments[arguments.index("--workload") + 1] == "coding-greedy/1.0.0,max-decode/1.1.0"
 
 
-async def test_a_coding_workload_is_not_run_by_default(harness: StartHarness) -> None:
-    assert not set(CODING_WORKLOAD_IDS) & set(default_workloads(embedding_model=False))
+async def test_the_default_run_measures_the_greedy_coding_workload_with_the_others(harness: StartHarness) -> None:
+    # The model card shows one benchmark file: a coding run of its own would hide the others.
+    assert default_workloads(embedding_model=False) == [
+        "max-prefill/1.0.0", "max-decode/1.1.0", "mixed-load/1.1.0", "coding-greedy/1.0.0",
+    ]
     assert (await harness.start(None)).status_code == 200
+    [command] = harness.sent
+    assert list(command.start.cached_file_set_mounts) == [CODING_PROMPT_SET.cached_file_set_path]
+    assert len(await harness.page_set_rows()) == 1
+
+
+async def test_a_run_that_names_no_coding_workload_reads_no_prompts(harness: StartHarness) -> None:
+    assert (await harness.start(["max-decode/1.1.0"])).status_code == 200
     [command] = harness.sent
     assert list(command.start.cached_file_set_mounts) == []
     assert await harness.page_set_rows() == []

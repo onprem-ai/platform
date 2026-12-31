@@ -43,8 +43,8 @@ A 1.1.0 workload is its 1.0.0 with the ladder continued to 1024, and a 1.2.0
 workload is its 1.1.0 with the ladder continued to 4096; nothing else
 differs.
 
-The control plane runs `max-prefill/1.0.0`, `max-decode/1.1.0` and
-`mixed-load/1.1.0` by default, and the 1.2.0 workloads only when named.
+The control plane runs `max-prefill/1.0.0`, `max-decode/1.1.0`,
+`mixed-load/1.1.0` and `coding-greedy/1.0.0` by default, and the 1.2.0 workloads only when named.
 `max-prefill` stays at 1.0.0: it reaches its plateau far below 128 on every
 replica measured.
 

@@ -104,7 +104,7 @@ every change.
      the profile's highest, when lower) and the peak has not grown for 2 minutes; at the
      latest after 15 minutes. It writes no benchmark file; the journal says how it ended.
    - **Benchmark and memory**, when the model card's figures change too: every workload,
-     to its end (minutes to an hour), and its benchmark file is committed with the
+     to its end (one to three hours), and its benchmark file is committed with the
      measurement.
 3. **Read the peak after the benchmark.** `time_series_read`, operation `query`, in one
    call, with the replica's id and a window that covers the run (`[2h]` for a run

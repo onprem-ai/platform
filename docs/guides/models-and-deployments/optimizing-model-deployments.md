@@ -26,7 +26,7 @@ A faster model that answers worse is a failed result. With the baseline settings
 
 ## The probe
 
-A round is decided with a short probe, not the full benchmark: the full benchmark runs every level of every workload and takes up to an hour, the probe a few minutes.
+A round is decided with a short probe, not the full benchmark: the full benchmark runs every level of every workload and takes one to three hours, the probe a few minutes.
 
 - Run it as a benchmark at chosen levels: `inference_services_change`, operation `replicas_benchmark_start`, with `workloads` naming one workload (usually `mixed-load/1.1.0`; `max-prefill/1.0.0` for a change to prefill; `coding-greedy/1.0.0` for a speculative decoding setting) and `concurrency_levels` naming the levels, for example `[1, 16, 64, 256]`. The load generator measures exactly those levels, in that order, the same way the benchmark measures each level, and no plateau ends the workload: its `stop_reason` is `requested-levels`.
 - `requests_per_level` (at least 4) sets how many requests each level measures, instead of the workload's at least 20 and at least twice the level. Fewer requests finish a level sooner and give rougher percentiles; at level 1 the 20 requests of the full benchmark take minutes on a large model.
@@ -36,6 +36,25 @@ A round is decided with a short probe, not the full benchmark: the full benchmar
 - Levels: 1 (one user), a middle one and a high one; add a level only when a change targets it. In `mixed-load`, the lengths come from one seeded draw across the levels, so a probe that skips levels sends each level other lengths than the full benchmark does (the same distribution, not the same requests): compare probes with probes.
 - Calibrate it once against the full benchmark at two levels, and repeat one run: the spread between runs is the noise. Decide on the inter-token latency and per-user speed, which repeat within a few percent; a throughput difference inside the noise is not a result. Discard the first run after a deploy.
 - Keep the method identical across the rounds of one session: the same workload, levels and `requests_per_level`.
+
+## Find what limits the throughput
+
+A throughput that stops growing has a cause. When the cause is a value the profile sets, tuning is not finished, unless there is a convincing reason for that cap. Name the cause for every flat curve, from the engine's figures ([The engine's figures](#the-engines-figures)):
+
+| What you see | What limits | Next round |
+|---|---|---|
+| Requests wait, KV cache far below 1, flat from the request limit on | `--max-num-seqs`, `--max-running-requests` | double it |
+| Requests wait or are preempted, KV cache near 1 | KV cache memory | a higher engine booking, a smaller KV cache type, a shorter context if the goal allows it |
+| Prefill flat, GPU not busy, or decode stalls while prompts are read | `--max-num-batched-tokens`, `--chunked-prefill-size` | one value on each side |
+| No requests wait, KV cache far below 1, each added request slows the others | the GPUs | none: this is the end |
+
+- Unless the throughput already levels off below the request limit, probe above it: `coding-greedy/1.0.0` at the limit and at one and a half times the limit. A probe that stays below a cap cannot show it.
+- A higher request limit takes GPU memory from the KV cache (vLLM's CUDA graphs grow with it). Read both from the start-up log at each value. Never reject a value on an estimate: a start costs minutes, a second rental costs far more.
+- Stop raising a cap when the throughput levels off below it, or when the KV cache no longer holds the longest request the profile promises.
+- **A cap may stay for a convincing reason**: the agreed goal needs it (a speed for each user, a time to first token, the longest promised request), or a higher value was tried and failed or lost. Write the reason in the journal and the README, with the measured figure or the operator's words. Saved memory that nothing else needs, an estimate, a default or another profile's value is no reason.
+- Write every value tried in the journal, with its throughput and KV cache size, and the cause that is left at the end.
+
+**Before you give up the GPUs**, read the full benchmark's curves the same way. When a workload levels off exactly at a cap without such a reason, the settings are not final: raise the cap and measure again while the machine is there. When the time budget does not allow it, tell the operator which cap is left and what to try.
 
 ## One round
 

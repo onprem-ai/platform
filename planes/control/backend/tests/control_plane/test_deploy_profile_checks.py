@@ -437,6 +437,27 @@ def _shipped_catalog_files() -> dict[str, bytes]:
 
 
 #: Every error the checker reports on the deploy profile fixtures, by profile.
+async def test_a_vllm_profile_without_a_start_timeout_is_warned_about_and_stays_deployable() -> None:
+    report = await check_profile(_pair())
+    (warning,) = [p for p in report.warnings if p.rule_id == "engine.start-timeout"]
+    assert "600 s" in warning.message
+    assert "VLLM_ENGINE_READY_TIMEOUT_S" in (warning.next_step or "")
+    assert report.errors == []
+
+    unreadable = PAIR_COMPOSE.replace(
+        "      HELPER_ENDPOINT: http://helper:8090\n",
+        '      HELPER_ENDPOINT: http://helper:8090\n      VLLM_ENGINE_READY_TIMEOUT_S: "an hour"\n',
+    )
+    report = await check_profile(_pair(**{"compose.yaml": unreadable.encode()}))
+    (warning,) = [p for p in report.warnings if p.rule_id == "engine.start-timeout"]
+    assert "'an hour'" in warning.message
+
+    stated = unreadable.replace('"an hour"', '"3600"')
+    report = await check_profile(_pair(**{"compose.yaml": stated.encode()}))
+    assert "engine.start-timeout" not in _rule_ids(report)
+    assert "engine.start-timeout" in {result.rule_id for result in report.passed}
+
+
 SHIPPED_ERRORS: dict[str, set[str]] = {}
 
 

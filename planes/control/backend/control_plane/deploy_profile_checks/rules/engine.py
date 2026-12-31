@@ -79,6 +79,66 @@ def prefix_caching_stated(profile: ProfileFiles, _context: DeployContext) -> lis
     ]
 
 
+#: vLLM's own limit on its start: its front end waits this long for its engine core, then
+#: exits 1. The inference node's start period for the engine's service is this value plus
+#: 30 s, so the variable decides how long a start may take.
+_VLLM_START_TIMEOUT = "VLLM_ENGINE_READY_TIMEOUT_S"
+_VLLM_START_TIMEOUT_DEFAULT_SECONDS = 600
+
+
+@rule("engine.start-timeout", "A vLLM profile states how long its engine may take to start")
+def start_timeout_stated(profile: ProfileFiles, _context: DeployContext) -> list[Problem]:
+    """vLLM stops waiting for its engine core after 600 s unless the environment says
+    otherwise, and the inference node's start period follows that value. A first start
+    that compiles kernels, or weights read from a slow disk, takes longer: the replica
+    fails with a timeout although nothing is wrong. Never an error: the profile stays
+    deployable."""
+    if profile.document is None:
+        raise RuleNotApplicable("the marker did not parse")
+    if profile.document.runtime.engine != "vllm":
+        raise RuleNotApplicable(
+            f"the engine is {profile.document.runtime.engine!r}; the rule is about vLLM"
+        )
+    if profile.compose_profile is None:
+        raise RuleNotApplicable("the compose file did not parse")
+    values = [
+        service.environment[_VLLM_START_TIMEOUT]
+        for service in profile.compose_profile.services.values()
+        if service.environment and _VLLM_START_TIMEOUT in service.environment
+    ]
+    if any(value.strip().isdigit() and int(value) > 0 for value in values):
+        return []
+    if values:
+        message = (
+            f"{_VLLM_START_TIMEOUT} is {values[0]!r}, not a whole number of seconds above "
+            f"0: vLLM cannot read it, and the inference node waits "
+            f"{_VLLM_START_TIMEOUT_DEFAULT_SECONDS + 30} s for the start"
+        )
+    else:
+        message = (
+            f"the engine's environment leaves {_VLLM_START_TIMEOUT} at vLLM's default of "
+            f"{_VLLM_START_TIMEOUT_DEFAULT_SECONDS} s: a start that takes longer (kernels "
+            "compiled on the first start, weights read from a slow disk) fails with a "
+            "timeout, and the inference node waits only that long plus 30 s"
+        )
+    return [
+        Problem(
+            rule_id="engine.start-timeout",
+            severity=Severity.WARNING,
+            file=profile.compose_path,
+            line=line_of(profile.compose_text, rf"^\s*{_VLLM_START_TIMEOUT}:")
+            or line_of(profile.compose_text, r"^\s*environment:")
+            or line_of(profile.compose_text, r"^\s*command:"),
+            message=message,
+            next_step=(
+                f'add {_VLLM_START_TIMEOUT}: "<seconds>" to the engine service\'s '
+                "environment, the longest start measured with some margin (for example "
+                '"3600"); the inference node waits that long plus 30 s'
+            ),
+        )
+    ]
+
+
 _PYTORCH_MEMORY_LIMIT = (
     "set PYTORCH_CUDA_ALLOC_CONF to per_process_memory_fraction:<share> in the "
     "engine's environment (PyTorch 2.10 or later; an older PyTorch refuses the option "

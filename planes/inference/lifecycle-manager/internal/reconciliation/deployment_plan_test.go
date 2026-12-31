@@ -765,3 +765,36 @@ func TestAReplicaSpecWhosePlanCannotDescribeContainersIsRefused(t *testing.T) {
 		})
 	}
 }
+
+func TestTheEngineServicesStartPeriodFollowsTheEnginesOwnStartDeadline(t *testing.T) {
+	withTimeout := strings.Replace(planTestCompose,
+		"      HELPER_ENDPOINT: http://helper:8090\n",
+		"      HELPER_ENDPOINT: http://helper:8090\n      VLLM_ENGINE_READY_TIMEOUT_S: \"3600\"\n", 1)
+	for _, test := range []struct {
+		name    string
+		compose string
+		marker  []byte
+		engine  float64
+	}{
+		// vLLM exits after its own deadline; the node waits 30 s longer for that exit.
+		{"the profile's value", withTimeout, planTestMarker, 3630},
+		{"vLLM's default without the variable", planTestCompose, planTestMarker, 630},
+		{"vLLM's default for a value vLLM cannot read", strings.Replace(withTimeout, `"3600"`, `"an hour"`, 1), planTestMarker, 630},
+		{"the node's own start period for an engine without a deadline", withTimeout,
+			[]byte("runtime:\n  engine: sglang\n  compose: compose.yaml\n"), planHealthCheckStartPeriodSeconds},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			containers, err := translatePlan(t, test.compose, test.marker)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := containerNamed(t, containers, "engine").healthCheck.StartPeriodSeconds; got != test.engine {
+				t.Fatalf("engine start period = %v, want %v", got, test.engine)
+			}
+			// A sidecar does not run the engine: its start period stays the node's.
+			if got := containerNamed(t, containers, "helper").healthCheck.StartPeriodSeconds; got != planHealthCheckStartPeriodSeconds {
+				t.Fatalf("helper start period = %v, want %v", got, planHealthCheckStartPeriodSeconds)
+			}
+		})
+	}
+}

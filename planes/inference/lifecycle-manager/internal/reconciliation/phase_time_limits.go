@@ -133,8 +133,10 @@ func phaseTimeLimitSecondsFor(engineLimits map[string]*float64, phase string) *f
 // phaseTimeLimitSeconds resolves the limit for one phase: the engine's own
 // limit (engineLimits, its entry in enginePhaseTimeLimitSeconds), else the
 // node default. DRAINING_VRAM's limit is the drain
-// policy's timeout. MODEL_STARTING is floored at the containers' own health
-// check budget (healthCheckBudgetSeconds, probes.go), and the direct-process
+// policy's timeout. MODEL_LOADING and MODEL_STARTING are floored at the
+// containers' own health check budget (healthCheckBudgetSeconds, probes.go):
+// an engine's own start deadline sets that budget (engineStartDeadlines), so a
+// start the engine allows is not cut by the node's clock. The direct-process
 // MODEL_LOADING — which holds the engine's health wait, because that path
 // has no log-phase markers and never enters MODEL_STARTING — is floored at the
 // engine's own budget (engineHealthCheckBudgetSeconds, probes.go): a limit
@@ -158,10 +160,14 @@ func phaseTimeLimitSeconds(
 		return phaseTimeLimitSecondsFor(engineLimits, phase)
 	case phaseModelLoading:
 		limit := phaseTimeLimitSecondsFor(engineLimits, phase)
-		if limit == nil || engineHealthCheck == nil {
-			return limit
+		if limit == nil {
+			return nil
 		}
-		if budget := engineHealthCheckBudgetSeconds(engineHealthCheck); budget > *limit {
+		budget := healthCheckBudgetSeconds(containers)
+		if engineHealthCheck != nil {
+			budget = engineHealthCheckBudgetSeconds(engineHealthCheck)
+		}
+		if budget > *limit {
 			return &budget
 		}
 		return limit

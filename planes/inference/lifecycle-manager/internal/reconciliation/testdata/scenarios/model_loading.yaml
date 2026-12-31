@@ -213,7 +213,9 @@ scenarios:
       - observe:
           replicas:
             - {id: r1, phase: MODEL_STARTING, progress: 80}
-      - advance: 899
+      # Past the 600 s MODEL_STARTING default, inside the budget vLLM's
+      # default deadline sets: 600 + 30 start period, 6 * (10 + 5) retries.
+      - advance: 649
       - observe:
           replicas:
             - id: r1

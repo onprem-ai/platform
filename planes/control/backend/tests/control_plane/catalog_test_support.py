@@ -174,6 +174,8 @@ services:
   inference:
     image: "{image}"
     command: ["vllm", "serve", "/models/model", "--port", "8080", "--gpu-memory-utilization", "0.08"]
+    environment:
+      VLLM_ENGINE_READY_TIMEOUT_S: "1200"
     volumes:
       - model:/models/model:ro
     expose: ["8080"]

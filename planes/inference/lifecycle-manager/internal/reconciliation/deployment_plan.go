@@ -71,6 +71,8 @@ const planComposeProjectName = "deployment-plan"
 // then goes silent while it finishes its start-up work on the first client
 // requests: a READY replica is failed after 12 failed checks in a row inside
 // the start period and after 6 later. A container that exited fails at once.
+// An engine with a start deadline of its own (engineStartDeadlines) sets the
+// start period of its service's health check instead.
 const (
 	planHealthCheckIntervalSeconds    = 10
 	planHealthCheckTimeoutSeconds     = 5
@@ -115,6 +117,46 @@ var engineLogPhaseMarkers = map[string][]logPhaseMarker{
 			Stream:     containers.LogStreamUnspecified,
 		},
 	},
+}
+
+// engineStartDeadline is an engine's own limit on its start: the variable
+// that sets it in the engine's environment, and the engine's default.
+type engineStartDeadline struct {
+	Variable       string
+	DefaultSeconds float64
+}
+
+// engineStartDeadlines are the engines that stop themselves when their start
+// takes too long, keyed like engineLogPhaseMarkers. The engine service's start
+// period is that deadline plus planEngineStartDeadlineMarginSeconds: one value,
+// written in the profile, decides how long a start may take, and the engine's
+// own error, with its log, comes before the node's health check gives up. A
+// longer node start period would only wait for an engine that already exited.
+var engineStartDeadlines = map[string]engineStartDeadline{
+	// vLLM's front end waits this long for its engine core, then exits 1
+	// ("Timed out waiting for engine core processes to start").
+	"vllm": {Variable: "VLLM_ENGINE_READY_TIMEOUT_S", DefaultSeconds: 600},
+}
+
+// planEngineStartDeadlineMarginSeconds is how long after an engine's own start
+// deadline the node's start period ends: time for the engine to report its
+// timeout and exit.
+const planEngineStartDeadlineMarginSeconds = 30
+
+// engineStartPeriodSeconds is the start period an engine's own deadline sets,
+// read from the container's environment; the engine's default when the
+// variable is absent or not a whole number of seconds above 0 (the engine
+// itself then either applies its default or refuses to start).
+func engineStartPeriodSeconds(engine string, environment map[string]string) (float64, bool) {
+	deadline, known := engineStartDeadlines[strings.ToLower(engine)]
+	if !known {
+		return 0, false
+	}
+	seconds := deadline.DefaultSeconds
+	if value, err := strconv.Atoi(strings.TrimSpace(environment[deadline.Variable])); err == nil && value > 0 {
+		seconds = float64(value)
+	}
+	return seconds + planEngineStartDeadlineMarginSeconds, true
 }
 
 // genericFailureLogPhaseMarkers follow every engine's own markers. An
@@ -223,6 +265,11 @@ func containersFromDeploymentPlan(ctx context.Context, spec *ReplicaSpec, compos
 			upstreams.exposures[name], markers)
 		if err != nil {
 			return nil, err
+		}
+		if name == engineService && container.healthCheck != nil {
+			if seconds, ok := engineStartPeriodSeconds(engine, container.Environment); ok {
+				container.healthCheck.StartPeriodSeconds = seconds
+			}
 		}
 		containers = append(containers, *container)
 	}

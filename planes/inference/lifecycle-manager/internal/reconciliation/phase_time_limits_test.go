@@ -339,3 +339,21 @@ func TestPhaseTimerExpiryNamesWhatThePhaseWaitedFor(t *testing.T) {
 		t.Fatalf("message = %q, want that the phase reported nothing", expired.Message)
 	}
 }
+
+func TestContainerModelLoadingIsFlooredAtTheHealthCheckBudget(t *testing.T) {
+	// An engine allowed an hour to start (VLLM_ENGINE_READY_TIMEOUT_S 3600) may
+	// load its weights longer than the 1800 s default: the node's clock must
+	// not cut a start the engine itself still allows.
+	containers := []ContainerSpec{{Name: "engine", healthCheck: &healthCheck{
+		StartPeriodSeconds: 3630, Retries: 6, IntervalSeconds: 10, TimeoutSeconds: 5,
+	}}}
+	// 3630 + 6 * (10 + 5) = 3720.
+	if got := *phaseTimeLimitSeconds(phaseModelLoading, nil, nil, containers, nil); got != 3720 {
+		t.Fatalf("limit = %f, want 3720 (floored at the health check budget)", got)
+	}
+	// A budget below the default leaves the default.
+	containers[0].healthCheck.StartPeriodSeconds = 630
+	if got := *phaseTimeLimitSeconds(phaseModelLoading, nil, nil, containers, nil); got != 1800 {
+		t.Fatalf("limit = %f, want 1800 (the budget 720 does not lower it)", got)
+	}
+}

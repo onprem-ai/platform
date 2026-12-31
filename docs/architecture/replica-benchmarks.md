@@ -22,10 +22,11 @@ A run measures one kind of workload and writes one benchmark file of that kind:
 | OCR | `ocr-pages/1.0.0`, `ocr-pages/1.1.0` | `/v1/chat/completions` | `onprem-ai--olmOCR-bench--pages-200dpi` (`--pages`) | `...-ocrperfbench.yaml` |
 | decisions | `decide-text/1.0.1`, `decide-image/1.0.1` | `/v1/decisions` | `onprem-ai--decision-cases--v1` (`--cases`) | `...-decisionperfbench.yaml` |
 
-The coding, OCR and decision workloads run only when a start names them: no field of a
-deploy profile says that a model is a coding, OCR or decision model, so no default can
-choose them. The text generation workloads are the default, and the embeddings workloads
-are the default for a profile that declares `model.capabilities.embedding`.
+The default for a text generation model is `max-prefill`, `max-decode`, `mixed-load` and
+`coding-greedy` in one run: the model card shows one benchmark file, and random words alone
+do not show what speculative decoding gains. The embeddings workloads are the default for a
+profile that declares `model.capabilities.embedding`. The other workloads run only when a
+start names them.
 
 The OCR and decision workloads also make a **full pass**: after the levels, every item
 of the set once at the plateau concurrency, scored for accuracy in the same job. An

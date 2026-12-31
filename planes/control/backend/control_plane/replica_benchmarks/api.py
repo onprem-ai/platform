@@ -84,6 +84,7 @@ from control_plane.replica_benchmarks.domain import (
     BENCHMARK_FILES_CONTAINER_PATH,
     CODING_WORKLOAD_IDS,
     EMBEDDING_WORKLOAD_IDS,
+    FULL_BENCHMARK_WORKLOAD_IDS,
     EARLIER_EMBEDDING_WORKLOAD_IDS,
     EARLIER_WORKLOAD_IDS,
     LATER_WORKLOAD_IDS,
@@ -173,9 +174,9 @@ class StartReplicaBenchmarkRequest(BaseModel):
             f"requests in flight, the later {', '.join(LATER_WORKLOAD_IDS)} climb past 1024 to "
             f"{MAX_CHOSEN_CONCURRENCY} and run only when named; the coding {', '.join(CODING_WORKLOAD_IDS)} "
             "send real coding prompts answered to their natural end, for choosing speculative "
-            "decoding settings, run only when named, and need a context of at least 12,288 "
+            "decoding settings, and need a context of at least 12,288 "
             "tokens; their prompts are downloaded to the replica's inference node once, before "
-            f"the first run), embeddings ({', '.join(EMBEDDING_WORKLOAD_IDS)}; the earlier "
+            f"the first run, with the platform's license key), embeddings ({', '.join(EMBEDDING_WORKLOAD_IDS)}; the earlier "
             f"{', '.join(EARLIER_EMBEDDING_WORKLOAD_IDS)} sends chunks of 512 tokens, longer than a "
             "512-token context once the model's special tokens count), or OCR "
             f"({', '.join(OCR_WORKLOAD_IDS)}: one page image per request, then every page once with "
@@ -191,8 +192,9 @@ class StartReplicaBenchmarkRequest(BaseModel):
             f"{', '.join(DECISION_IMAGE_WORKLOAD_IDS)} also needs image in model.capabilities.input; "
             "the cases are downloaded to the replica's inference node once, before the first run). "
             "Left out or null: every embeddings workload for a model whose deploy profile declares "
-            "model.capabilities.embedding, else every text generation workload; an OCR or a decision "
-            "workload runs only when named. The load generator defines each one "
+            "model.capabilities.embedding, else the full benchmark: "
+            f"{', '.join(FULL_BENCHMARK_WORKLOAD_IDS)}. The model card shows one file, so measure "
+            "them in one run. Every other workload runs only when named. The load generator defines each one "
             "(planes/inference/load-generator/WORKLOADS.md)."
         ),
     )
@@ -269,7 +271,7 @@ async def start_replica_benchmark(
     workloads. For each workload it raises the concurrency 1, 2, 4, 8, 12, 16, 20,
     24, 32, then higher while the throughput still grows; with ``concurrency_levels`` it
     measures exactly those levels instead, and the run writes no benchmark file (a quick
-    comparison, read from ``results``). A run takes minutes to an hour;
+    comparison, read from ``results``). A full benchmark takes one to three hours, chosen levels minutes;
     read it with POST .../benchmark/get. The node keeps it in memory until the replica is
     removed or the node restarts; the control plane stores nothing of it. Commit
     ``benchmark_file`` to the deploy profile to keep the figures. ``benchmark_file_schema``
@@ -570,7 +572,7 @@ async def wait_for_replica_benchmark_change(
     """Wait until the replica's benchmark ends or measures its next workload, and answer
     its state in short.
 
-    A run takes minutes to an hour. This answers as soon as ``state`` is another than
+    A full benchmark takes one to three hours. This answers as soon as ``state`` is another than
     ``known_state``, or after ``wait_seconds`` with the state as it still is. ``state`` is
     the run's (running, succeeded, failed, cancelled) with the number of workloads it has
     results of; ``detail`` is why it failed or was stopped. Reads only. The figures and the

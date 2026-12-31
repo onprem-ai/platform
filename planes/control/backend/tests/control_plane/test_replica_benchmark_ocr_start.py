@@ -251,7 +251,7 @@ async def test_a_second_ocr_start_reuses_the_page_set_and_announces_nothing(harn
 
 
 async def test_a_text_generation_start_mounts_nothing_and_stays_format_6(harness: StartHarness) -> None:
-    response = await harness.start(None)
+    response = await harness.start(["max-prefill/1.0.0", "max-decode/1.1.0", "mixed-load/1.1.0"])
     assert response.status_code == 200, response.text
     assert response.json()["benchmark_file_schema"] == TEXT_GENERATION_FILE_SCHEMA
     assert await harness.page_set_rows() == []
@@ -285,7 +285,7 @@ async def test_a_node_without_job_mounts_is_refused_the_ocr_run_in_operator_word
     assert await old_node_harness.page_set_rows() == []
     assert old_node_harness.sent == [] and old_node_harness.announced == []
     # The other benchmarks still run on it.
-    assert (await old_node_harness.start(None)).status_code == 200
+    assert (await old_node_harness.start(["mixed-load/1.1.0"])).status_code == 200
 
 
 async def test_an_ocr_workload_for_a_model_without_image_input_is_refused_with_the_reason(

@@ -502,7 +502,7 @@ def embedding_finished_lines() -> list[str]:
 
 def test_an_embedding_model_is_benchmarked_with_the_embeddings_workloads_by_default() -> None:
     assert default_workloads(embedding_model=True) == list(EMBEDDING_WORKLOAD_IDS)
-    assert default_workloads(embedding_model=False) == list(WORKLOAD_IDS)
+    assert default_workloads(embedding_model=False) == [*WORKLOAD_IDS, "coding-greedy/1.0.0"]
     assert benchmark_file_schema_of(["embed-text-query/1.0.0"]) == EMBEDDINGS_FILE_SCHEMA
     assert benchmark_file_schema_of(["mixed-load/1.0.0"]) == TEXT_GENERATION_FILE_SCHEMA
     # One run measures one kind: it writes one benchmark file of that kind.

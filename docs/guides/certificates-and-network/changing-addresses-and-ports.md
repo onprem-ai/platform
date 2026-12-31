@@ -61,7 +61,7 @@ When the old address is gone at once, the control plane finds its new address an
 
 ## An inference node is disconnected since the control plane's address or port changed
 
-An inference node that was connected during the change knows the new address. One that lost the control plane before it learned it needs the new address once, with the port when it is not 443. Run this on the inference node's machine:
+An inference node that was connected during the change knows the new address. One that lost the control plane before it learned it needs the new address once, with the port when it is not 443. To reconnect it, run this on the inference node's machine:
 
 ```sh
 sudo onprem-ai-node connect --control-plane-addresses <host[:port]>

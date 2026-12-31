@@ -2173,6 +2173,7 @@ func modelImageSpecsOf(desiredState *platformv1.DesiredState) []modelimages.Imag
 			ImageReference: spec.GetImageReference(),
 			ExpectedDigest: spec.GetExpectedDigest(),
 			Retention:      spec.GetRetention().String(),
+			Paused:         spec.GetPaused(),
 		})
 	}
 	return specs

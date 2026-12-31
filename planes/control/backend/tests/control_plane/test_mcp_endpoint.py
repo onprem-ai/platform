@@ -1526,7 +1526,7 @@ async def test_the_initialize_answer_fits_into_1500_characters_with_the_skills_r
             text = answer.text
             assert len(text) <= MAXIMUM_INITIALIZE_CHARACTERS, (path, len(text))
             assert text.index(read_skill) < 500, path
-            assert "deploy, scale or redeploy a model: deploy-model" in text
+            assert "deploy, download, scale or redeploy a model: deploy-model" in text
             assert IMPROVEMENT_ISSUES_URL in text
             assert "Source of each release: that repo, tag v<version>." in text
             assert "These tools, not SSH." in text and "no shell = give it to the user" in text
@@ -1640,7 +1640,7 @@ async def test_describe_operation_starts_with_the_skill_of_the_operation(harness
         )
 
     procedure = deploy.content[0].text
-    assert procedure.startswith("Procedure: skill `deploy-model` (deploy, scale or redeploy")
+    assert procedure.startswith("Procedure: skill `deploy-model` (deploy, download, scale or redeploy")
     skill = read_skill("deploy-model")
     assert skill is not None and skill.body in procedure
     assert "Deploy only after the operator confirms" in procedure
@@ -1674,7 +1674,7 @@ async def test_describe_operation_with_only_an_area_lists_its_operations_by_tool
     # Long: its length and table of contents first, then the skills, then each tool.
     assert re.match(r"^\d+ characters, 3 sections \(## headings, ", whole)
     assert whole.index("2 inference_services_change @") < 500
-    assert "deploy-model (deploy, scale or redeploy a model)" in whole
+    assert "deploy-model (deploy, download, scale or redeploy a model)" in whole
     assert change.startswith("## inference_services_change")
     assert "- deploy:" in change and "Skill: deploy-model." in change
 

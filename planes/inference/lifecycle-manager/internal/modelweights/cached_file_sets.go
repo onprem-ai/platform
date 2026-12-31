@@ -22,6 +22,9 @@ import (
 type DesiredCachedFileSet struct {
 	Spec        *platformv1.ModelWeightSpec
 	ContentKind platformv1.ContentKind
+	// Paused: an operator paused the set's download (CachedFileSetSpec.paused);
+	// always false for model_weights, which has no pause.
+	Paused bool
 }
 
 // ListsCachedFileSets reports whether the desired state carries the complete
@@ -45,6 +48,7 @@ func DesiredCachedFileSets(desiredState *platformv1.DesiredState) []DesiredCache
 					Source:               spec.GetSource(),
 				},
 				ContentKind: spec.GetContentKind(),
+				Paused:      spec.GetPaused(),
 			})
 		}
 		return listed

@@ -216,6 +216,12 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/inference-nodes/cached-file-sets/retry",
         "/api/v1/inference-nodes/model-artifacts/model-images/remove",
         "/api/v1/inference-nodes/model-artifacts/model-images/retry",
+        # Added with the download pause: an Operator who downloads gives one download
+        # priority over another.
+        "/api/v1/inference-nodes/cached-file-sets/pause",
+        "/api/v1/inference-nodes/cached-file-sets/resume",
+        "/api/v1/inference-nodes/model-artifacts/model-images/pause",
+        "/api/v1/inference-nodes/model-artifacts/model-images/resume",
         "/api/v1/inference-services/propose-replica-placement",
         # Added with the profile edit at deploy: an Operator who deploys chooses the GPU
         # memory a service books, and reads the profile a service runs.

@@ -168,6 +168,11 @@ func (a *StoreAdapter) CancellationRequested(jobID, token string) (bool, error) 
 	return a.Store.CancellationRequested(jobID, token)
 }
 
+// PauseRequested delegates the pause-flag read for a claimed job.
+func (a *StoreAdapter) PauseRequested(jobID string) (bool, error) {
+	return a.Store.PauseRequested(jobID)
+}
+
 // RecordJobError persists a job-level error row, redacting the message
 // before it reaches the durable queue.
 func (a *StoreAdapter) RecordJobError(jobID, token string, errorType, message string, retryable bool) error {
@@ -215,6 +220,7 @@ func jobToBoundary(job downloadqueue.DownloadJob) Job {
 		ErrorMessage:        job.ErrorMessage,
 		StartedAt:           job.StartedAt,
 		ErrorReportID:       job.ErrorReportID,
+		Paused:              job.Paused,
 	}
 }
 

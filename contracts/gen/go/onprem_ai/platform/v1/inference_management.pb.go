@@ -1080,6 +1080,9 @@ const (
 	TransferPhase_TRANSFER_PHASE_CANCEL_REQUESTED TransferPhase = 5
 	TransferPhase_TRANSFER_PHASE_CANCELLED        TransferPhase = 6
 	TransferPhase_TRANSFER_PHASE_FAILED           TransferPhase = 7
+	// An operator paused the download (CachedFileSetSpec.paused, ModelImageSpec.paused):
+	// it does not run and keeps what it downloaded; completed_bytes says how much.
+	TransferPhase_TRANSFER_PHASE_PAUSED TransferPhase = 8
 )
 
 // Enum value maps for TransferPhase.
@@ -1093,6 +1096,7 @@ var (
 		5: "TRANSFER_PHASE_CANCEL_REQUESTED",
 		6: "TRANSFER_PHASE_CANCELLED",
 		7: "TRANSFER_PHASE_FAILED",
+		8: "TRANSFER_PHASE_PAUSED",
 	}
 	TransferPhase_value = map[string]int32{
 		"TRANSFER_PHASE_UNSPECIFIED":      0,
@@ -1103,6 +1107,7 @@ var (
 		"TRANSFER_PHASE_CANCEL_REQUESTED": 5,
 		"TRANSFER_PHASE_CANCELLED":        6,
 		"TRANSFER_PHASE_FAILED":           7,
+		"TRANSFER_PHASE_PAUSED":           8,
 	}
 )
 
@@ -5229,8 +5234,15 @@ type CachedFileSetSpec struct {
 	ContentKind ContentKind `protobuf:"varint,2,opt,name=content_kind,json=contentKind,proto3,enum=onprem_ai.platform.v1.ContentKind" json:"content_kind,omitempty"`
 	// When the control plane drops the set from the desired state once no replica or job
 	// names it: RETAIN never, REMOVE_WHEN_UNUSED then.
-	Retention     RetentionPolicy      `protobuf:"varint,3,opt,name=retention,proto3,enum=onprem_ai.platform.v1.RetentionPolicy" json:"retention,omitempty"`
-	Source        *CachedFileSetSource `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
+	Retention RetentionPolicy      `protobuf:"varint,3,opt,name=retention,proto3,enum=onprem_ai.platform.v1.RetentionPolicy" json:"retention,omitempty"`
+	Source    *CachedFileSetSource `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
+	// True: an operator paused the download. The node stops a running download of the
+	// set at once, keeps every byte it downloaded (its completed chunks), starts none
+	// while it stays true, and reports the set's transfer as TRANSFER_PHASE_PAUSED; a
+	// paused download takes no download slot. False: the download runs, a paused one
+	// continuing from the bytes it kept. A set the node holds complete is not affected.
+	// A node of a release before this field ignores it and downloads the set.
+	Paused        bool `protobuf:"varint,5,opt,name=paused,proto3" json:"paused,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5291,6 +5303,13 @@ func (x *CachedFileSetSpec) GetSource() *CachedFileSetSource {
 		return x.Source
 	}
 	return nil
+}
+
+func (x *CachedFileSetSpec) GetPaused() bool {
+	if x != nil {
+		return x.Paused
+	}
+	return false
 }
 
 // Where to download one cached file set from. Exactly one provider.
@@ -5546,8 +5565,15 @@ type ModelImageSpec struct {
 	ImageReference string                 `protobuf:"bytes,2,opt,name=image_reference,json=imageReference,proto3" json:"image_reference,omitempty"`
 	ExpectedDigest string                 `protobuf:"bytes,3,opt,name=expected_digest,json=expectedDigest,proto3" json:"expected_digest,omitempty"`
 	Retention      RetentionPolicy        `protobuf:"varint,4,opt,name=retention,proto3,enum=onprem_ai.platform.v1.RetentionPolicy" json:"retention,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// True: an operator paused the image's download. The node stops a running pull at
+	// once (the container runtime keeps the layers it finished), starts none while it
+	// stays true, and reports the image's transfer as TRANSFER_PHASE_PAUSED; a paused
+	// pull takes no pull slot. False: the pull runs, a paused one continuing from the
+	// layers kept. An image the node holds is not affected. A node of a release before
+	// this field ignores it and pulls the image.
+	Paused        bool `protobuf:"varint,5,opt,name=paused,proto3" json:"paused,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ModelImageSpec) Reset() {
@@ -5606,6 +5632,13 @@ func (x *ModelImageSpec) GetRetention() RetentionPolicy {
 		return x.Retention
 	}
 	return RetentionPolicy_RETENTION_POLICY_UNSPECIFIED
+}
+
+func (x *ModelImageSpec) GetPaused() bool {
+	if x != nil {
+		return x.Paused
+	}
+	return false
 }
 
 type ConnectionSpec struct {
@@ -15980,12 +16013,13 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\tretention\x18\x04 \x01(\x0e2&.onprem_ai.platform.v1.RetentionPolicyR\tretention\x12B\n" +
 	"\x06source\x18\x05 \x01(\v2*.onprem_ai.platform.v1.CachedFileSetSourceR\x06sourceJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x0edirectory_nameR\asources\"P\n" +
 	"\x0eCachedFileSets\x12>\n" +
-	"\x05specs\x18\x01 \x03(\v2(.onprem_ai.platform.v1.CachedFileSetSpecR\x05specs\"\x81\x02\n" +
+	"\x05specs\x18\x01 \x03(\v2(.onprem_ai.platform.v1.CachedFileSetSpecR\x05specs\"\x99\x02\n" +
 	"\x11CachedFileSetSpec\x12\x1b\n" +
 	"\tcache_key\x18\x01 \x01(\tR\bcacheKey\x12E\n" +
 	"\fcontent_kind\x18\x02 \x01(\x0e2\".onprem_ai.platform.v1.ContentKindR\vcontentKind\x12D\n" +
 	"\tretention\x18\x03 \x01(\x0e2&.onprem_ai.platform.v1.RetentionPolicyR\tretention\x12B\n" +
-	"\x06source\x18\x04 \x01(\v2*.onprem_ai.platform.v1.CachedFileSetSourceR\x06source\"\xbf\x01\n" +
+	"\x06source\x18\x04 \x01(\v2*.onprem_ai.platform.v1.CachedFileSetSourceR\x06source\x12\x16\n" +
+	"\x06paused\x18\x05 \x01(\bR\x06paused\"\xbf\x01\n" +
 	"\x13CachedFileSetSource\x12I\n" +
 	"\tonprem_ai\x18\x01 \x01(\v2*.onprem_ai.platform.v1.OnpremAiModelSourceH\x00R\bonpremAi\x12Q\n" +
 	"\vhuggingface\x18\x02 \x01(\v2-.onprem_ai.platform.v1.HuggingFaceModelSourceH\x00R\vhuggingfaceB\n" +
@@ -16003,12 +16037,13 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"repository\x18\x01 \x01(\tR\n" +
 	"repository\x12\x1a\n" +
 	"\brevision\x18\x02 \x01(\tR\brevision\x12B\n" +
-	"\tselection\x18\x06 \x01(\v2$.onprem_ai.platform.v1.FileSelectionR\tselectionJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\fsubdirectoryR\x05filesR\aexclude\"\xce\x01\n" +
+	"\tselection\x18\x06 \x01(\v2$.onprem_ai.platform.v1.FileSelectionR\tselectionJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\fsubdirectoryR\x05filesR\aexclude\"\xe6\x01\n" +
 	"\x0eModelImageSpec\x12$\n" +
 	"\x0emodel_image_id\x18\x01 \x01(\tR\fmodelImageId\x12'\n" +
 	"\x0fimage_reference\x18\x02 \x01(\tR\x0eimageReference\x12'\n" +
 	"\x0fexpected_digest\x18\x03 \x01(\tR\x0eexpectedDigest\x12D\n" +
-	"\tretention\x18\x04 \x01(\x0e2&.onprem_ai.platform.v1.RetentionPolicyR\tretention\"\xaa\x02\n" +
+	"\tretention\x18\x04 \x01(\x0e2&.onprem_ai.platform.v1.RetentionPolicyR\tretention\x12\x16\n" +
+	"\x06paused\x18\x05 \x01(\bR\x06paused\"\xaa\x02\n" +
 	"\x0eConnectionSpec\x12?\n" +
 	"\x1cinference_api_tunnel_enabled\x18\x05 \x01(\bR\x19inferenceApiTunnelEnabled\x12<\n" +
 	"\x1ametrics_forwarding_enabled\x18\x06 \x01(\bR\x18metricsForwardingEnabled\x12(\n" +
@@ -17160,7 +17195,7 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\vStorageKind\x12\x1c\n" +
 	"\x18STORAGE_KIND_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aSTORAGE_KIND_MODEL_WEIGHTS\x10\x01\x12\x1f\n" +
-	"\x1bSTORAGE_KIND_MODEL_REGISTRY\x10\x02*\x84\x02\n" +
+	"\x1bSTORAGE_KIND_MODEL_REGISTRY\x10\x02*\x9f\x02\n" +
 	"\rTransferPhase\x12\x1e\n" +
 	"\x1aTRANSFER_PHASE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15TRANSFER_PHASE_QUEUED\x10\x01\x12\x1e\n" +
@@ -17169,7 +17204,8 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\x18TRANSFER_PHASE_COMPLETED\x10\x04\x12#\n" +
 	"\x1fTRANSFER_PHASE_CANCEL_REQUESTED\x10\x05\x12\x1c\n" +
 	"\x18TRANSFER_PHASE_CANCELLED\x10\x06\x12\x19\n" +
-	"\x15TRANSFER_PHASE_FAILED\x10\a*\x8a\x01\n" +
+	"\x15TRANSFER_PHASE_FAILED\x10\a\x12\x19\n" +
+	"\x15TRANSFER_PHASE_PAUSED\x10\b*\x8a\x01\n" +
 	"\tGpuHealth\x12\x1a\n" +
 	"\x16GPU_HEALTH_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12GPU_HEALTH_HEALTHY\x10\x01\x12\x17\n" +

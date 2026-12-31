@@ -112,6 +112,9 @@ type DownloadQueue interface {
 	Cancel(ctx context.Context, jobID string) (Job, error)
 	Retry(ctx context.Context, jobID string) (Job, error)
 	Dismiss(ctx context.Context, jobID string) error
+	// SetPaused pauses or resumes one job (downloadqueue.Store.SetPaused);
+	// a terminal job is answered unchanged.
+	SetPaused(ctx context.Context, jobID string, paused bool) (Job, error)
 	// AttachErrorReport names the error report written for the job's
 	// failure on the job's row; false when the failure ended before the
 	// attach arrived (downloadqueue.Store.AttachErrorReport).
@@ -192,6 +195,9 @@ type Job struct {
 	ErrorCode     *string
 	ErrorMessage  *string
 	StartedAt     *string
+	// Paused: an operator paused the download (CachedFileSetSpec.paused).
+	// No worker runs it; it keeps its files and completed chunks.
+	Paused bool
 }
 
 // File is one persisted snapshot file the transfer engine consumes.
@@ -678,6 +684,7 @@ func (r *Reconciler) reconcileLocked(ctx context.Context, desiredState *platform
 		spec, err := SpecFromProtobuf(protoSpec)
 		if err == nil {
 			spec.ContentKind, err = contentKindName(desired.ContentKind)
+			spec.Paused = desired.Paused
 		}
 		if err != nil {
 			undeterminedIDs[protoSpec.GetModelWeightsCacheKey()] = true
@@ -1017,6 +1024,14 @@ func (r *Reconciler) reconcileAddition(
 		downloadEnqueued = &job
 	default:
 		jobID = latestJob.ID
+	}
+
+	// The operator's pause is the spec's: every revision sets the job's
+	// pause to it, so a pause or a resume reaches a job that is waiting, one
+	// that runs (its worker stops within one chunk, keeping its files), and
+	// one this revision enqueued or revived. A finished job is not changed.
+	if _, err := queue.SetPaused(ctx, jobID, spec.Paused); err != nil {
+		return r.reconciliationFailure(spec, fmt.Errorf("could not set the pause of the model weight's download: %w", err))
 	}
 
 	// The download job the queue just transitioned is recorded before the

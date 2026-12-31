@@ -177,6 +177,21 @@ func (q *Queue) Retry(_ context.Context, jobID string) (Job, error) {
 	return jobToBoundary(job), nil
 }
 
+// SetPaused pauses or resumes the job. A pause also signals the worker
+// running the job in-process, so it stops within one chunk instead of at
+// its next heartbeat; the worker returns the job to queued, still paused,
+// with its files and completed chunks.
+func (q *Queue) SetPaused(_ context.Context, jobID string, paused bool) (Job, error) {
+	job, err := q.store.SetPaused(jobID, paused)
+	if err != nil {
+		return Job{}, err
+	}
+	if paused {
+		q.manager.Cancel(jobID)
+	}
+	return jobToBoundary(job), nil
+}
+
 // AttachErrorReport names the error report of the job's current failure on
 // its row.
 func (q *Queue) AttachErrorReport(_ context.Context, jobID, errorReportID string) (bool, error) {

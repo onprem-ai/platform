@@ -548,6 +548,7 @@ export interface ModelArtifactDisplayState {
     | 'downloading'
     | 'retry_wait'
     | 'verifying'
+    | 'paused'
     | 'cancelling'
     | 'removing'
     | 'failed'
@@ -608,6 +609,8 @@ export interface ModelWeightStatus {
   usage: ArtifactUsage
   /** Its transfers in `transfers_by_id`, oldest update first. */
   transfer_ids: string[]
+  /** When an operator paused its download; null while it is not paused. */
+  paused_at?: string | null
   display_state: ModelArtifactDisplayState
 }
 
@@ -651,6 +654,8 @@ export interface ModelImageStatus {
   usage: ArtifactUsage
   /** Its transfers in `transfers_by_id`, oldest update first. */
   transfer_ids: string[]
+  /** When an operator paused its download; null while it is not paused. */
+  paused_at?: string | null
   display_state: ModelArtifactDisplayState
 }
 
@@ -735,6 +740,8 @@ export interface DeployProfileDownloadStatus {
   model_catalog_id: string
   deploy_profile_path: string
   downloading_on: InferenceNodeReference[]
+  /** Nodes where an operator paused one of its downloads, and none failed. */
+  paused_on: InferenceNodeReference[]
   /** Nodes where everything the profile lists in its catalog is downloaded. */
   downloaded_on: InferenceNodeReference[]
   /** Nodes where a download failed, with the complete error text. */

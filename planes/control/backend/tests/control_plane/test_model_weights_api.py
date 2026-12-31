@@ -965,3 +965,182 @@ async def test_a_model_weight_the_control_plane_cannot_read_is_listed_with_its_r
         assert await session.get(
             DesiredInferenceNodeCachedFileSetRow, (api.inference_node_id, "onprem-ai", "___probe___-old-name")
         ) is None
+
+
+def _paused_transfer(resource_id: str, resource_kind: str, completed_bytes: int) -> TransferProgressSnapshot:
+    """The transfer a node reports for a download it stopped for an operator's pause."""
+    return TransferProgressSnapshot(
+        transfer_id=f"paused-{resource_id}",
+        resource_id=resource_id,
+        resource_kind=resource_kind,
+        phase="TRANSFER_PHASE_PAUSED",
+        completed_bytes=completed_bytes,
+        total_bytes=1000,
+        progress_percent=completed_bytes // 10,
+        bytes_per_second=0,
+        status_message="Paused; it keeps what it downloaded and continues when it is resumed",
+        error=None,
+        started_at=datetime.now(UTC).isoformat(),
+        updated_at=datetime.now(UTC).isoformat(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_pause_reaches_the_node_and_a_resume_lets_the_download_continue(
+    api: ApiHarness,
+) -> None:
+    """A pause is desired state the node acts on: the answer shows it "Pausing" until the
+    node reports the transfer paused, then "Paused" with the bytes kept; the downloads
+    wait ends on it; a resume clears it."""
+    await api.client.post(
+        f"{COMMAND_PATH}/model-artifacts/request-download",
+        json=_download_body(api.inference_node_id, "rtx6k/model-a"),
+    )
+    weight_key = f"onprem-ai/{MODEL_A_WEIGHT_ID}"
+    pushes_before = api.service.push_desired_state.await_count
+
+    paused = await api.client.post(
+        f"{COMMAND_PATH}/cached-file-sets/pause",
+        json=_weight_body(api.inference_node_id, "onprem-ai", MODEL_A_WEIGHT_ID),
+    )
+
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["changed"] is True
+    weight = paused.json()["inference_node_model_artifacts"]["model_weights_by_id"][weight_key]
+    assert weight["paused_at"] is not None
+    assert (weight["display_state"]["kind"], weight["display_state"]["label"]) == ("paused", "Pausing")
+    assert api.service.push_desired_state.await_count == pushes_before + 1
+    async with api.sessions() as session:
+        row = await session.get(
+            DesiredInferenceNodeCachedFileSetRow, (api.inference_node_id, "onprem-ai", MODEL_A_WEIGHT_ID)
+        )
+        assert row is not None and row.paused_at is not None
+        from control_plane.desired_state import cached_file_set_spec_from_row
+
+        assert cached_file_set_spec_from_row(row).paused is True
+
+    # A second pause changes nothing and sends nothing.
+    again = await api.client.post(
+        f"{COMMAND_PATH}/cached-file-sets/pause",
+        json=_weight_body(api.inference_node_id, "onprem-ai", MODEL_A_WEIGHT_ID),
+    )
+    assert again.status_code == 200 and again.json()["changed"] is False
+    assert api.service.push_desired_state.await_count == pushes_before + 1
+
+    # The node stopped it: "Paused", with the bytes it kept, and the wait is over.
+    await api.progress_cache.store_transfer_progress(
+        api.inference_node_id, _paused_transfer(MODEL_A_WEIGHT_ID, "RESOURCE_KIND_MODEL_WEIGHT", 400)
+    )
+    listed = await api.client.get(
+        f"{COMMAND_PATH}/model-artifacts/list",
+        params={"inference_node_id": str(api.inference_node_id)},
+    )
+    state = listed.json()["model_weights_by_id"][weight_key]["display_state"]
+    assert (state["kind"], state["label"], state["completed_bytes"]) == ("paused", "Paused", 400)
+    assert state["bytes_per_second"] is None and state["eta_seconds"] is None
+    waited = await api.client.post(
+        f"{COMMAND_PATH}/model-artifacts/wait-for-change",
+        json={
+            "inference_node_id": str(api.inference_node_id),
+            "artifact_ids": [weight_key],
+            "wait_seconds": 1,
+        },
+    )
+    assert waited.status_code == 200, waited.text
+    assert waited.json()["progress"] == "finished"
+    assert waited.json()["state"] == "1 paused"
+    assert "keeps 400 of 1000 bytes; resume it to continue" in waited.json()["detail"]
+
+    # A retry of a paused download names the resume instead.
+    refused = await api.client.post(
+        f"{COMMAND_PATH}/cached-file-sets/retry",
+        json=_weight_body(api.inference_node_id, "onprem-ai", MODEL_A_WEIGHT_ID),
+    )
+    assert refused.status_code == 409, refused.text
+    assert "is paused" in refused.json()["detail"]
+    assert "cached-file-sets/resume" in refused.json()["detail"]
+
+    resumed = await api.client.post(
+        f"{COMMAND_PATH}/cached-file-sets/resume",
+        json=_weight_body(api.inference_node_id, "onprem-ai", MODEL_A_WEIGHT_ID),
+    )
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["changed"] is True
+    weight = resumed.json()["inference_node_model_artifacts"]["model_weights_by_id"][weight_key]
+    assert weight["paused_at"] is None
+    # The node has not applied the resume yet and still reports the transfer paused.
+    assert weight["display_state"]["kind"] == "queued"
+    assert api.service.push_desired_state.await_count == pushes_before + 2
+
+
+@pytest.mark.asyncio
+async def test_a_paused_image_is_its_own_state_and_its_profile_is_paused(api: ApiHarness) -> None:
+    await api.client.post(
+        f"{COMMAND_PATH}/model-artifacts/request-download",
+        json=_download_body(api.inference_node_id, "rtx6k/model-a"),
+    )
+    paused = await api.client.post(
+        f"{COMMAND_PATH}/model-artifacts/model-images/pause",
+        json=_image_body(api.inference_node_id, VLLM_IMAGE_ID),
+    )
+    assert paused.status_code == 200, paused.text
+    image = paused.json()["inference_node_model_artifacts"]["model_images_by_id"][VLLM_IMAGE_ID]
+    assert image["display_state"]["kind"] == "paused"
+    async with api.sessions() as session:
+        row = await session.get(DesiredInferenceNodeModelImageRow, (api.inference_node_id, VLLM_IMAGE_ID))
+        assert row is not None and row.paused_at is not None
+        from control_plane.desired_state import model_image_spec_from_row
+
+        assert model_image_spec_from_row(row).paused is True
+        snapshot = await build_model_artifact_inventory(session, api.progress_cache)
+    (status,) = [
+        each
+        for each in snapshot.deploy_profile_download_statuses
+        if each.deploy_profile_path == "rtx6k/model-a"
+    ]
+    assert [node.inference_node_id for node in status.paused_on] == [str(api.inference_node_id)]
+    assert status.downloading_on == []
+
+    refused = await api.client.post(
+        f"{COMMAND_PATH}/model-artifacts/model-images/retry",
+        json=_image_body(api.inference_node_id, VLLM_IMAGE_ID),
+    )
+    assert refused.status_code == 409 and "model-images/resume" in refused.json()["detail"]
+
+    resumed = await api.client.post(
+        f"{COMMAND_PATH}/model-artifacts/model-images/resume",
+        json=_image_body(api.inference_node_id, VLLM_IMAGE_ID),
+    )
+    assert resumed.status_code == 200 and resumed.json()["changed"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_pause_of_a_downloaded_weight_is_refused(api: ApiHarness) -> None:
+    await api.client.post(
+        f"{COMMAND_PATH}/model-artifacts/request-download",
+        json=_download_body(api.inference_node_id, "rtx6k/model-a"),
+    )
+    async with api.sessions() as session:
+        session.add(
+            ObservedInferenceNodeCachedFileSetRow(
+                inference_node_id=api.inference_node_id,
+                provider="onprem-ai",
+                directory_name=MODEL_A_WEIGHT_ID,
+                cache_key=MODEL_A_WEIGHT_ID,
+                size_bytes=1 << 30,
+                phase="RESOURCE_PHASE_READY",
+                observed_at=datetime.now(UTC),
+                error=None,
+            )
+        )
+        await session.commit()
+    pushes_before = api.service.push_desired_state.await_count
+
+    refused = await api.client.post(
+        f"{COMMAND_PATH}/cached-file-sets/pause",
+        json=_weight_body(api.inference_node_id, "onprem-ai", MODEL_A_WEIGHT_ID),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "already downloaded" in refused.json()["detail"]
+    assert api.service.push_desired_state.await_count == pushes_before

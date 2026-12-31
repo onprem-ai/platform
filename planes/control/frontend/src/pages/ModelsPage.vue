@@ -705,6 +705,14 @@
             <span>Downloading...</span>
           </RouterLink>
           <RouterLink
+            v-else-if="cardStatus(config).download!.paused_on?.length"
+            :to="downloadsRouteFor(cardStatus(config).download!.paused_on)"
+            class="flex w-full items-center justify-center gap-2 px-4 py-1.5 text-sm text-muted-foreground hover:underline"
+          >
+            <Download class="h-4 w-4" />
+            <span>Download paused</span>
+          </RouterLink>
+          <RouterLink
             v-else-if="cardStatus(config).download!.downloaded_on.length > 0"
             :to="{ name: RouteNames.Servers }"
             class="flex w-full items-center justify-center gap-2 px-4 py-1.5 text-sm text-muted-foreground hover:underline"
@@ -909,6 +917,15 @@
                   >
                     <Download class="h-3.5 w-3.5 animate-pulse" />
                     <span>Downloading</span>
+                  </RouterLink>
+                </template>
+                <template v-else-if="cardStatus(config).download?.paused_on?.length">
+                  <RouterLink
+                    :to="downloadsRouteFor(cardStatus(config).download!.paused_on)"
+                    class="inline-flex items-center gap-2 hover:underline"
+                  >
+                    <Download class="h-3.5 w-3.5" />
+                    <span>Download paused</span>
                   </RouterLink>
                 </template>
                 <template v-else-if="cardStatus(config).download?.downloaded_on.length">

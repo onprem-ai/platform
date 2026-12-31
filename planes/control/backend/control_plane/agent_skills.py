@@ -25,7 +25,7 @@ skill where an agent already is, because an agent reads a skill only when
 the place it stands tells it to:
 
 - ``task`` (required): the task in a few words, for the task map at the start of the
-  MCP endpoint's instructions ("deploy, scale or redeploy a model").
+  MCP endpoint's instructions ("deploy, download, scale or redeploy a model").
 - ``operations`` (optional): the operations the skill is the procedure for, as
   ``<area>.<operation>`` separated by spaces (``inference_services.deploy``). The MCP
   endpoint names the skill in their tools' descriptions, starts their

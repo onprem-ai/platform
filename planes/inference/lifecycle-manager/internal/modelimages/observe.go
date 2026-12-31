@@ -43,6 +43,7 @@ const (
 	TransferPhaseCancelRequested = "TRANSFER_PHASE_CANCEL_REQUESTED"
 	TransferPhaseCancelled       = "TRANSFER_PHASE_CANCELLED"
 	transferPhaseFailed          = "TRANSFER_PHASE_FAILED"
+	TransferPhasePaused          = "TRANSFER_PHASE_PAUSED"
 )
 
 // resourceKindModelImage is the resource kind this loop reports.
@@ -73,6 +74,10 @@ func transferPhaseForStage(stage string, layersExtracting bool) (string, error) 
 	}
 	return "", fmt.Errorf("unknown model image pull stage %q", stage)
 }
+
+// PausedMessage is the status line of an image download an operator
+// paused: the layers it finished stay, and it continues from them.
+const PausedMessage = "Paused; it keeps the layers it finished and continues when it is resumed"
 
 // PausedForMaintenanceMessage is the status line of a download the node's
 // maintenance holds: it waits, queued, and runs when maintenance ends.
@@ -190,6 +195,9 @@ func pullTransferObservation(pull *pullAttempt) (imageTransferObservation, error
 	}
 	if progress.Stage == stageQueued && pull.pausedForMaintenance {
 		message = PausedForMaintenanceMessage
+	}
+	if pull.pausedByOperator && !pull.settled() {
+		phase, message = TransferPhasePaused, PausedMessage
 	}
 	bytesPerSecond := uint64(0)
 	if phase == transferPhaseDownloading {

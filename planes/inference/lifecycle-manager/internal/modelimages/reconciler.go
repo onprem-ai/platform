@@ -129,6 +129,8 @@ type ImageSpecProto struct {
 	ImageReference string
 	ExpectedDigest string
 	Retention      string
+	// Paused: an operator paused the image's pull (ModelImageSpec.paused).
+	Paused bool
 }
 
 // ResourceError is the complete reason: Code stable, Message complete and
@@ -176,6 +178,61 @@ type pullAttempt struct {
 	// pausedForMaintenance: the node's maintenance stopped or holds this
 	// pull, which is queued again.
 	pausedForMaintenance bool
+	// pausedByOperator: an operator paused this pull (ModelImageSpec.paused).
+	// It waits, queued and holding no pull slot, until it is resumed; the
+	// progress of the stream it stopped stays shown meanwhile.
+	pausedByOperator bool
+	// operatorResumed is closed while the operator's pause lets the pull
+	// run; a pause replaces it with an open channel that the resume closes.
+	operatorResumed chan struct{}
+	// restartProgress: the next stream starts its progress afresh. An
+	// operator's pause keeps the stopped stream's progress for the
+	// observation; Docker reports the layers it kept as done again.
+	restartProgress bool
+}
+
+// newPullAttempt is one pull attempt for spec, created by revision, paused
+// when the spec is.
+func newPullAttempt(spec Spec, revision int64, cancel context.CancelFunc) *pullAttempt {
+	pull := &pullAttempt{
+		spec:                 spec,
+		desiredStateRevision: revision,
+		transferID:           uuid.NewString(),
+		cancel:               cancel,
+		done:                 make(chan struct{}),
+		tracker:              NewProgressTracker(),
+		updatedAt:            time.Now().UTC(),
+		operatorResumed:      closedChannel(),
+	}
+	if spec.Paused {
+		pull.pausedByOperator = true
+		pull.operatorResumed = make(chan struct{})
+	}
+	return pull
+}
+
+// setOperatorPause applies the operator's pause to a pull that has not
+// settled: a pause stops a running stream at once (the pull is queued
+// again, Docker keeping the layers it finished), a resume lets it run. A
+// settled pull has nothing to pause.
+func (r *Reconciler) setOperatorPause(pull *pullAttempt, paused bool) {
+	r.mu.Lock()
+	if pull.settled() || pull.pausedByOperator == paused {
+		r.mu.Unlock()
+		return
+	}
+	pull.pausedByOperator = paused
+	var interrupt context.CancelFunc
+	if paused {
+		pull.operatorResumed = make(chan struct{})
+		interrupt = pull.interrupt
+	} else {
+		close(pull.operatorResumed)
+	}
+	r.mu.Unlock()
+	if interrupt != nil {
+		interrupt()
+	}
 }
 
 // settled reports whether the attempt reached a terminal stage.
@@ -481,6 +538,7 @@ func (r *Reconciler) reconcileLocked(ctx context.Context, revision int64, specs 
 			continue
 		}
 		spec, err := SpecFromValues(protoSpec.ModelImageID, protoSpec.ImageReference, protoSpec.ExpectedDigest, protoSpec.Retention)
+		spec.Paused = protoSpec.Paused
 		if err != nil {
 			undeterminedIDs[protoSpec.ModelImageID] = true
 			specErrors[resourceID] = &ResourceError{
@@ -759,8 +817,9 @@ func (r *Reconciler) reconcileAddition(ctx context.Context, spec Spec, record St
 	if pull != nil {
 		if !pull.settled() {
 			// A pull that has not settled keeps running: the same revision
-			// never starts a second pull.
+			// never starts a second pull. The operator's pause is the spec's.
 			r.mu.Unlock()
+			r.setOperatorPause(pull, spec.Paused)
 			return r.track(ctx, asked, resolvedDigest, record, revision)
 		}
 		if pull.tracker.stage == stageFailed {
@@ -811,15 +870,7 @@ func (r *Reconciler) reconcileAddition(ctx context.Context, spec Spec, record St
 	// Phase 5 — start the background pull task: the task is created now,
 	// and the observation reports its live progress from this moment on.
 	pullContext, cancel := context.WithCancel(context.Background())
-	newPull := &pullAttempt{
-		spec:                 spec,
-		desiredStateRevision: revision,
-		transferID:           uuid.NewString(),
-		cancel:               cancel,
-		done:                 make(chan struct{}),
-		tracker:              NewProgressTracker(),
-		updatedAt:            time.Now().UTC(),
-	}
+	newPull := newPullAttempt(spec, revision, cancel)
 	r.mu.Lock()
 	r.pulls[modelImageID] = newPull
 	r.mu.Unlock()
@@ -875,7 +926,8 @@ func (r *Reconciler) reconcileUnresolvedAddition(ctx context.Context, spec Spec,
 			r.mu.Unlock()
 		case !settled:
 			// The tag's pull is running: the same revision never starts a
-			// second one.
+			// second one. The operator's pause is the spec's.
+			r.setOperatorPause(pull, spec.Paused)
 			return r.track(ctx, spec, "", record, revision)
 		case failed && revision <= taskRevision:
 			// A failed pull is retried only by a newer revision.
@@ -911,15 +963,7 @@ func (r *Reconciler) reconcileUnresolvedAddition(ctx context.Context, spec Spec,
 		return err
 	}
 	pullContext, cancel := context.WithCancel(context.Background())
-	newPull := &pullAttempt{
-		spec:                 spec,
-		desiredStateRevision: revision,
-		transferID:           uuid.NewString(),
-		cancel:               cancel,
-		done:                 make(chan struct{}),
-		tracker:              NewProgressTracker(),
-		updatedAt:            time.Now().UTC(),
-	}
+	newPull := newPullAttempt(spec, revision, cancel)
 	r.mu.Lock()
 	r.pulls[modelImageID] = newPull
 	r.mu.Unlock()
@@ -1009,16 +1053,21 @@ func (r *Reconciler) runPull(ctx context.Context, pull *pullAttempt) {
 	damagedTransferRetried := false
 	for {
 		r.mu.Lock()
-		resumed := r.resumed
+		resumed, operatorResumed := r.resumed, pull.operatorResumed
 		if r.paused {
 			// Created or requeued while the node is in maintenance: it says so.
 			pull.pausedForMaintenance = true
 		}
 		r.mu.Unlock()
-		select {
-		case <-resumed:
-		case <-ctx.Done():
-			return // cancelled before it began; the canceller dropped the record
+		// Both pauses hold it: the node's maintenance and the operator's.
+		// One that begins after these channels were read is caught by
+		// pullOnce, which stops before the stream starts.
+		for _, gate := range []chan struct{}{resumed, operatorResumed} {
+			select {
+			case <-gate:
+			case <-ctx.Done():
+				return // cancelled before it began; the canceller dropped the record
+			}
 		}
 		interrupted, streamErr := r.pullOnce(ctx, pull, pinned)
 		if ctx.Err() != nil {
@@ -1071,6 +1120,14 @@ func (r *Reconciler) pullOnce(ctx context.Context, pull *pullAttempt, pinned str
 		r.mu.Unlock()
 		return true, nil
 	}
+	if pull.pausedByOperator {
+		r.mu.Unlock()
+		return true, nil
+	}
+	if pull.restartProgress {
+		pull.tracker = NewProgressTracker()
+		pull.restartProgress = false
+	}
 	pull.interrupt = interrupt
 	pull.pausedForMaintenance = false
 	pull.begin(time.Now())
@@ -1088,7 +1145,13 @@ func (r *Reconciler) pullOnce(ctx context.Context, pull *pullAttempt, pinned str
 	r.mu.Lock()
 	pull.interrupt = nil
 	interrupted = streamContext.Err() != nil && ctx.Err() == nil
-	if interrupted {
+	if interrupted && pull.pausedByOperator && !r.paused {
+		// The operator's pause: back to queued, its progress kept for the
+		// observation until the next stream starts afresh.
+		pull.tracker.SetStage(stageQueued)
+		pull.restartProgress = true
+		pull.bytesPerSecond = 0
+	} else if interrupted {
 		// Back to queued with its progress cleared: Docker keeps the layers
 		// it finished, and the next stream reports them done again.
 		pull.tracker = NewProgressTracker()

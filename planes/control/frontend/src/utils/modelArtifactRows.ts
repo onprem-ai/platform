@@ -23,7 +23,7 @@ import {
 
 export type ModelArtifactKind = 'model_weight' | 'model_image' | 'benchmark_file_set'
 
-export type ModelArtifactAction = 'cancel' | 'retry' | 'dismiss' | 'remove'
+export type ModelArtifactAction = 'cancel' | 'retry' | 'dismiss' | 'remove' | 'pause' | 'resume'
 
 export interface ModelArtifactRow {
   /** Unique across kinds; used for pending-action bookkeeping. */

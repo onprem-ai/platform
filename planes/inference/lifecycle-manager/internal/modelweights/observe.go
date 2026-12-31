@@ -34,6 +34,7 @@ const (
 	transferPhaseCancelRequested = "TRANSFER_PHASE_CANCEL_REQUESTED"
 	TransferPhaseCancelled       = "TRANSFER_PHASE_CANCELLED"
 	TransferPhaseFailed          = "TRANSFER_PHASE_FAILED"
+	TransferPhasePaused          = "TRANSFER_PHASE_PAUSED"
 
 	resourceKindModelWeight = "RESOURCE_KIND_MODEL_WEIGHT"
 	storageKindModelWeights = "STORAGE_KIND_MODEL_WEIGHTS"
@@ -441,11 +442,11 @@ func (r *Reconciler) observeLocked() (Observation, []downloadFailureReport) {
 			resourceID = record.ModelWeightsCacheKey
 		}
 		transfer := transferObservation(job, resourceID, r.location.Root())
-		if r.downloadsPaused && job.State == "queued" {
+		if r.downloadsPaused && job.State == "queued" && !job.Paused {
 			// The node's maintenance holds it: it waits, and says so.
 			transfer.StatusMessage = PausedForMaintenanceMessage
 		}
-		if latest, ok := latestJobByDestination[relative]; ok && latest.ID == job.ID && scan.verifiedSnapshot[relative] {
+		if latest, ok := latestJobByDestination[relative]; ok && latest.ID == job.ID && scan.verifiedSnapshot[relative] && !pausedByOperator(job) {
 			describeUpdate(&transfer, job)
 		}
 		transfers = append(transfers, transfer)
@@ -747,6 +748,20 @@ func jobError(job Job, modelWeightsRoot string) *ResourceError {
 	}
 }
 
+// PausedMessage is the status line of a download an operator paused.
+const PausedMessage = "Paused; it keeps what it downloaded and continues when it is resumed"
+
+// pausedByOperator: an operator paused the job, and it has not finished. A
+// worker that still holds it stops within one chunk; it is reported paused
+// from the moment of the pause.
+func pausedByOperator(job Job) bool {
+	switch job.State {
+	case JobStateQueued, JobStateSnapshotting, jobStateDownloading, JobStateRetryWait, JobStateVerifying:
+		return job.Paused
+	}
+	return false
+}
+
 // PausedForMaintenanceMessage is the status line of a download the node's
 // maintenance holds: it waits, queued, and continues when maintenance ends.
 const PausedForMaintenanceMessage = "Paused for the inference node's maintenance; it continues when maintenance ends"
@@ -862,6 +877,10 @@ func transferObservation(job Job, resourceID, modelWeightsRoot string) TransferO
 	if job.State == jobStateDownloading && job.BytesPerSecond != nil {
 		bytesPerSecond = *job.BytesPerSecond
 	}
+	status := statusMessage(job)
+	if pausedByOperator(job) {
+		phases[0], status, bytesPerSecond = TransferPhasePaused, PausedMessage, 0
+	}
 	return TransferObservation{
 		TransferID:      job.ID,
 		ResourceID:      resourceID,
@@ -871,7 +890,7 @@ func transferObservation(job Job, resourceID, modelWeightsRoot string) TransferO
 		TotalBytes:      totalBytes,
 		ProgressPercent: progressPercent,
 		BytesPerSecond:  bytesPerSecond,
-		StatusMessage:   statusMessage(job),
+		StatusMessage:   status,
 		StartedAt:       parseQueueTimestamp(job.StartedAt),
 		UpdatedAt:       parseQueueTimestampOrNow(job.LastProgressAt),
 		NextRetryAt:     parseQueueTimestamp(job.NextRetryAt),

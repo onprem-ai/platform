@@ -72,6 +72,8 @@ type ObservedModelWeightDirectory struct {
 	DirectoryName string
 	Phase         string
 	Error         *ResourceErrorDetail
+	// Paused: an operator paused its download.
+	Paused bool
 }
 
 // ObservedModelImage is the model-images side of the readiness
@@ -81,6 +83,24 @@ type ObservedModelImage struct {
 	ResourceID string
 	Phase      string
 	Error      *ResourceErrorDetail
+	// Paused: an operator paused its download.
+	Paused bool
+}
+
+// PausedDependencyMessage is a dependency's reason while an operator paused its
+// download: the replica waits until someone resumes it.
+const PausedDependencyMessage = "download paused; resume it under Downloads to continue"
+
+// dependencyMessage is a dependency's reason in the wait line: its error, or
+// that its download is paused, or nothing.
+func dependencyMessage(err *ResourceErrorDetail, paused bool) string {
+	switch {
+	case err != nil:
+		return err.Message
+	case paused:
+		return PausedDependencyMessage
+	}
+	return ""
 }
 
 // ArtifactReadinessFromObservations is the sibling reconcilers' observe()
@@ -105,9 +125,8 @@ func ArtifactReadinessFromObservations(
 		}
 		key := directory.Provider + "/" + directory.DirectoryName
 		readiness.ModelWeightDirectories[key] = directory.Phase
-		readiness.ModelWeightMessages[key] = ""
+		readiness.ModelWeightMessages[key] = dependencyMessage(directory.Error, directory.Paused)
 		if directory.Error != nil {
-			readiness.ModelWeightMessages[key] = directory.Error.Message
 			if errorReportID := directory.Error.Context[errorReportIDContextKey]; errorReportID != "" {
 				readiness.ModelWeightErrorReportIDs[key] = errorReportID
 			}
@@ -115,9 +134,8 @@ func ArtifactReadinessFromObservations(
 	}
 	for _, image := range modelImages {
 		readiness.ModelImages[image.ResourceID] = image.Phase
-		readiness.ModelImageMessages[image.ResourceID] = ""
+		readiness.ModelImageMessages[image.ResourceID] = dependencyMessage(image.Error, image.Paused)
 		if image.Error != nil {
-			readiness.ModelImageMessages[image.ResourceID] = image.Error.Message
 			if errorReportID := image.Error.Context[errorReportIDContextKey]; errorReportID != "" {
 				readiness.ModelImageErrorReportIDs[image.ResourceID] = errorReportID
 			}

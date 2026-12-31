@@ -4,10 +4,28 @@ description: >-
   Deploy a model on GPUs, add or remove replicas of a running model, or redeploy it on
   its profile's newest version: choose the profile and the GPUs, check before
   deploying, deploy after the operator confirms, and follow the replicas until they
-  serve. Use when the operator asks to deploy, run, scale, move or redeploy a model.
+  serve. Download a model ahead of a deploy, and pause, resume or retry a download.
+  Use when the operator asks to deploy, run, scale, move, redeploy or download a model,
+  or wants one download to go before another.
 metadata:
-  task: deploy, scale or redeploy a model
-  operations: inference_services.deploy inference_services.set_replicas inference_services.redeploy inference_services.replicas_undeploy
+  task: deploy, download, scale or redeploy a model
+  operations: inference_services.deploy inference_services.set_replicas inference_services.redeploy inference_services.replicas_undeploy inference_nodes_model_artifacts.request_download inference_nodes_cached_file_sets.pause inference_nodes_cached_file_sets.resume inference_nodes_model_artifacts.model_images_pause inference_nodes_model_artifacts.model_images_resume
+  next.inference_nodes_model_artifacts.request_download: >-
+    Follow the downloads (inference_nodes_model_artifacts_read, operation
+    wait_for_change) until each is downloaded, paused or failed (skill deploy-model,
+    step 5).
+  next.inference_nodes_cached_file_sets.pause: >-
+    The node stops it and keeps what it has. It shows Pausing until the node stopped it,
+    then Paused. Resume it when the download that goes first is done.
+  next.inference_nodes_model_artifacts.model_images_pause: >-
+    The node stops the pull and keeps the finished layers. It shows Pausing until the
+    node stopped it, then Paused. Resume it when the download that goes first is done.
+  next.inference_nodes_cached_file_sets.resume: >-
+    Follow it (inference_nodes_model_artifacts_read, operation wait_for_change) until it
+    is downloaded.
+  next.inference_nodes_model_artifacts.model_images_resume: >-
+    Follow it (inference_nodes_model_artifacts_read, operation wait_for_change) until it
+    is downloaded.
   next.inference_services.deploy.dry_run: >-
     Show the operator the model, the inference nodes and GPUs, the replicas and every
     warning. Deploy only after the operator confirms.
@@ -106,3 +124,28 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
   operation `keys_list`). Without a key every client request is refused: offer to make
   one (`api_gateway_change`, operation `keys_create`), and make it only when the
   operator says so.
+
+## 5. Downloads
+
+How downloads work, and what a pause keeps: docs:guides/models-and-deployments/deploying-models.md
+("Pausing a download").
+
+- A deploy downloads what its replicas need. To download ahead of a deploy:
+  `inference_nodes_model_artifacts_change`, operation `request_download`, one profile on
+  one node.
+- Every model weight and image on a node, with state, bytes done and ids:
+  `inference_nodes_model_artifacts_read`, operation `overview`. Follow them with
+  `inference_nodes_model_artifacts_read`, operation `wait_for_change`. A paused download
+  counts as finished there: it moves only when resumed.
+- A node downloads a few at a time. To make one go first, pause the others:
+  `inference_nodes_cached_file_sets_change`, operation `pause` (model weights, benchmark
+  files); `inference_nodes_model_artifacts_change`, operation `model_images_pause`
+  (images). Resume each when the first one is done:
+  `inference_nodes_cached_file_sets_change`, operation `resume`;
+  `inference_nodes_model_artifacts_change`, operation `model_images_resume`.
+- A replica that needs a paused download waits and says so; it never fails for the
+  pause. Tell the operator which replicas wait.
+- A pause of a finished download is refused, and so is a retry of a paused one: resume it.
+- A failed download: read its error and error report, fix the cause, then retry:
+  `inference_nodes_cached_file_sets_change`, operation `retry`;
+  `inference_nodes_model_artifacts_change`, operation `model_images_retry`.

@@ -182,6 +182,7 @@ describe('InferenceNodeTargetDialog, a disabled row says why', () => {
         model_catalog_id: 'onprem-ai',
         deploy_profile_path: config.deploy_profile_path,
         downloading_on: [],
+        paused_on: [],
         downloaded_on: [],
         failed_on: [{ inference_node_id: 'node-1', display_name: 'gpu-host-01', message: 'disk full' }],
       }],

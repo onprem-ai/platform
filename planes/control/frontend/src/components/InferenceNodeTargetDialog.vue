@@ -149,6 +149,10 @@
               <Download class="h-3.5 w-3.5 animate-pulse" />
               <span>Downloading</span>
             </template>
+            <template v-else-if="row.modelArtifactState === 'paused'">
+              <Download class="h-3.5 w-3.5" />
+              <span>Download paused</span>
+            </template>
             <template v-else-if="row.modelArtifactState === 'failed'">
               <AlertTriangle class="h-3.5 w-3.5 text-destructive" />
               <span class="text-destructive">Download failed</span>
@@ -237,7 +241,7 @@ import {
 
 /** Where this dialog's deploy profile stands on one inference node, from the
  * control plane's verdict; null when nothing of it is there. */
-type DeployProfileModelArtifactStateOnNode = 'downloaded' | 'downloading' | 'failed' | null
+type DeployProfileModelArtifactStateOnNode = 'downloaded' | 'downloading' | 'paused' | 'failed' | null
 
 const props = defineProps<{
   open: boolean
@@ -276,6 +280,9 @@ function downloadDisabledReasons(
   if (modelArtifactState === 'downloading') {
     return [`${props.config?.display.name ?? 'This model'} is already being downloaded on ${displayName}`]
   }
+  if (modelArtifactState === 'paused') {
+    return [`The download of ${props.config?.display.name ?? 'this model'} is paused on ${displayName}; resume it on the Downloads page`]
+  }
   if (modelArtifactState === 'failed') {
     return [`The download of ${props.config?.display.name ?? 'this model'} failed on ${displayName}; retry or dismiss it on the Downloads page`]
   }
@@ -310,6 +317,7 @@ function stateOnNode(
   const onNode = (nodes: { inference_node_id: string }[]) =>
     nodes.some((node) => node.inference_node_id === inferenceNodeId)
   if (onNode(status.failed_on)) return 'failed'
+  if (onNode(status.paused_on ?? [])) return 'paused'
   if (onNode(status.downloading_on)) return 'downloading'
   if (onNode(status.downloaded_on)) return 'downloaded'
   return null

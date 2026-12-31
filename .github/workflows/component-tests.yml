@@ -882,3 +882,43 @@ jobs:
         with:
           badges: |
             [{"name": "python-vulnerabilities", "label": "Python vulnerabilities", "message": "0 known", "color": "green"}]
+
+  # The one check main's ruleset requires before a merge. The jobs above run
+  # only for the areas a change touches, and a skipped matrix job reports no name
+  # a ruleset could wait for; this one always reports. It is green when every job
+  # it needs passed or was skipped. A new job is added to its list, except one
+  # that never runs for a pull request.
+  component-tests-passed:
+    name: Component tests passed
+    needs:
+      - changes
+      - python-dependencies
+      - control-plane-backend-checks
+      - control-plane-backend
+      - control-plane-backend-coverage
+      - api-gateway
+      - control-plane-update-sidecar
+      - control-plane-frontend
+      - inference-node-lifecycle-manager
+      - inference-node-coverage
+      - inference-node-quality
+      - inference-node-transport
+      - control-plane-cli
+      - container-admission-control
+      - directory-preparation
+      - deploy-profile-spec
+      - release-script
+      - cross-component-integration
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Name every job that did not pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          not_passed="$(jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key): \(.value.result)"' <<<"$RESULTS")"
+          if [[ -n "$not_passed" ]]; then
+            echo "::error::These jobs did not pass: ${not_passed//$'\n'/, }"
+            exit 1
+          fi

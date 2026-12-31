@@ -168,6 +168,7 @@ func recordNodeDockerOperations(t *testing.T) []string {
 		"Ping":          func() error { return client.Ping(ctx) },
 		"DaemonVersion": func() error { _, err := client.DaemonVersion(ctx); return err },
 		"DaemonFacts":   func() error { _, err := client.DaemonFacts(ctx); return err },
+		"DiskUsage":     func() error { _, err := client.DiskUsage(ctx); return err },
 		"PullImage": func() error {
 			_, err := client.PullImage(ctx, image)
 			return err

@@ -132,6 +132,9 @@ class StorageInventoryEntry(BaseModel):
     available_bytes: int
     writable: bool
     error: ErrorDetailView | None
+    #: The filesystem's device, as the node's filesystems name it; None when the node did
+    #: not trace it (a release before it, or a failed trace).
+    device: str | None = None
 
 
 class ModelWeightStatus(BaseModel):

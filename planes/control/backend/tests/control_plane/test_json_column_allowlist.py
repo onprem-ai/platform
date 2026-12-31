@@ -100,6 +100,10 @@ JSON_COLUMN_ALLOWLIST: dict[tuple[str, str], tuple[JsonColumnClass, str]] = {
         "error context",
         "why the node could not acquire the weights",
     ),
+    ("observed_inference_node_disk_use", "error"): (
+        "error context",
+        "why the node could not measure what the type holds",
+    ),
     ("observed_inference_service_replica_events", "error"): (
         "error context",
         "the failure the event records",

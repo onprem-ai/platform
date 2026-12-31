@@ -68,6 +68,9 @@ TABLE_PURPOSES: dict[str, str] = {
         "a cached file set a node reports it holds"
     ),
     "observed_inference_node_model_images": "a model image a node reports it holds",
+    "observed_inference_node_disk_use": (
+        "what one type of stored thing holds on a node's disk, as the node measured it"
+    ),
     "observed_inference_node_maintenance": "the maintenance a node last reported",
     # Inference services
     "desired_inference_services": "a deployed inference service",

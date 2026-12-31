@@ -494,6 +494,8 @@ var inferenceNodeAllowlist = routeList{
 	{http.MethodGet, "/_ping"},
 	{http.MethodGet, "/version"},
 	{http.MethodGet, "/info"},
+	// What the engine's stores hold on disk; a read, computed by the engine.
+	{http.MethodGet, "/system/df"},
 	{http.MethodGet, "/events"},
 	{http.MethodGet, "/containers/json"},
 	{http.MethodPost, "/containers/create"},

@@ -478,6 +478,8 @@ export interface StorageInventoryEntry {
   available_bytes: number
   writable: boolean
   error: ErrorDetailView | null
+  /** The filesystem's device; null when the node did not trace it. */
+  device?: string | null
 }
 
 /** The download providers a model weight can come from (contract enum). */

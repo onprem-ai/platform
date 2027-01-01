@@ -154,5 +154,6 @@ How downloads work, and what a pause keeps: docs:guides/models-and-deployments/d
   least recently used first) as a dry run first: show the operator the list, prune
   only once they agree. A pruned item is downloaded again when a deploy needs it.
   Untracked cached fileset directories (files copied in by hand, kept from an earlier
-  installation) stay unless asked for; nothing downloads them again. When they are
-  large, ask the operator whether they may go, and prune them only on their word.
+  installation) are never pruned; nothing downloads them again. When they are large,
+  ask the operator whether they may go, and remove each one only on their word:
+  `inference_nodes_cached_file_sets_change`, operation `remove`.

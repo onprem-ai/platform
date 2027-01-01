@@ -87,18 +87,6 @@ RemoveUntracked = Callable[[uuid.UUID, str, str], Awaitable[pb.ErrorDetail | Non
 _LOST_AND_FOUND = "lost+found"
 
 
-class UntrackedCachedFilesetDirectory(BaseModel):
-    """One directory the node does not track, named for removal."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    inference_node_id: uuid.UUID
-    provider: str | None = Field(
-        default=None, max_length=64, description="Null for a directory outside a provider's."
-    )
-    directory_name: str = Field(min_length=1, max_length=255)
-
-
 class DiskUsagePruneRequest(BaseModel):
     """The machine to prune and how much to free."""
 
@@ -127,15 +115,6 @@ class DiskUsagePruneRequest(BaseModel):
     dry_run: bool = Field(
         default=False,
         description="true: remove nothing, answer what a real call would remove.",
-    )
-    untracked_cached_fileset_directories: list[UntrackedCachedFilesetDirectory] = Field(
-        default_factory=list,
-        max_length=1000,
-        description=(
-            "Directories the node does not track to remove first, largest first, each as "
-            "kept_untracked_cached_fileset_directories names it. Nothing downloads them "
-            "again: name only those the operator agreed to. Unnamed ones stay."
-        ),
     )
 
     @model_validator(mode="after")
@@ -230,8 +209,10 @@ class DiskUsagePruneResponse(BaseModel):
     )
     kept_untracked_cached_fileset_directories: list[KeptUntrackedCachedFilesetDirectory] = Field(
         description=(
-            "Directories the node does not track that untracked_cached_fileset_directories "
-            "did not name; left in place, largest first."
+            "Directories the node does not track; prune leaves them in place, largest first. "
+            "Nothing downloads them again. Remove one the operator agreed to with "
+            "inference_nodes_cached_file_sets_change, operation remove, directory_name as "
+            "untracked_directory_name."
         )
     )
     desired_state_revisions: dict[str, int] = Field(
@@ -666,7 +647,7 @@ async def prune_machine(
     trigger: AuditTrigger,
     now: datetime,
     remove_untracked: RemoveUntracked | None,
-    untracked_cached_fileset_directories: Sequence[UntrackedCachedFilesetDirectory] | Literal["all"],
+    remove_untracked_cached_fileset_directories: bool,
 ) -> _Pruned:
     """Choose what to prune and, without dry_run, remove it: each untracked directory by
     its node during the call, the cached filesets and model images by taking them out of
@@ -713,19 +694,11 @@ async def prune_machine(
 
     # Untracked directories first when asked for, each deleted by its node during the
     # call: outside the lock below, which a deploy waits on.
-    named = (
-        None
-        if untracked_cached_fileset_directories == "all"
-        else {
-            (each.inference_node_id, each.provider or None, each.directory_name)
-            for each in untracked_cached_fileset_directories
-        }
-    )
     untracked_chosen: list[_Candidate] = []
     kept_untracked: list[KeptUntrackedCachedFilesetDirectory] = []
     for candidate in await _untracked_candidates(database_session, nodes):
         item = candidate.item
-        if named is None or (item.inference_node_id, item.provider, item.directory_name) in named:
+        if remove_untracked_cached_fileset_directories:
             untracked_chosen.append(candidate)
         else:
             kept_untracked.append(
@@ -858,11 +831,10 @@ async def prune_disk_usage(
     inference_nodes_model_artifacts_read, operation overview, names them.
 
     Directories in the cached fileset directory the node does not track (copied in by
-    hand, kept from an earlier installation) stay and are listed in
+    hand, kept from an earlier installation) stay, listed in
     kept_untracked_cached_fileset_directories. Nothing downloads them again: when they are
-    large, ask the operator, and name in untracked_cached_fileset_directories only those
-    they agreed to; those go first, largest first, deleted by the node during the call.
-    An item with error_message stayed.
+    large, ask the operator; remove one they agreed to with
+    inference_nodes_cached_file_sets_change, operation remove.
 
     Cached filesets and model images leave the inference node's desired state; the node
     deletes their files once it applies the revision answered (desired_state_revisions),
@@ -878,7 +850,8 @@ async def prune_disk_usage(
         free_bytes=prune_request.free_bytes,
         until_used_percent=prune_request.until_used_percent,
         dry_run=prune_request.dry_run,
-        untracked_cached_fileset_directories=prune_request.untracked_cached_fileset_directories,
+        # prune removes no untracked directory; the automatic cleanup may.
+        remove_untracked_cached_fileset_directories=False,
         actor=UserActor.of(user),
         trigger=AuditTrigger(
             kind="api",
@@ -889,11 +862,7 @@ async def prune_disk_usage(
             },
         ),
         now=datetime.now(UTC),
-        remove_untracked=getattr(
-            getattr(request.app.state, "inference_management_service", None),
-            "remove_untracked_cached_fileset_directory",
-            None,
-        ),
+        remove_untracked=None,
     )
     if not pruned.audited:
         return pruned.response
@@ -1009,8 +978,8 @@ class AutomaticDiskCleanup:
                 nodes=[node],
                 free_bytes=None,
                 until_used_percent=settings.automatic_disk_cleanup_until_used_percent,
-                untracked_cached_fileset_directories=(
-                    "all" if settings.automatic_disk_cleanup_untracked_cached_fileset_directories else []
+                remove_untracked_cached_fileset_directories=(
+                    settings.automatic_disk_cleanup_untracked_cached_fileset_directories
                 ),
                 dry_run=False,
                 actor=SystemActor(),

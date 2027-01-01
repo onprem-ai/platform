@@ -733,8 +733,9 @@ async def get_disk_usage(
 
     The cached filesets and model images by name, and the deployments using each:
     inference_nodes_model_artifacts_read, operation overview. Untracked cached fileset
-    directories by name: disk_usage_change, operation prune, with dry_run; ask the operator
-    before removing large ones, nothing downloads them again. Other images, volumes and
+    directories by name: disk_usage_change, operation prune, with dry_run. Nothing downloads
+    them again: ask the operator before removing large ones; remove one with
+    inference_nodes_cached_file_sets_change, operation remove. Other images, volumes and
     build cache are answered as totals only.
     """
     given = [value for value in (machine_id, inference_node_id, control_plane_node_id) if value]

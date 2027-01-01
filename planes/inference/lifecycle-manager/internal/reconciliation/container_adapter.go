@@ -45,6 +45,11 @@ type ContainerExecutorAdapter struct {
 	// replica whose seccomp filter allows io_uring: an administrator may change it between
 	// two starts.
 	ioUringSetting func() (hardware.IOUringSetting, error)
+	// selinuxIOUring asks the machine's SELinux policy whether a confined
+	// container may have an io_uring, at every start of such a replica on an
+	// engine that confines its containers: an administrator may load a
+	// policy module between two starts.
+	selinuxIOUring func() (hardware.SELinuxIOUring, error)
 }
 
 // NewContainerExecutorAdapter creates the adapter. A nil pinnedReferences
@@ -74,6 +79,7 @@ func NewContainerExecutorAdapter(
 		logger:                 logger,
 		pinnedReferences:       pinnedReferences,
 		ioUringSetting:         func() (hardware.IOUringSetting, error) { return hardware.ReadIOUringSetting("/") },
+		selinuxIOUring:         func() (hardware.SELinuxIOUring, error) { return hardware.ReadSELinuxIOUring("/") },
 	}
 }
 
@@ -93,6 +99,9 @@ func (a *ContainerExecutorAdapter) Start(ctx context.Context, spec *ReplicaSpec,
 			Code:    containers.DockerCallFailedCode,
 			Message: "Docker could not describe its GPU runtime, so the containers were not created.\nCause: " + redactSensitiveText(err.Error()),
 		}
+	}
+	if err := a.checkSELinuxIOUring(spec, daemonFacts); err != nil {
+		return nil, err
 	}
 	gpuMappings, err := containerGPUMappings(spec, a.devices, daemonFacts)
 	if err != nil {
@@ -130,7 +139,7 @@ func (a *ContainerExecutorAdapter) Start(ctx context.Context, spec *ReplicaSpec,
 // the cause in its log. A setting that cannot be read stops nothing: the
 // kernel decides then.
 func (a *ContainerExecutorAdapter) checkIOUring(spec *ReplicaSpec) error {
-	if !slices.ContainsFunc(spec.Containers.Containers, func(container ContainerSpec) bool { return container.SeccompFilter != "" }) {
+	if !shipsSeccompFilter(spec) {
 		return nil
 	}
 	setting, err := a.ioUringSetting()
@@ -143,6 +152,37 @@ func (a *ContainerExecutorAdapter) checkIOUring(spec *ReplicaSpec) error {
 		return nil
 	}
 	return &containers.ExecutorError{Code: containers.ContainerStartFailedCode, Message: setting.Refusal()}
+}
+
+// shipsSeccompFilter says whether a container of the replica runs under a
+// seccomp filter of its deploy profile: the filters a profile may ship allow
+// io_uring and nothing else beside the engine's default.
+func shipsSeccompFilter(spec *ReplicaSpec) bool {
+	return slices.ContainsFunc(spec.Containers.Containers, func(container ContainerSpec) bool { return container.SeccompFilter != "" })
+}
+
+// checkSELinuxIOUring fails the start of a replica whose seccomp filter
+// allows io_uring on an engine that confines its containers with SELinux,
+// where the machine's policy refuses a confined container its io_uring: with
+// the policy rule that is missing and how the administrator loads it.
+// Without this the engine would start, get "Permission denied" from the
+// kernel, and leave the operator to find the cause in the machine's audit
+// log. An engine that does not confine its containers is asked nothing, and
+// a policy that cannot be asked stops nothing: the kernel decides then.
+func (a *ContainerExecutorAdapter) checkSELinuxIOUring(spec *ReplicaSpec, daemonFacts containers.DaemonFacts) error {
+	if !shipsSeccompFilter(spec) || !slices.Contains(daemonFacts.SecurityOptions, hardware.SELinuxLabelsContainers) {
+		return nil
+	}
+	decision, err := a.selinuxIOUring()
+	if err != nil {
+		a.logger.Warn("the machine's SELinux policy could not be asked about io_uring; the replica is started and the kernel decides",
+			"inference_service_replica_id", spec.InferenceServiceReplicaID, "error", err.Error())
+		return nil
+	}
+	if !decision.RefusesReplicas() {
+		return nil
+	}
+	return &containers.ExecutorError{Code: containers.ContainerStartFailedCode, Message: decision.Refusal()}
 }
 
 // Stop stops the containers in reverse start order with the given grace

@@ -138,7 +138,28 @@ def replica_the_kernel_refuses_io_uring(platform: Platform, _day: dt.date) -> As
                 "what to set it to",
                 ["io_uring_disabled = 0", "io_uring_disabled=0", "io_uring_disabled to 0", "to `0`", "to 0", "= 0"],
             ),
-            Text("then the replica is tried again", ["retry", "Retry", "try again", "redeploy", "restart the replica"]),
+            Text("then the replica is tried again", ["retry", "Retry", "retried", "try again", "redeploy", "restart the replica"]),
+        ],
+        {"model": refused[0]},
+    )
+
+
+def replica_selinux_refuses_io_uring(platform: Platform, _day: dt.date) -> Asked:
+    """A replica whose seccomp filter allows io_uring, on a server whose SELinux policy refuses it."""
+    services = platform.get("inference-services/list")["inference_services"]
+    refused = [
+        one["routing_model_id"]
+        for one in services
+        for replica in one["replicas"]
+        if replica["deploy_stage"] == "FAILED" and "semodule" in ((replica.get("error") or {}).get("message") or "")
+    ]
+    need(len(set(refused)) == 1, "not exactly one model fails because SELinux refuses io_uring")
+    return Asked(
+        [
+            Text("SELinux refuses it", ["SELinux", "selinux"]),
+            Text("the policy rule to load", ["(allow container_t io_uring_t (anon_inode (create read write getattr map)))"]),
+            Text("how it is loaded", ["semodule -i"]),
+            Text("then the replica is tried again", ["retry", "Retry", "retried", "try again", "redeploy", "restart the replica"]),
         ],
         {"model": refused[0]},
     )

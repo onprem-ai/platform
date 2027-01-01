@@ -6,6 +6,14 @@ description: The gateway surface: /v1 endpoints with one path per schema, passth
 
 Every deployed model is served through the API gateway. You call the gateway, not the engines. The examples in these API pages use the placeholder base URL `https://<platform-address>` and a placeholder key. The API gateway answers over HTTPS, by default on port 443, with a certificate from the control plane's root CA (see [Trusting the control plane in your browser](../certificates-and-network/browser-certificate-trust.md)). For clients that cannot use HTTPS, an administrator can also allow plain HTTP, which is not encrypted (see **Plain HTTP for API clients that cannot use HTTPS** in [Changing addresses and ports](../certificates-and-network/changing-addresses-and-ports.md)). Your platform's real endpoint, your API gateway keys, and per-model curl examples are shown on the **APIs** page (`/apis`) in this app. For interactive use, the **Playground** page (`/playground`) sends real requests through this same gateway.
 
+## Generate traffic in Playground
+
+Choose a deployed chat model, gateway endpoint and key in **Playground → Load generator**. Choose the total number of requests and how many to run in parallel. Each request draws its prefill (prompt) and decode (answer) lengths independently. **Uniform** gives each integer in the range the same chance. **Log-uniform** gives equal weight to each doubling of length. Set both bounds to the same number for a fixed target.
+
+**Start load** first sends two short calibration requests to estimate how many prompt tokens the model uses. Those are real requests in addition to the total. The generator sends streaming chat completions and replaces each finished request until it reaches the total. **Request full decode length** asks the engine to ignore its end token. Turn it off if the engine rejects `ignore_eos` or should finish naturally. **Stop** cancels outstanding requests. **Recent requests** keeps the last eight successful results for this run in browser memory and compares the targets with the token counts the engine reported.
+
+**Open Traffic** shows the gateway's live window in another tab. Choose a service or a replica under **All deployments** to see its gauges and median lines. Other traffic stays visible at lower contrast. Clear the selection with **All deployments**.
+
 ## Endpoints
 
 | Method | Path | What it does |

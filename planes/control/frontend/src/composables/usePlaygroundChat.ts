@@ -63,6 +63,7 @@ interface ChatCompletionUsage {
 }
 
 interface ChatCompletionChunk {
+  error?: unknown
   choices?: {
     delta?: { content?: string | null; reasoning?: string | null }
     finish_reason?: string | null
@@ -78,7 +79,6 @@ interface CompleteChatCompletion {
 }
 
 interface ChatStreamResult {
-  content: string
   usage: ChatCompletionUsage | null
 }
 
@@ -95,6 +95,8 @@ type PlaygroundStreamDelta =
 
 interface PlaygroundChatRequestBody {
   api_key_name?: string
+  ignore_eos?: boolean
+  stream_options?: { include_usage: true }
   model: string
   messages: PlaygroundApiMessage[]
   max_tokens?: number
@@ -247,7 +249,7 @@ function buildSingleShotMessages(
  * character. Reasoning models separate their channels with leading blank lines,
  * and the pane shows the answer and the thinking, not the seams.
  */
-async function* streamPlaygroundChatCompletion(
+export async function* streamPlaygroundChatCompletion(
   options: PlaygroundSendOptions,
   body: PlaygroundChatRequestBody,
   signal: AbortSignal,
@@ -275,7 +277,6 @@ async function* streamPlaygroundChatCompletion(
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let lineBuffer = ''
-  let fullContent = ''
   let usage: ChatCompletionUsage | null = null
   // Whitespace-only output before a channel's first real character is held back
   // (the seam between channels), so each channel starts at its first line.
@@ -300,11 +301,11 @@ async function* streamPlaygroundChatCompletion(
     lineBuffer = lines.pop() ?? ''
     for (const line of lines) {
       const trimmedLine = line.trim()
-      if (!trimmedLine.startsWith('data: ')) continue
+      if (!trimmedLine.startsWith('data:')) continue
       // A `data:` line is a stream event even when it is [DONE] or something the
       // JSON parse below refuses: it proves the response is an SSE stream.
       sawStreamEvent = true
-      const dataText = trimmedLine.slice(6)
+      const dataText = trimmedLine.slice(5).trimStart()
       if (dataText === '[DONE]') continue
 
       let chunk: ChatCompletionChunk
@@ -314,6 +315,9 @@ async function* streamPlaygroundChatCompletion(
         continue // Tolerate malformed keep-alive/comment lines.
       }
 
+      if (chunk.error || chunk.choices?.[0]?.finish_reason === 'error') {
+        throw new Error(`Chat stream failed: ${JSON.stringify(chunk.error ?? chunk.choices?.[0])}`)
+      }
       if (chunk.usage) usage = chunk.usage
       const delta = chunk.choices?.[0]?.delta
       if (delta?.reasoning) {
@@ -323,7 +327,6 @@ async function* streamPlaygroundChatCompletion(
       if (delta?.content) {
         const text = applySeamRule(delta.content, contentStarted)
         if (text !== null) {
-          fullContent += text
           yield { kind: 'content', text }
         }
       }
@@ -352,13 +355,12 @@ async function* streamPlaygroundChatCompletion(
     if (message?.content) {
       const stripped = message.content.replace(/^\s+/, '')
       if (stripped !== '') {
-        fullContent = stripped
         yield { kind: 'content', text: stripped }
       }
     }
   }
 
-  return { content: fullContent, usage }
+  return { usage }
 }
 
 /** A body as one complete completion, or null when it is not one. */

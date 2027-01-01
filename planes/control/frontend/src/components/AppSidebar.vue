@@ -189,8 +189,8 @@ const groups: { label: string; items: NavigationItem[] }[] = [
       { title: 'Models', routeName: RouteNames.Models, icon: Box },
       { title: 'Deployments', routeName: RouteNames.Deployments, icon: Rocket },
       { title: 'API Access', routeName: RouteNames.Apis, icon: Network },
-      { title: 'Playground', routeName: RouteNames.Playground, icon: FlaskConical },
       { title: 'Servers', routeName: RouteNames.Servers, icon: Server },
+      { title: 'Playground', routeName: RouteNames.Playground, icon: FlaskConical },
     ],
   },
   {

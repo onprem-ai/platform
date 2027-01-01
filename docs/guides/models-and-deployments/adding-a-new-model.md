@@ -76,6 +76,25 @@ What this means for a profile:
 - **A pinned version or a checksum does not make a download at start acceptable.** It proves which file arrived, not that it arrives: one dropped connection, a firewall or a deleted repository stops the model, also at a restart months later.
 - **When the files need an image and it cannot be built or pushed, stop and tell the operator what is missing** (a registry token, a machine to build on). Do not move the install into the start command, not as an interim step and not in an experimental profile. A profile that downloads at start is not published.
 
+## An engine that needs io_uring or locked memory
+
+A replica's container runs under the container engine's default permissions. They refuse the io_uring system calls and limit how much memory a container may lock, so an engine that reads its tables from disk with io_uring stops at its start. Two fields of the service in `compose.yaml` give its container both; they are Compose's own keys, so the profile also runs as written under plain Docker Compose:
+
+```yaml
+    security_opt:
+      - seccomp=./container-files/seccomp-io-uring.json
+    ulimits:
+      memlock: -1
+```
+
+- **The filter file is a published one, copied unchanged** into the profile's `container-files/`, under any name: [the published seccomp filters](https://github.com/onprem-ai/deployment-catalog/tree/main/spec/seccomp). It is the container engine's default filter with the three io_uring calls allowed beside it. The platform compares the file byte for byte: a changed copy, any other filter and every other `security_opt` value (`seccomp=unconfined`, an apparmor or label option, a second entry) are refused, at the profile check, at the deploy, and again by the inference node.
+- **Never type the file.** It has about 18,000 characters, and one changed character is refused. Start from a profile that has it: the copy of a profile's directory carries the file as it is (`model_catalog_change`, operation `catalogs_files_duplicate_deploy_profile`). Without such a profile, fetch the file from the address above and commit it unchanged.
+- **`memlock: -1` sets no limit on locked memory**; a number of bytes sets one. No other `ulimits` entry is accepted.
+- **The server must allow io_uring**: `kernel.io_uring_disabled` must be 0 there. Where it is not, the replica fails at its start, and its error names the setting and the fix ([Inference node installation](../installation/inference-node-installation.md), "What is on the machine").
+- **The profile check names each field** in a hint of the rule `compose.container-permissions`, so whoever deploys the profile sees what its container gets. A hint changes nothing; a filter file the platform does not admit is an error there.
+- **The inference node needs software that knows the two fields.** A deploy to an older one is refused with the next step: update the inference node's software, then deploy again.
+- **On Podman the inference node needs Podman 6.2.1 or newer** for such a profile; on older Podman the replica fails when its container is created (https://github.com/onprem-ai/platform/issues/315).
+
 ## The first start
 
 1. See what the deploy would run: deploy the profile from the draft with `dry_run` set to `true` (`inference_services_change`, operation `deploy`). Nothing is deployed, booked or downloaded. A profile that is in no catalog yet can be sent with the deploy instead ([Deploying models](./deploying-models.md), "Deploy a profile that is in no catalog").

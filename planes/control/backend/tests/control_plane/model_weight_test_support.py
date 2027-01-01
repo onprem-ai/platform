@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from control_plane.deployment_plans import (
     BASE_DEPLOYMENT_PLAN_FORMAT_VERSION,
     DEPLOYMENT_PLAN_FORMAT_VERSION,
+    ENV_FILES_DEPLOYMENT_PLAN_FORMAT_VERSION,
 )
 from control_plane.hardware_inventory import (
     ComputeDevice,
@@ -120,6 +121,7 @@ async def add_connected_inference_node(
     administrative_state: str = "active",
     deployment_plan_format_versions: tuple[int, ...] = (
         BASE_DEPLOYMENT_PLAN_FORMAT_VERSION,
+        ENV_FILES_DEPLOYMENT_PLAN_FORMAT_VERSION,
         DEPLOYMENT_PLAN_FORMAT_VERSION,
     ),
 ) -> uuid.UUID:

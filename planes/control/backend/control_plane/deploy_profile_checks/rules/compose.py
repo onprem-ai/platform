@@ -15,10 +15,13 @@ import yaml
 from control_plane.ai_deploy_compose import (
     CONTAINER_FILES_DIRECTORY,
     CONTAINER_FILES_MOUNT_SOURCE,
+    SECCOMP_FILTERS_URL,
+    UNLIMITED_ULIMIT,
     deployment_plan_fields_in_profile,
     gpu_device_count_mismatches,
     ignored_compose_fields,
-    mounts_container_files,
+    seccomp_filter_problems,
+    uses_container_files,
     service_problems,
 )
 from control_plane.ai_deploy_profiles import (
@@ -346,14 +349,15 @@ def weights_roles_declared(profile: ProfileFiles, _context: DeployContext) -> li
     "Every file under container-files/ is small enough to send to the inference node",
 )
 def container_files_fit(profile: ProfileFiles, _context: DeployContext) -> list[Problem]:
-    """When the compose file mounts ``./container-files``, every file under the
+    """When the compose file mounts ``./container-files`` or names a seccomp filter
+    file in it, every file under the
     profile's ``container-files/`` is sent to the inference node, so each one, and all
     of them together, stay within what the control plane sends."""
     _needs_compose(profile)
-    if not mounts_container_files(profile.compose_profile):  # type: ignore[arg-type]
+    if not uses_container_files(profile.compose_profile):  # type: ignore[arg-type]
         raise RuleNotApplicable(
-            f"the compose file does not mount {CONTAINER_FILES_MOUNT_SOURCE}, so no "
-            "container files are sent"
+            f"the compose file neither mounts {CONTAINER_FILES_MOUNT_SOURCE} nor names a "
+            "seccomp filter file in it, so no container files are sent"
         )
     prefix = f"{CONTAINER_FILES_DIRECTORY}/"
     problems: list[Problem] = []
@@ -422,6 +426,73 @@ def ignored_fields(profile: ProfileFiles, _context: DeployContext) -> list[Probl
         )
         for field in ignored_compose_fields(profile.compose_document)
     ]
+
+
+@rule(
+    "compose.container-permissions",
+    "No service asks for more than a replica container normally has",
+)
+def container_permissions(profile: ProfileFiles, _context: DeployContext) -> list[Problem]:
+    """A profile may run a container under a seccomp filter that allows the io_uring
+    system calls, and set a locked-memory limit. Both are granted as asked; each is
+    named here, so whoever deploys the profile sees that its container gets more than a
+    replica container normally has, and what the inference node's machine must allow
+    for it. A filter file an inference node would refuse is an error: the deploy is
+    refused for it too."""
+    compose = profile.compose_profile
+    if compose is None:
+        raise RuleNotApplicable("the compose file did not parse")
+    problems: list[Problem] = [
+        _problem(
+            profile,
+            "compose.container-permissions",
+            message,
+            line_pattern=r"^\s*security_opt:",
+            next_step=(
+                "ship the filter file under container-files/ as it is published: "
+                f"{SECCOMP_FILTERS_URL}"
+            ),
+        )
+        for message in seccomp_filter_problems(compose, profile.files)
+    ]
+    refused = bool(problems)
+    for service_name, service in compose.services.items():
+        if service.security_opt is not None and not refused:
+            problems.append(
+                _problem(
+                    profile,
+                    "compose.container-permissions",
+                    f"service {service_name!r} runs under its own seccomp filter "
+                    "(`security_opt`): its container may make the io_uring system calls, "
+                    "which container engines refuse by default because kernel defects in "
+                    "io_uring have been used to leave a container",
+                    severity=Severity.HINT,
+                    line_pattern=r"^\s*security_opt:",
+                    next_step=(
+                        "nothing to change if the engine needs io_uring; the inference "
+                        "node's machine must allow it (kernel.io_uring_disabled = 0), and "
+                        "the node says so at the start of the replica when it does not"
+                    ),
+                )
+            )
+        if service.ulimits is not None:
+            limit = service.ulimits.memlock
+            amount = "any amount of memory" if limit == UNLIMITED_ULIMIT else f"{limit} bytes of memory"
+            problems.append(
+                _problem(
+                    profile,
+                    "compose.container-permissions",
+                    f"service {service_name!r} sets a locked-memory limit (`ulimits.memlock`): "
+                    f"its container may lock {amount}, which the machine then cannot swap out",
+                    severity=Severity.HINT,
+                    line_pattern=r"^\s*memlock:",
+                    next_step=(
+                        "nothing to change if the engine needs it; locked memory counts "
+                        "against deploy.resources.limits.memory when the service sets one"
+                    ),
+                )
+            )
+    return problems
 
 
 __all__: list[str] = []

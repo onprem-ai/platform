@@ -150,7 +150,22 @@ type ContainerSpec struct {
 	// SharedMemoryBytes is the plan's shm_size in bytes; zero when the plan sets
 	// none, and then the node's own default applies.
 	SharedMemoryBytes uint64
-	LogPhaseMarkers   []logPhaseMarker
+	// LockedMemoryLimitBytes is the plan's ulimits.memlock: how much memory
+	// the container may lock, containers.UnlimitedLockedMemory for no limit.
+	// Zero when the plan sets none, and then the container engine's default
+	// applies.
+	LockedMemoryLimitBytes int64
+	// SeccompFilterPath is the file the plan's security_opt names as the
+	// container's seccomp filter, as a path in the plan
+	// ("container-files/..."); empty when the plan names none, and then the
+	// container engine's default filter applies.
+	SeccompFilterPath string
+	// SeccompFilter is that file's content, set once the held plan is read
+	// and the file is found to be a filter a replica may run under
+	// (iouringseccomp): the engine's default with the io_uring system calls
+	// allowed beside it.
+	SeccompFilter   string
+	LogPhaseMarkers []logPhaseMarker
 }
 
 // ModelWeightMount is one model-weight directory mounted into a container,

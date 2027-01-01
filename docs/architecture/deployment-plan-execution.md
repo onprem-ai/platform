@@ -102,6 +102,60 @@ The inference node does not render anything. It:
    rotation, the shared memory size when the plan sets no `shm_size`, and the replica's mounted env files, each a read-only
    bind of the file the node wrote at its container path.
 
+Two fields of a service give its container more than a replica container normally has,
+and only the service that states them gets it (deployment plan format 8):
+
+- `ulimits.memlock` becomes the container's locked-memory limit, soft and hard alike. It
+  is the one resource limit of the subset.
+- `security_opt` with one entry, `seccomp=./container-files/<file>`, names the seccomp
+  filter the container runs under: a file among the plan's container files, written as
+  Compose writes it, so the same profile runs under plain Docker Compose. The node reads
+  the file from the held plan and runs the container under it only when it is, byte for
+  byte, one of the filters it admits (`container-admission-control/iouringseccomp/filters`):
+  a release of Docker's default filter with one rule appended that allows
+  `io_uring_setup`, `io_uring_enter` and `io_uring_register`. Container engines removed
+  these calls from their default filters in 2023, because kernel defects in io_uring had
+  been used to leave a container; an engine that reads large tables from disk with
+  io_uring cannot start without them.
+
+`security_opt` is Compose's switch for all of a container's confinement, and a filter
+file is one a profile's author could change, so the key is read at three places and
+none trusts another:
+
+- The compose subset holds one form of one entry. `seccomp=unconfined`, an apparmor or
+  label option, a second entry and a file from outside the container files are refused
+  by the control plane and by the node's plan translator, with the same shared cases
+  (`contracts/deployment-plans/compose-subset-conformance.yaml`).
+- The file's bytes decide. The control plane refuses a deploy whose file is not an
+  admitted filter (`seccomp_filter_problems`, by SHA-256), the checker reports it as an
+  error of `compose.container-permissions`, and the node refuses the plan
+  (`readSeccompFilters`) before it builds a container.
+- The container admission control forwards a `HostConfig.SecurityOpt` only when it is
+  one entry carrying an admitted filter, compared as text.
+
+An admitted filter is added as a new file beside the others when Docker's default filter
+changes; the older files stay, so a profile written against one keeps deploying. The
+control plane's digests, the node's files and the profile format's specification
+(`spec/seccomp` of the deployment catalog) name the same files, which a test of each
+side holds together.
+
+The node sends the filter's text in the create request, which is the form the Docker
+Engine API reads. Podman's Docker-compatible API reads that form in Podman 6.2.1; Podman
+6.1.3, 5.8.2 and 5.4.0 take the value for a file path and refuse the container
+("opening seccomp profile failed"), so on such a Podman the replica fails at its
+container's creation with the engine's message
+(https://github.com/onprem-ai/platform/issues/315). Under Podman the filter replaces
+Podman's own default, which differs from Docker's in a few calls (Podman's lets `keyctl`
+through, Docker's refuses it): the container is confined as under Docker.
+
+Before it starts a replica whose filter allows io_uring, the node reads the machine's
+`kernel.io_uring_disabled` (`internal/hardware/io_uring.go`). Where the kernel refuses
+io_uring to containers for certain (2, or 1 with no group allowed), the start fails with
+the setting, its value and the line that changes it, and Docker is not called: the engine
+would otherwise start, get "Operation not permitted" from the kernel, and leave the cause
+in its own log. The node does not change the setting, which is the machine
+administrator's (`inference-node-operations-requirements.md`, O6).
+
 The node never runs the `docker compose` CLI.
 
 ## Why the node translates instead of running Compose

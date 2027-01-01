@@ -137,6 +137,17 @@ reason an administrator sets it.
   The node's hello and snapshot carry no machine-settings field, and none is added for
   this one setting.
 
+The same rule holds for `kernel.io_uring_disabled`, which decides whether a container
+may use io_uring at all (0: every process; 1: privileged processes and one group; 2: no
+process; some distributions ship 2). A replica whose deploy profile ships a seccomp
+filter that allows io_uring (`security_opt`) cannot run where the kernel refuses it,
+whatever filter its container runs under. The node reads the setting at the start of such a replica
+(`internal/hardware/io_uring.go`) and, where the kernel refuses for certain, fails the
+start with the setting, its value and the fix (`kernel.io_uring_disabled = 0` in
+`/etc/sysctl.d/90-io-uring.conf`, then `sudo sysctl --system`). It does not change the
+setting: at 0 every process on the machine may use io_uring, and whether that is
+acceptable on this machine is its administrator's decision.
+
 ## O7. The node stops a model that restarts its machine, at the third restart
 
 A machine that dies while it loads a model restarts, the inference node starts the

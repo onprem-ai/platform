@@ -12,9 +12,12 @@ the field that carried it -- never silently dropped. The permitted shape:
   bind declared named volumes or, read-only, the profile's ``container-files/``
   directory (``./container-files:<container path>:ro``), ``expose`` (internal ports; published host ports are
   the platform's, not the profile's), one ``healthcheck`` written as a CMD against
-  a URL, ``deploy.resources`` reservations and limits (a GPU reservation as
-  Compose's own ``devices`` entry), and the typed ``x-ai-deploy`` extensions
-  (``role`` and the cross-service ``liveness`` coupling).
+  a URL, ``shm_size``, one resource limit (``ulimits.memlock``, how much memory the
+  container may lock), one security option (``security_opt`` naming a seccomp filter
+  file among the profile's container files, which must be a filter the platform
+  admits), ``deploy.resources`` reservations and limits (a GPU reservation as Compose's
+  own ``devices`` entry), and the typed ``x-ai-deploy`` extensions (``role`` and the
+  cross-service ``liveness`` coupling).
 - ``volumes``: declared named volumes, each bound to a weights ``role`` through
   ``x-ai-deploy.weights``.
 Ignored, so one compose file also runs elsewhere: fields that, dropped, change neither
@@ -24,7 +27,7 @@ default network, and ``x-`` fields other than ``x-ai-deploy``). A profile's comp
 file is validated and rendered without them, and the checker names each one in a
 hint (``compose.ignored-fields``). A deployment plan never carries them.
 
-Refused on sight: ``build``, ``privileged``, host namespaces, every other bind
+Refused on sight: ``build``, ``privileged``, every other ``security_opt`` value, host namespaces, every other bind
 mount, ``depends_on`` (a replica's containers start together; ordering belongs inside
 a command, as PaddleOCR-VL's wait loop does), any network other than the default,
 external volumes, inline secrets, and every unknown field -- the strict models'
@@ -41,7 +44,10 @@ profile never names any of the three.
 """
 
 import copy
+import hashlib
+import posixpath
 import re
+from collections.abc import Mapping
 from typing import Any, Literal
 
 import yaml
@@ -356,6 +362,54 @@ class ComposeServiceExtension(BaseModel):
     liveness: ComposeLiveness | None = None
 
 
+#: How a service names its container's seccomp filter, as Compose writes a file beside
+#: the compose file: the one ``security_opt`` entry of the subset.
+SECCOMP_FILTER_OPTION_PREFIX = f"seccomp={CONTAINER_FILES_MOUNT_SOURCE}/"
+
+#: The seccomp filter files a replica container may run under, by SHA-256: each is one
+#: release of Docker's default filter with one rule appended that allows the three
+#: io_uring system calls, which the default refuses and an engine that reads tables
+#: from disk with io_uring needs. A profile ships one of these files byte for byte. An
+#: inference node admits exactly the same files, which it carries itself
+#: (planes/inference/container-admission-control/iouringseccomp/filters); any other
+#: file could open every call the default refuses, so it is never run.
+ADMITTED_SECCOMP_FILTER_SHA256S = frozenset(
+    {
+        # docker-0.3.0-io-uring.json: github.com/moby/profiles seccomp v0.3.0 (Docker Engine 29).
+        "c597f3d5cf32d0bca8dd5d728ceb1e279d3953be533e87db200554ad35b2b276",
+    }
+)
+
+#: Where a profile's author copies an admitted filter file from.
+SECCOMP_FILTERS_URL = "https://github.com/onprem-ai/deployment-catalog/tree/main/spec/seccomp"
+
+#: "No limit" for a resource limit, as Compose writes it.
+UNLIMITED_ULIMIT = -1
+#: A resource limit is a signed 64-bit number on the inference node and in the kernel.
+_LARGEST_ULIMIT = 1 << 63
+
+
+class ComposeUlimits(BaseModel):
+    """The ``ulimits`` block. One resource limit is in the subset: ``memlock``, how
+    much memory the container may lock, as one whole number (``-1`` for no limit, or
+    bytes). Compose's ``{soft, hard}`` form is refused: a soft limit below the hard one
+    is a limit the engine inside would have to raise itself."""
+
+    model_config = _STRICT
+
+    memlock: int
+
+    @field_validator("memlock")
+    @classmethod
+    def _validate_memlock(cls, value: int) -> int:
+        if value != UNLIMITED_ULIMIT and not 0 < value < _LARGEST_ULIMIT:
+            raise AiDeployComposeError(
+                f"the ulimits memlock value is {value}, which is neither {UNLIMITED_ULIMIT} "
+                f"(no limit) nor a number of bytes above 0 and below {_LARGEST_ULIMIT}"
+            )
+        return value
+
+
 class ComposeService(BaseModel):
     model_config = _STRICT
 
@@ -375,10 +429,38 @@ class ComposeService(BaseModel):
     expose: list[str | int] | None = None
     healthcheck: ComposeHealthCheck | None = None
     shm_size: str | int | None = None
+    security_opt: list[str] | None = None
+    ulimits: ComposeUlimits | None = None
     deploy: ComposeDeploy | None = None
     service_extension: ComposeServiceExtension | None = Field(
         default=None, alias="x-ai-deploy"
     )
+
+    @field_validator("security_opt")
+    @classmethod
+    def _validate_security_opt(cls, value: list[str] | None) -> list[str] | None:
+        """``security_opt`` is Compose's switch for all of a container's confinement,
+        so one entry of one form is in the subset and every other is refused:
+        ``seccomp=unconfined``, an apparmor or label option, a second entry, a file
+        from outside the profile's container files."""
+        if value is None:
+            return value
+        name = value[0].removeprefix(SECCOMP_FILTER_OPTION_PREFIX) if len(value) == 1 else ""
+        is_filter_file = (
+            len(value) == 1
+            and value[0].startswith(SECCOMP_FILTER_OPTION_PREFIX)
+            and name != ""
+            and posixpath.normpath(name) == name
+            and name != ".."
+            and not name.startswith("../")
+        )
+        if not is_filter_file:
+            raise AiDeployComposeError(
+                f"security_opt is {value!r}; the one security option in the subset is a "
+                "seccomp filter file among the profile's container files, written as one "
+                f"entry '{SECCOMP_FILTER_OPTION_PREFIX}<file>'"
+            )
+        return value
 
     @field_validator("shm_size")
     @classmethod
@@ -475,6 +557,16 @@ class ComposeProfileDocument(BaseModel):
 _PROFILE_ADAPTER: TypeAdapter[ComposeProfileDocument] = TypeAdapter(
     ComposeProfileDocument
 )
+
+
+def states_container_permission_fields(compose: ComposeProfileDocument) -> bool:
+    """Whether any service states ``ulimits`` or ``security_opt``: the two fields only
+    an inference node of deployment plan format 8 reads, so a plan that carries either
+    is that format."""
+    return any(
+        service.ulimits is not None or service.security_opt is not None
+        for service in compose.services.values()
+    )
 
 
 def parse_compose_profile(data: bytes, context: str) -> ComposeProfileDocument:
@@ -610,14 +702,56 @@ def service_volume_bindings(
     return bindings
 
 
-def mounts_container_files(compose: ComposeProfileDocument) -> bool:
+def uses_container_files(compose: ComposeProfileDocument) -> bool:
     """Whether a service of the compose file mounts the profile's ``container-files/``
-    directory: then every file under it is sent to the inference node."""
+    directory or names a seccomp filter file in it: then every file under it is sent
+    to the inference node."""
     return any(
-        str(entry).split(":", 1)[0] == CONTAINER_FILES_MOUNT_SOURCE
+        service.security_opt is not None
+        or any(
+            str(entry).split(":", 1)[0] == CONTAINER_FILES_MOUNT_SOURCE
+            for entry in service.volumes or []
+        )
         for service in compose.services.values()
-        for entry in service.volumes or []
     )
+
+
+def seccomp_filter_path(service: ComposeService) -> str | None:
+    """The seccomp filter file the service's ``security_opt`` names, as a path in the
+    profile (``container-files/...``); None when it names none."""
+    if service.security_opt is None:
+        return None
+    name = service.security_opt[0].removeprefix(SECCOMP_FILTER_OPTION_PREFIX)
+    return f"{CONTAINER_FILES_DIRECTORY}/{name}"
+
+
+def seccomp_filter_problems(
+    compose: ComposeProfileDocument, profile_files: Mapping[str, bytes]
+) -> list[str]:
+    """Why an inference node would refuse a seccomp filter file the compose file names,
+    one message per service: the file is not in the profile, or it is not an admitted
+    filter byte for byte. The node makes the same judgement before it runs a container
+    under the file; this says it before a deploy."""
+    problems: list[str] = []
+    for service_name, service in compose.services.items():
+        path = seccomp_filter_path(service)
+        if path is None:
+            continue
+        content = profile_files.get(path)
+        if content is None:
+            problems.append(
+                f"compose service {service_name!r} names the seccomp filter ./{path}, "
+                "which the profile does not have"
+            )
+        elif hashlib.sha256(content).hexdigest() not in ADMITTED_SECCOMP_FILTER_SHA256S:
+            problems.append(
+                f"compose service {service_name!r} names the seccomp filter ./{path}, "
+                "which is not a filter an inference node admits. A replica runs under the "
+                "container engine's default filter, or under that default with the "
+                "io_uring system calls allowed beside it: copy that file unchanged from "
+                f"{SECCOMP_FILTERS_URL} (any other filter, and a changed copy, is refused)"
+            )
+    return problems
 
 
 def health_check_url_parts(

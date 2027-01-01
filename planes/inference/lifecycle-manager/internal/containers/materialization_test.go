@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/iouringseccomp"
 )
 
 func testMaterializationInput() MaterializationInput {
@@ -452,5 +454,58 @@ func TestAContainerKeepsTheSameLogTotalOnEveryEngine(t *testing.T) {
 		if got := job.CreateRequest().body["HostConfig"].(map[string]any)["LogConfig"]; !reflect.DeepEqual(got, logConfigOf(driver)) {
 			t.Fatalf("log driver %q: a replica job's LogConfig = %v, want the replica's %v", driver, got, logConfigOf(driver))
 		}
+	}
+}
+
+// A replica container keeps the container engine's own seccomp profile and
+// resource limits unless its plan asks for more: the create request then
+// carries no security option and no limit at all.
+func TestAContainerGetsNoSecurityOptionOrLimitItsPlanDoesNotAskFor(t *testing.T) {
+	plan, err := materializeReplica(testMaterializationInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostConfig, _ := plan.Containers[0].Request.body["HostConfig"].(map[string]any)
+	for _, field := range []string{"SecurityOpt", "Ulimits"} {
+		if value, present := hostConfig[field]; present {
+			t.Errorf("HostConfig.%s = %v for a plan that names neither a seccomp filter nor a locked-memory limit", field, value)
+		}
+	}
+}
+
+// A plan's seccomp filter and locked-memory limit reach Docker as one
+// security option, the filter file as it is, and as one limit, soft and hard
+// alike.
+func TestAPlansSeccompFilterAndLockedMemoryLimitReachTheCreateRequest(t *testing.T) {
+	input := testMaterializationInput()
+	filter := iouringseccomp.AdmittedFilters()[0]
+	input.Containers[0].SeccompFilter = string(filter)
+	input.Containers[0].LockedMemoryLimitBytes = UnlimitedLockedMemory
+	plan, err := materializeReplica(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostConfig, _ := plan.Containers[0].Request.body["HostConfig"].(map[string]any)
+	if options, _ := hostConfig["SecurityOpt"].([]string); len(options) != 1 || options[0] != "seccomp="+string(filter) {
+		t.Errorf("HostConfig.SecurityOpt is not the plan's seccomp filter alone: %d options", len(options))
+	}
+	limits, _ := hostConfig["Ulimits"].([]map[string]any)
+	if len(limits) != 1 || limits[0]["Name"] != "memlock" || limits[0]["Soft"] != int64(-1) || limits[0]["Hard"] != int64(-1) {
+		t.Errorf("HostConfig.Ulimits = %v, want memlock with no limit, soft and hard", hostConfig["Ulimits"])
+	}
+
+	input.Containers[0].SeccompFilter = ""
+	input.Containers[0].LockedMemoryLimitBytes = 64 << 30
+	plan, err = materializeReplica(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostConfig, _ = plan.Containers[0].Request.body["HostConfig"].(map[string]any)
+	if _, present := hostConfig["SecurityOpt"]; present {
+		t.Error("a locked-memory limit alone must not change the seccomp profile")
+	}
+	limits, _ = hostConfig["Ulimits"].([]map[string]any)
+	if len(limits) != 1 || limits[0]["Soft"] != int64(64<<30) || limits[0]["Hard"] != int64(64<<30) {
+		t.Errorf("HostConfig.Ulimits = %v, want memlock at 64 GiB", hostConfig["Ulimits"])
 	}
 }

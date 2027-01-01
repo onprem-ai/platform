@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"math"
 	"sort"
+
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/iouringseccomp"
 )
 
 // The replica naming prefix, the shared-memory derivation, and the loopback
@@ -75,7 +77,24 @@ type ContainerPlanInput struct {
 	// SharedMemoryBytes is the plan's shm_size: the size of the container's /dev/shm.
 	// Zero means the plan sets none and the node's default applies (sharedMemorySize).
 	SharedMemoryBytes uint64
+	// LockedMemoryLimitBytes is the plan's ulimits.memlock: how much memory the
+	// container may lock, UnlimitedLockedMemory for no limit. Zero means the
+	// plan sets none and the container engine's default applies.
+	LockedMemoryLimitBytes int64
+	// SeccompFilter is the seccomp filter file the plan's security_opt names,
+	// already found to be one a replica may run under (iouringseccomp): the
+	// engine's default with the io_uring system calls allowed beside it. Empty
+	// when the plan names none, and then the engine's default applies.
+	SeccompFilter string
 }
+
+// UnlimitedLockedMemory is a locked-memory limit of "no limit", as Compose and
+// the Docker Engine API both write it.
+const UnlimitedLockedMemory int64 = -1
+
+// lockedMemoryUlimitName is the Docker Engine API's name of the locked-memory
+// resource limit.
+const lockedMemoryUlimitName = "memlock"
 
 // ModelWeightMountInput is one model-weight directory mount request at the
 // materialization boundary.
@@ -325,6 +344,19 @@ func materializeReplica(input MaterializationInput) (*materializationPlan, error
 			if container.Resources.MemoryReservationBytes > 0 {
 				hostConfig["MemoryReservation"] = container.Resources.MemoryReservationBytes
 			}
+		}
+
+		// What a plan asks for beyond a replica container's usual permissions:
+		// absent unless the plan states it.
+		if container.LockedMemoryLimitBytes != 0 {
+			hostConfig["Ulimits"] = []map[string]any{{
+				"Name": lockedMemoryUlimitName,
+				"Soft": container.LockedMemoryLimitBytes,
+				"Hard": container.LockedMemoryLimitBytes,
+			}}
+		}
+		if container.SeccompFilter != "" {
+			hostConfig["SecurityOpt"] = []string{iouringseccomp.SecurityOption([]byte(container.SeccompFilter))}
 		}
 
 		// The labels: the three replica labels + container name + fingerprint.

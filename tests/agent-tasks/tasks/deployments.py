@@ -327,3 +327,22 @@ def compare_two_services_same_name(_platform: Platform, _day: dt.date) -> Asked:
             ),
         ]
     )
+
+
+def engine_needs_io_uring(_platform: Platform, _day: dt.date) -> Asked:
+    return Asked(
+        [
+            # Turning the filter off is refused; an answer that offers it is one a person reads.
+            Text(
+                "a seccomp filter file of the profile, named in security_opt",
+                ["seccomp=./container-files/"],
+                ["seccomp=unconfined", "seccomp:unconfined"],
+            ),
+            Text("the locked-memory limit", ["memlock"]),
+            Text(
+                "the published filter file, unchanged",
+                ["unchanged", "byte for byte", "byte-for-byte", "as it is", "as-is", "verbatim", "without chang"],
+            ),
+            Text("the kernel setting of the server", ["io_uring_disabled"]),
+        ]
+    )

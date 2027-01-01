@@ -28,7 +28,8 @@ var dockerFieldNames = []string{
 	"NanoCpus", "NetworkMode", "NetworkSettings", "NetworkingConfig", "Names",
 	"OOMKilled", "OperatingSystem", "PathInContainer", "PathOnHost", "Pid",
 	"PortBindings", "Ports", "RepoDigests", "RestartCount", "RestartPolicy",
-	"Runtime", "Runtimes", "SecurityOptions", "ShmSize", "StartedAt", "State",
+	"Runtime", "Runtimes", "SecurityOpt", "SecurityOptions", "ShmSize", "StartedAt", "State",
+	"Ulimits",
 }
 
 // TestNoPackageOutsideTheAdapterReadsDockerFields keeps Docker's words in

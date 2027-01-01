@@ -79,7 +79,7 @@ func translateConformanceCase(t *testing.T, corpus conformanceCorpus, testCase c
 		InferenceServiceReplicaID: planTestReplicaID,
 		ModelWeightDirectories:    corpus.Replica.ModelWeightDirectories,
 		GPU:                       gpuRequest{GPUUUIDs: corpus.Replica.GPUUUIDs},
-		DeploymentPlan:            &deploymentplans.Reference{},
+		DeploymentPlan:            &deploymentplans.Reference{FormatVersion: corpus.DeploymentPlanFormatVersion},
 	}
 	for _, upstream := range corpus.Replica.GatewayUpstreams {
 		spec.APIFamilyUpstreams = append(spec.APIFamilyUpstreams, APIFamilyUpstream{

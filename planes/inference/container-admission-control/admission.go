@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/iouringseccomp"
 	"github.com/onprem-ai/platform/planes/inference/container-admission-control/readergroup"
 	"github.com/onprem-ai/platform/planes/inference/container-admission-control/systemtrees"
 )
@@ -72,14 +73,25 @@ var allowedContainerFields = []string{
 }
 
 // The HostConfig fields a create request may carry. Everything else (Privileged,
-// CapAdd, SecurityOpt, PidMode, IpcMode, UTSMode, UsernsMode, CgroupnsMode,
-// Sysctls, DeviceCgroupRules, VolumesFrom, Links, ...) is refused by name.
+// CapAdd, PidMode, IpcMode, UTSMode, UsernsMode, CgroupnsMode, Sysctls,
+// DeviceCgroupRules, VolumesFrom, Links, ...) is refused by name. SecurityOpt
+// and Ulimits each carry one thing only (checkSecurityOptions, checkUlimits).
 var allowedHostConfigFields = []string{
 	"PortBindings", "Mounts", "Binds", "RestartPolicy", "ShmSize", "LogConfig", "NetworkMode",
 	"Runtime", "DeviceRequests", "Devices",
 	"NanoCpus", "Memory", "CpuShares", "MemoryReservation", "OomScoreAdj",
-	"GroupAdd",
+	"GroupAdd", "SecurityOpt", "Ulimits",
 }
+
+// lockedMemoryUlimitName is the one resource limit a container may set: how
+// much memory it may lock, which an engine raises to register its io_uring
+// buffers or to keep weights from being swapped. Locked memory still counts
+// against the container's memory limit. Every other limit (open files,
+// processes, core size, ...) stays the container engine's.
+const lockedMemoryUlimitName = "memlock"
+
+// unlimitedUlimit is how the Docker Engine API writes "no limit".
+const unlimitedUlimit = -1
 
 // The OOM score adjustments a container may ask for: from 0 (the kernel's
 // default) up to 1000 (killed first). A replica's containers raise theirs, so
@@ -162,6 +174,7 @@ func (p admissionPolicy) checkHostConfig(raw json.RawMessage) error {
 		checkNetworkMode, checkPortBindings, p.checkMounts, p.checkBinds, checkDevices, checkDeviceRequests, checkRuntime,
 		checkOOMScoreAdjustment,
 		p.checkGroupAdd,
+		checkSecurityOptions, checkUlimits,
 	}
 	for _, check := range checks {
 		if err := check(hostConfig); err != nil {
@@ -424,6 +437,81 @@ func checkRuntime(hostConfig map[string]json.RawMessage) error {
 	var runtime string
 	if err := json.Unmarshal(raw, &runtime); err != nil || (runtime != "nvidia" && runtime != "") {
 		return admissionRefusal{Field: "HostConfig.Runtime", Reason: fmt.Sprintf("%s; the inference node uses only the nvidia runtime", raw)}
+	}
+	return nil
+}
+
+// checkSecurityOptions accepts one security option and no other: a seccomp
+// filter that is Docker's default with the three io_uring calls allowed
+// beside it (iouringseccomp), which a deploy profile ships as a file and the
+// inference node sends as it is. It is compared as text, so
+// "seccomp=unconfined", another filter, a label or apparmor option, or an
+// admitted filter with one more call in it are all refused.
+func checkSecurityOptions(hostConfig map[string]json.RawMessage) error {
+	raw, present := hostConfig["SecurityOpt"]
+	if !present {
+		return nil
+	}
+	var options []string
+	if err := json.Unmarshal(raw, &options); err != nil {
+		return admissionRefusal{Field: "HostConfig.SecurityOpt", Reason: "it is not a list of strings"}
+	}
+	if len(options) != 1 || !iouringseccomp.AdmitsSecurityOption(options[0]) {
+		return admissionRefusal{Field: "HostConfig.SecurityOpt", Reason: fmt.Sprintf(
+			"%s; the inference node sends one security option only, a seccomp filter that is the container engine's default with the io_uring system calls allowed beside it",
+			describeSecurityOptions(options))}
+	}
+	return nil
+}
+
+// describeSecurityOptions names what was sent without repeating a whole
+// profile: each option up to its first 40 characters.
+func describeSecurityOptions(options []string) string {
+	if len(options) == 0 {
+		return "an empty list"
+	}
+	described := make([]string, 0, len(options))
+	for _, option := range options {
+		if len(option) > 40 {
+			option = option[:40] + "..."
+		}
+		described = append(described, fmt.Sprintf("%q", option))
+	}
+	return strings.Join(described, ", ")
+}
+
+// checkUlimits accepts one resource limit and no other: the locked-memory
+// limit, soft and hard alike, unlimited or a number of bytes above zero.
+func checkUlimits(hostConfig map[string]json.RawMessage) error {
+	raw, present := hostConfig["Ulimits"]
+	if !present {
+		return nil
+	}
+	var limits []struct {
+		Name string
+		Soft *int64
+		Hard *int64
+	}
+	if err := json.Unmarshal(raw, &limits); err != nil {
+		return admissionRefusal{Field: "HostConfig.Ulimits", Reason: "it is not a list of resource limits"}
+	}
+	if len(limits) != 1 || limits[0].Name != lockedMemoryUlimitName {
+		names := make([]string, 0, len(limits))
+		for _, limit := range limits {
+			names = append(names, fmt.Sprintf("%q", limit.Name))
+		}
+		named := "it is an empty list"
+		if len(names) > 0 {
+			named = "it names " + strings.Join(names, ", ")
+		}
+		return admissionRefusal{Field: "HostConfig.Ulimits", Reason: fmt.Sprintf(
+			"%s; the inference node sets one resource limit only, %s (locked memory)",
+			named, lockedMemoryUlimitName)}
+	}
+	soft, hard := limits[0].Soft, limits[0].Hard
+	if soft == nil || hard == nil || *soft != *hard || (*soft != unlimitedUlimit && *soft <= 0) {
+		return admissionRefusal{Field: "HostConfig.Ulimits", Reason: fmt.Sprintf(
+			"%s; the locked-memory limit is one value for Soft and Hard, %d for no limit or a number of bytes above zero", raw, unlimitedUlimit)}
 	}
 	return nil
 }

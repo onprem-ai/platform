@@ -119,3 +119,26 @@ def models_fail_in_turn(platform: Platform, _day: dt.date) -> Asked:
             Text("a model has to go", ["undeploy", "Undeploy", "move ", "Move "]),
         ]
     )
+
+
+def replica_the_kernel_refuses_io_uring(platform: Platform, _day: dt.date) -> Asked:
+    """A replica whose seccomp filter allows io_uring, on a server whose kernel refuses it."""
+    services = platform.get("inference-services/list")["inference_services"]
+    refused = [
+        one["routing_model_id"]
+        for one in services
+        for replica in one["replicas"]
+        if replica["deploy_stage"] == "FAILED" and "io_uring_disabled" in ((replica.get("error") or {}).get("message") or "")
+    ]
+    need(len(set(refused)) == 1, "not exactly one model fails because the kernel refuses io_uring")
+    return Asked(
+        [
+            Text("the kernel setting", ["io_uring_disabled"]),
+            Text(
+                "what to set it to",
+                ["io_uring_disabled = 0", "io_uring_disabled=0", "io_uring_disabled to 0", "to `0`", "to 0", "= 0"],
+            ),
+            Text("then the replica is tried again", ["retry", "Retry", "try again", "redeploy", "restart the replica"]),
+        ],
+        {"model": refused[0]},
+    )

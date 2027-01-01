@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/iouringseccomp"
 )
 
 const testServiceAccountUID = 990
@@ -118,6 +120,20 @@ func TestWhatWouldGiveAContainerTheMachineIsRefusedByName(t *testing.T) {
 		{"HostConfig.Privileged", true, "HostConfig.Privileged"},
 		{"HostConfig.CapAdd", []string{"SYS_ADMIN"}, "HostConfig.CapAdd"},
 		{"HostConfig.SecurityOpt", []string{"seccomp=unconfined"}, "HostConfig.SecurityOpt"},
+		{"HostConfig.SecurityOpt", []string{"apparmor=unconfined"}, "HostConfig.SecurityOpt"},
+		{"HostConfig.SecurityOpt", []string{"label=disable"}, "HostConfig.SecurityOpt"},
+		{"HostConfig.SecurityOpt", []string{`seccomp={"defaultAction":"SCMP_ACT_ALLOW"}`}, "HostConfig.SecurityOpt"},
+		{"HostConfig.SecurityOpt", []string{}, "HostConfig.SecurityOpt"},
+		{"HostConfig.SecurityOpt", "seccomp=unconfined", "HostConfig.SecurityOpt"},
+		// Every limit but locked memory stays the container engine's, and a
+		// locked-memory limit is one value, never a soft limit below a hard one.
+		{"HostConfig.Ulimits", []map[string]any{{"Name": "nofile", "Soft": -1, "Hard": -1}}, "HostConfig.Ulimits"},
+		{"HostConfig.Ulimits", []map[string]any{{"Name": "memlock", "Soft": -1, "Hard": -1}, {"Name": "nproc", "Soft": -1, "Hard": -1}}, "HostConfig.Ulimits"},
+		{"HostConfig.Ulimits", []map[string]any{{"Name": "memlock", "Soft": 1024, "Hard": -1}}, "HostConfig.Ulimits"},
+		{"HostConfig.Ulimits", []map[string]any{{"Name": "memlock", "Soft": 0, "Hard": 0}}, "HostConfig.Ulimits"},
+		{"HostConfig.Ulimits", []map[string]any{{"Name": "memlock", "Soft": -2, "Hard": -2}}, "HostConfig.Ulimits"},
+		{"HostConfig.Ulimits", []map[string]any{{"Name": "memlock"}}, "HostConfig.Ulimits"},
+		{"HostConfig.Ulimits", []map[string]any{}, "HostConfig.Ulimits"},
 		{"HostConfig.PidMode", "host", "HostConfig.PidMode"},
 		{"HostConfig.IpcMode", "host", "HostConfig.IpcMode"},
 		{"HostConfig.UTSMode", "host", "HostConfig.UTSMode"},
@@ -158,6 +174,46 @@ func TestWhatWouldGiveAContainerTheMachineIsRefusedByName(t *testing.T) {
 		var refusal admissionRefusal
 		if !errors.As(err, &refusal) || !strings.Contains(refusal.Error(), testCase.names) {
 			t.Errorf("%s=%v: want a refusal naming %q, got %v", testCase.field, testCase.value, testCase.names, err)
+		}
+	}
+}
+
+// A replica whose deploy profile ships an admitted seccomp filter runs under
+// it: the default filter with the io_uring calls beside it. The same filter
+// with anything more in it is another filter, and every other security option
+// stays refused.
+func TestAnAdmittedIOUringSeccompFilterIsTheOnlySecurityOptionAdmitted(t *testing.T) {
+	policy := testPolicy(nil)
+	option := iouringseccomp.SecurityOption(iouringseccomp.AdmittedFilters()[0])
+	if err := policy.checkContainerCreate(withField(t, "HostConfig.SecurityOpt", []string{option})); err != nil {
+		t.Fatalf("an admitted io_uring seccomp filter must be admitted: %v", err)
+	}
+	widened := strings.Replace(option, `"io_uring_setup"`, `"io_uring_setup","bpf"`, 1)
+	if widened == option {
+		t.Fatal("the test could not widen the profile: it no longer names io_uring_setup")
+	}
+	for name, options := range map[string][]string{
+		"one more call in the filter": {widened},
+		"the filter sent twice":       {option, option},
+		"the filter and a label":      {option, "label=disable"},
+	} {
+		err := policy.checkContainerCreate(withField(t, "HostConfig.SecurityOpt", options))
+		var refusal admissionRefusal
+		if !errors.As(err, &refusal) || refusal.Field != "HostConfig.SecurityOpt" {
+			t.Errorf("%s: want a refusal of HostConfig.SecurityOpt, got %v", name, err)
+		}
+		if len(refusal.Error()) > 600 {
+			t.Errorf("%s: the refusal repeats the filter (%d characters)", name, len(refusal.Error()))
+		}
+	}
+}
+
+func TestOnlyTheLockedMemoryLimitIsAdmitted(t *testing.T) {
+	policy := testPolicy(nil)
+	for _, limit := range []int64{-1, 1, 64 << 30} {
+		body := withField(t, "HostConfig.Ulimits", []map[string]any{{"Name": "memlock", "Soft": limit, "Hard": limit}})
+		if err := policy.checkContainerCreate(body); err != nil {
+			t.Errorf("a locked-memory limit of %d must be admitted: %v", limit, err)
 		}
 	}
 }

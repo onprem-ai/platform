@@ -23,7 +23,7 @@ from control_plane.config import settings
 from control_plane.deploy_profile_checks import Severity, check_profile, files_of_loaded_profile
 from control_plane.deployment_plans import (
     BASE_DEPLOYMENT_PLAN_FORMAT_VERSION,
-    DEPLOYMENT_PLAN_FORMAT_VERSION,
+    ENV_FILES_DEPLOYMENT_PLAN_FORMAT_VERSION,
     DeploymentPlanError,
     PlanEnvFile,
     deployment_plan_object_key,
@@ -373,7 +373,7 @@ async def test_a_mounted_env_file_is_in_no_env_file_list_and_needs_format_5(cata
     rendered = yaml.safe_load(plan.files["compose.yaml"])
     for service in rendered["services"].values():
         assert service["env_file"] == ["shared.env"]
-    assert plan.deployment_plan_format_version == DEPLOYMENT_PLAN_FORMAT_VERSION
+    assert plan.deployment_plan_format_version == ENV_FILES_DEPLOYMENT_PLAN_FORMAT_VERSION
 
 
 @pytest.mark.parametrize("env_file_name", ["engine.conf", "Engine.env", ".env", "a.b.env"])
@@ -384,7 +384,7 @@ async def test_a_filename_other_than_name_dot_env_needs_format_5(
 
     plan = render_deployment_plan(loaded, (GPU_A, GPU_B), (_variables(env_file_name),), WHERE)
 
-    assert plan.deployment_plan_format_version == DEPLOYMENT_PLAN_FORMAT_VERSION
+    assert plan.deployment_plan_format_version == ENV_FILES_DEPLOYMENT_PLAN_FORMAT_VERSION
     rendered = yaml.safe_load(plan.files["compose.yaml"])
     validate_deployment_plan_compose(
         plan.files["compose.yaml"],

@@ -27,6 +27,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.agent_reads import shared_with_agents
+from control_plane.ai_deploy_compose import ADMITTED_SECCOMP_FILTER_SHA256S
 from control_plane.atomicity import insert_if_absent
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
@@ -76,6 +77,7 @@ from control_plane.deployment_plans import (
     PlanEnvFile,
     RenderedDeploymentPlan,
     profile_model_images,
+    what_needs_deployment_plan_format,
     render_deployment_plan,
     store_deployment_plan,
 )
@@ -418,8 +420,10 @@ class DeploymentPlanFileView(BaseModel):
     sha256: str
     content: str | None = Field(
         description=(
-            "The file's text; null only for a file that is not UTF-8 text, which size_bytes "
-            "and sha256 still identify. Env files are named in the compose file, never "
+            "The file's text; null for a file that is not UTF-8 text, and for a seccomp "
+            "filter file the platform admits: a published file of about 18,000 characters "
+            "that nobody changes, so its text says nothing its sha256 does not. size_bytes "
+            "and sha256 still identify both. Env files are named in the compose file, never "
             "their values: a plan carries no env file content."
         )
     )
@@ -2925,8 +2929,7 @@ async def _prepare_replicas(
             replica.inference_node_id,
             plan_format_versions_by_node[replica.inference_node_id],
             plan.deployment_plan_format_version,
-            f"the env files attached to {label} (a mounted env file, or a filename that "
-            "is not <name>.env)",
+            what_needs_deployment_plan_format(plan.deployment_plan_format_version, label),
         )
         for gpu_uuid in plan.gpu_uuids:
             drafted[gpu_uuid] = drafted.get(gpu_uuid, 0) + plan.vram_allocated_bytes
@@ -3367,14 +3370,21 @@ async def deploy_inference_service(
 
 
 def _plan_file_view(relative_path: str, content: bytes) -> DeploymentPlanFileView:
-    try:
-        text: str | None = content.decode("utf-8")
-    except UnicodeDecodeError:
+    sha256 = hashlib.sha256(content).hexdigest()
+    text: str | None
+    if sha256 in ADMITTED_SECCOMP_FILTER_SHA256S:
+        # A published filter file, the same bytes in every profile that ships it: its
+        # text would be most of a dry run's answer and tell the reader nothing.
         text = None
+    else:
+        try:
+            text = content.decode("utf-8")
+        except UnicodeDecodeError:
+            text = None
     return DeploymentPlanFileView(
         relative_path=relative_path,
         size_bytes=len(content),
-        sha256=hashlib.sha256(content).hexdigest(),
+        sha256=sha256,
         content=text,
     )
 

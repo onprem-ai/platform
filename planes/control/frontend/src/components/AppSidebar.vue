@@ -187,10 +187,10 @@ const groups: { label: string; items: NavigationItem[] }[] = [
     label: 'Platform',
     items: [
       { title: 'Models', routeName: RouteNames.Models, icon: Box },
-      { title: 'Servers', routeName: RouteNames.Servers, icon: Server },
-      { title: 'APIs', routeName: RouteNames.Apis, icon: Network },
       { title: 'Deployments', routeName: RouteNames.Deployments, icon: Rocket },
+      { title: 'APIs', routeName: RouteNames.Apis, icon: Network },
       { title: 'Playground', routeName: RouteNames.Playground, icon: FlaskConical },
+      { title: 'Servers', routeName: RouteNames.Servers, icon: Server },
     ],
   },
   {
@@ -209,7 +209,7 @@ const groups: { label: string; items: NavigationItem[] }[] = [
   {
     label: 'Administration',
     items: [
-      { title: 'API / MCP', routeName: RouteNames.McpAccess, icon: KeyRound },
+      { title: 'MCP', routeName: RouteNames.McpAccess, icon: KeyRound },
       { title: 'DevOps Agent', routeName: RouteNames.DevopsAgent, icon: Bot, featureFlag: 'devops_agent' },
       { title: 'Updates', routeName: RouteNames.Updates, icon: RefreshCw },
       { title: 'Configuration', routeName: RouteNames.Config, icon: Settings },

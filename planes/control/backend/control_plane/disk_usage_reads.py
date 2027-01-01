@@ -69,6 +69,13 @@ LIST_MAXIMUM_LIMIT = 100
 #: engine adds up its stores for every measurement, which takes seconds to minutes.
 CONTROL_PLANE_MEASUREMENT_REUSE_SECONDS = 60.0
 
+#: What an inference node measures itself, beside the container engine's types.
+INFERENCE_NODE_FOLDER_TYPES: tuple[DiskUsageType, ...] = ("console-logs", "inference-node-data")
+
+#: The first release whose inference node measures its disk use by type and names the
+#: filesystem of its cached filesets.
+FIRST_RELEASE_REPORTING_DISK_USE = "5.10.11"
+
 #: A stored row's type, checked as the read answers it (the table's check constraint
 #: holds the same list).
 _STORED_TYPE: TypeAdapter[DiskUsageType] = TypeAdapter(DiskUsageType)
@@ -94,6 +101,12 @@ class DiskUseOfType(BaseModel):
         )
     )
     measured_at: datetime
+
+
+class UntracedDiskUseOfType(DiskUseOfType):
+    """A type whose filesystem is not known, with why."""
+
+    untraced_reason: str
 
 
 class UnmeasuredTypes(BaseModel):
@@ -145,10 +158,10 @@ class DiskUsageMachine(BaseModel):
     inference_node_ids: list[uuid.UUID]
     control_plane_node_ids: list[uuid.UUID]
     filesystems: list[DiskUsageFilesystem]
-    types_on_untraced_filesystem: list[DiskUseOfType] = Field(
+    types_on_untraced_filesystem: list[UntracedDiskUseOfType] = Field(
         description=(
-            "Types whose filesystem is not known: the control plane node's container engine "
-            "and state, a node of an earlier release. One container engine serves a machine: "
+            "Types whose filesystem is not known, each with untraced_reason. Their "
+            "bytes are inside some filesystem's other_bytes. One container engine serves a machine: "
             "with a control plane node on it, the engine's types are its, never repeated "
             "under the inference node."
         )
@@ -261,6 +274,8 @@ class _MachineParts:
         self.control_plane_node_ids: list[uuid.UUID] = []
         self.filesystems: dict[str, tuple[int, int, int, float]] = {}
         self.types: list[tuple[str | None, DiskUseOfType]] = []
+        # inference node -> the software version it runs
+        self.software_versions: dict[uuid.UUID, str] = {}
         self.unmeasured: list[UnmeasuredFilesystem] = []
         # (inference node, control plane node, error message, error report) -> types
         self.failed: dict[
@@ -463,6 +478,7 @@ def machines_of(
         machine = machine_of(key, machine_id)
         machine.hostnames.append(node.hostname)
         machine.inference_node_ids.append(node_id)
+        machine.software_versions[node_id] = node.lifecycle_manager_version
         entry = inventory.inference_nodes_by_id.get(str(node_id))
         if entry is not None and entry.stats is not None:
             for filesystem in entry.stats.host.filesystem_usage:
@@ -481,6 +497,14 @@ def machines_of(
                         filesystem.available_bytes,
                         round(filesystem.used_percent, 1),
                     )
+        if not disk_uses_by_node[node_id]:
+            # The engine's types are another reporter's when it measured them.
+            engine_answered = engine_types_measured.get(key, set())
+            unreported: list[DiskUsageType] = [
+                *(each for each in ENGINE_TYPES if key not in engine_reporter and each not in engine_answered),
+                *INFERENCE_NODE_FOLDER_TYPES,
+            ]
+            machine.failed[(node_id, None, _unreported_reason(node.lifecycle_manager_version), None)] = unreported
         for disk_use in disk_uses_by_node[node_id]:
             if disk_use.type in ENGINE_TYPES and engine_reporter.get(key) != node_id:
                 # Another registration on the same machine (a node installed again
@@ -574,6 +598,28 @@ def machines_of(
     return [_machine_of_parts(machine) for machine in parts.values()]
 
 
+def _unreported_reason(software_version: str) -> str:
+    return (
+        f"Not reported by the inference node (software {software_version}).\n"
+        f"Cause: software before {FIRST_RELEASE_REPORTING_DISK_USE} does not measure these; later software "
+        "measures them first a few minutes after its start.\n"
+        f"Fix: update the inference node when its software is before {FIRST_RELEASE_REPORTING_DISK_USE}, "
+        "else ask again in 10 minutes."
+    )
+
+
+def _untraced_reason(machine: _MachineParts, device: str | None, use: DiskUseOfType) -> str:
+    if device is not None:
+        return f"On {device}, whose size is not known: the inference node reports no live figures for it now."
+    if use.inference_node_id is None:
+        return "The control plane cannot see which filesystem holds its container engine's data."
+    return (
+        f"The inference node (software {machine.software_versions[use.inference_node_id]}) did not name "
+        f"the filesystem. Software before {FIRST_RELEASE_REPORTING_DISK_USE} never does: update it. Later software "
+        "could not trace it, as for images in Docker's containerd store."
+    )
+
+
 def _place_on(machine: _MachineParts, type_name: str, device: str | None) -> None:
     """Put the control plane node's untraced type on the filesystem an inference node
     on the same machine traced it to."""
@@ -601,7 +647,13 @@ def _machine_of_parts(machine: _MachineParts) -> DiskUsageMachine:
             )
         )
     known = set(machine.filesystems)
-    untraced = [each for traced, each in machine.types if traced is None or traced not in known]
+    untraced = [
+        UntracedDiskUseOfType(
+            **each.model_dump(), untraced_reason=_untraced_reason(machine, traced, each)
+        )
+        for traced, each in machine.types
+        if traced is None or traced not in known
+    ]
     every_type = [each for _traced, each in machine.types]
     return DiskUsageMachine(
         machine_id=machine.machine_id,

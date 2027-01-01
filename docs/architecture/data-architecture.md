@@ -131,13 +131,19 @@ measures its own types (the container engine's `GET /system/df`, its console log
 and the rest of its data directory) every 10 minutes and reports them in its snapshot
 (`observed_inference_node_disk_use`); a control plane node measures its machine when asked,
 through the same engine read. One container engine serves a machine, so its types are
-answered once, under the control plane node when one runs there.
+answered once, under the control plane node when one runs there. What is missing says why:
+a type nobody measured is in `unmeasured_types`, and a type whose filesystem is not known
+carries `untraced_reason` (an inference node before 5.10.11 reports neither).
 
 Getting space back is one write, `disk-usage/prune` (MCP `disk_usage_change`): on one
 machine, it removes the cached filesets and model images no replica uses and nobody used or
 requested in the last 7 days, least recently used first, until a target (`free_bytes` or
 `until_used_percent`) is reached; without a target, all of them. `dry_run` answers the list
-and removes nothing. The control plane decides what goes; the items leave the node's desired
+and removes nothing; it also asks each model image's registry whether it still has the
+image (`source_check`), because a removed image that is gone there cannot come back. The
+sources of cached filesets are not asked. `keep_artifact_ids` leaves named items in place;
+an id the machine does not have refuses the call, so a misspelled one removes nothing. The
+control plane decides what goes; the items leave the node's desired
 state, and the node deletes their files when it applies it, as for the remove routes. The
 directories in the cached fileset directory the node does not track (copied in by hand,
 kept from an earlier installation; the disk usage read answers them as the type

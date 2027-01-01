@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
@@ -158,6 +159,7 @@ async def _prune(
     until_used_percent: float | None = None,
     remove_untracked=None,
     remove_untracked_cached_fileset_directories: bool = False,
+    keep_artifact_ids: frozenset[str] = frozenset(),
 ):
     async with sessions() as session:
         node = await session.get(InferenceNodeRow, inference_node_id)
@@ -174,6 +176,7 @@ async def _prune(
             now=NOW,
             remove_untracked=remove_untracked,
             remove_untracked_cached_fileset_directories=remove_untracked_cached_fileset_directories,
+            keep_artifact_ids=keep_artifact_ids,
         )
         await session.commit()
         return pruned
@@ -458,11 +461,19 @@ async def client(
     service.push_desired_state.side_effect = push_that_stores_a_revision
     fastapi_app.state.inference_management_service = service
     fastapi_app.state.control_plane_notification_bus = AsyncMock()
+
+    def registry(request: httpx.Request) -> httpx.Response:
+        """Has every image but the one of the repository org/gone."""
+        return httpx.Response(404 if request.url.path.startswith("/v2/org/gone/") else 200)
+
+    fastapi_app.state.image_registry_client = httpx.AsyncClient(transport=httpx.MockTransport(registry))
     async with AsyncClient(transport=ASGITransport(app=fastapi_app), base_url="http://test") as http:
         yield http, service
     fastapi_app.dependency_overrides.clear()
     del fastapi_app.state.inference_management_service
     del fastapi_app.state.control_plane_notification_bus
+    await fastapi_app.state.image_registry_client.aclose()
+    del fastapi_app.state.image_registry_client
 
 
 async def test_the_route_prunes_and_answers_the_revision_without_the_items(
@@ -487,6 +498,74 @@ async def test_the_route_prunes_and_answers_the_revision_without_the_items(
     assert pruned.json()["desired_state_revisions"] == {str(node_id): 41}
     assert await _desired_rows(sessions) == []
     service.push_desired_state.assert_awaited_once()
+
+
+async def test_a_preview_names_the_images_their_registry_no_longer_has(
+    sessions: async_sessionmaker[AsyncSession], client: tuple[AsyncClient, AsyncMock]
+) -> None:
+    http, _service = client
+    node_id = await _node(sessions)
+    await _fileset(sessions, node_id, "org--a", size_gib=10, last_used_days_ago=10)
+    await _image(sessions, node_id, "org/gone:nightly", size_gib=10, last_used_days_ago=30)
+    await _image(sessions, node_id, "org/there:v1", size_gib=10, last_used_days_ago=20)
+
+    previewed = await http.post(
+        "/api/v1/disk-usage/prune", json={"inference_node_id": str(node_id), "dry_run": True}
+    )
+
+    assert previewed.status_code == 200, previewed.text
+    gone, there, fileset = previewed.json()["items"]
+    assert (gone["artifact_id"], gone["source_check"]["result"]) == ("org/gone:nightly", "not-found")
+    assert "HTTP 404" in gone["source_check"]["detail"]
+    assert there["source_check"] == {"result": "offered", "detail": None}
+    # Nobody asked the cached fileset's source, and the answer does not pretend so.
+    assert fileset["source_check"] is None
+
+
+async def test_the_route_keeps_what_the_caller_names_and_refuses_an_unknown_id(
+    sessions: async_sessionmaker[AsyncSession], client: tuple[AsyncClient, AsyncMock]
+) -> None:
+    http, _service = client
+    node_id = await _node(sessions)
+    kept = await _fileset(sessions, node_id, "org--kept", size_gib=10, last_used_days_ago=30)
+    await _fileset(sessions, node_id, "org--gone", size_gib=10, last_used_days_ago=20)
+    await _image(sessions, node_id, "org/gone:nightly", size_gib=10, last_used_days_ago=30)
+
+    misspelled = await http.post(
+        "/api/v1/disk-usage/prune",
+        json={"inference_node_id": str(node_id), "keep_artifact_ids": [kept, "org/gone:nightyl"]},
+    )
+    assert misspelled.status_code == 422
+    assert "org/gone:nightyl" in misspelled.json()["detail"]
+    assert kept not in misspelled.json()["detail"]
+    assert len(await _desired_rows(sessions)) == 2
+
+    pruned = await http.post(
+        "/api/v1/disk-usage/prune",
+        json={"inference_node_id": str(node_id), "keep_artifact_ids": [kept, "org/gone:nightly"]},
+    )
+    assert pruned.status_code == 200, pruned.text
+    assert pruned.json()["kept_on_request"] == 2
+    assert pruned.json()["expected_freed_bytes"] == 10 * GIB
+    assert [each.repository for each in await _desired_rows(sessions)] == ["org--kept"]
+
+
+async def test_an_item_kept_on_request_does_not_count_toward_the_target(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    node_id = await _node(sessions)
+    kept = await _fileset(sessions, node_id, "org--a", size_gib=10, last_used_days_ago=30)
+    await _fileset(sessions, node_id, "org--b", size_gib=10, last_used_days_ago=20)
+    recent = await _fileset(sessions, node_id, "org--c", size_gib=10, last_used_days_ago=1)
+
+    pruned = await _prune(
+        sessions, node_id, dry_run=True, free_bytes=5 * GIB, keep_artifact_ids=frozenset({kept, recent})
+    )
+
+    [item] = pruned.response.items
+    assert item.artifact_id not in {kept, recent}
+    # A recently used item stays for that reason, named or not.
+    assert (pruned.response.kept_on_request, pruned.response.kept_recently_used) == (1, 1)
 
 
 async def test_the_route_refuses_two_targets_and_an_unknown_machine(

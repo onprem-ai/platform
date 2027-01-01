@@ -36,9 +36,15 @@ from control_plane.audit import (
 )
 from control_plane.audit_refusals import audited
 from control_plane.auth import require_permission
-from control_plane.database import get_session
+from control_plane.catalog import CatalogModelImage
+from control_plane.database import end_transaction_before_waiting, get_session
 from control_plane.error_reports.seed import record_error_report
 from control_plane.error_detail import ErrorDetailView
+from control_plane.image_registry_sizes import (
+    ImageRegistryOffer,
+    image_registry_client_of,
+    image_registry_offer,
+)
 from control_plane.inference_node_administrative_state import InferenceNodeAdministrativeState
 from control_plane.model_weights import (
     MODEL_WEIGHTS_STORAGE_KIND,
@@ -63,6 +69,7 @@ from control_plane.models import (
     ObservedInferenceNodeDiskUseRow,
     ObservedInferenceNodeModelImageRow,
 )
+from control_plane.outbound_http import AsyncHttpClient
 from control_plane.permissions import Permission
 from control_plane.schemas import User
 from control_plane.inference_node_requests import InferenceNodeDidNotAccept, InferenceNodeDidNotAnswer
@@ -82,6 +89,9 @@ PruneItemType = Literal["untracked-cached-fileset-directory", "cached-fileset", 
 #: Deletes one untracked directory on a node: None when it is gone, else the node's
 #: refusal or failure. Raises InferenceNodeDidNotAccept or InferenceNodeDidNotAnswer.
 RemoveUntracked = Callable[[uuid.UUID, str, str], Awaitable[pb.ErrorDetail | None]]
+
+#: How many images a preview asks their registries about at the same time.
+_REGISTRY_QUESTIONS_AT_ONCE = 8
 
 #: The filesystem's own directory at the root of a mount point: never the node's.
 _LOST_AND_FOUND = "lost+found"
@@ -110,6 +120,16 @@ class DiskUsagePruneRequest(BaseModel):
             "Stop once the filesystem holding the cached filesets is expected to be this "
             "full, in percent. Model images count toward it only when they are on the "
             "same filesystem."
+        ),
+    )
+    keep_artifact_ids: list[str] = Field(
+        default_factory=list,
+        max_length=1000,
+        description=(
+            "Cached filesets and model images to leave in place, this call only: a later prune or "
+            "the automatic cleanup may remove them. By artifact_id as items and "
+            "inference_nodes_model_artifacts_read, operation overview, answer it. One the "
+            "machine does not have: refused, nothing removed."
         ),
     )
     dry_run: bool = Field(
@@ -143,6 +163,9 @@ class PruneItem(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     type: PruneItemType
+    artifact_id: str | None = Field(
+        description="What keep_artifact_ids takes; null for an untracked directory."
+    )
     inference_node_id: uuid.UUID
     provider: str | None = Field(
         description="Of a cached fileset or untracked directory; null for a model image or a directory outside a provider's."
@@ -161,6 +184,14 @@ class PruneItem(BaseModel):
     )
     expected_freed_bytes_so_far: int = Field(
         description="This item and every one before it that was or would be removed."
+    )
+    source_check: ImageRegistryOffer | None = Field(
+        default=None,
+        description=(
+            "dry_run, model images only: the registry, asked now for what a node would pull. "
+            "not-found: gone there, removing it may be final; not-checked: detail says why. "
+            "null: not asked, as for every cached fileset."
+        ),
     )
     error_message: str | None = Field(
         default=None,
@@ -207,6 +238,9 @@ class DiskUsagePruneResponse(BaseModel):
     kept_recently_used: int = Field(
         description="Cached filesets and model images kept: used or requested in the last 7 days."
     )
+    kept_on_request: int = Field(
+        description="Cached filesets and model images kept only because keep_artifact_ids names them."
+    )
     kept_untracked_cached_fileset_directories: list[KeptUntrackedCachedFilesetDirectory] = Field(
         description=(
             "Directories the node does not track; prune leaves them in place, largest first. "
@@ -240,6 +274,8 @@ class _Pruned(BaseModel):
     response: DiskUsagePruneResponse
     changed_inference_node_ids: list[uuid.UUID]
     audited: bool
+    #: What a node pulls for each model image in the response, by node and model image id.
+    model_images: dict[tuple[uuid.UUID, str], CatalogModelImage]
 
 
 async def nodes_of_machine(
@@ -324,9 +360,11 @@ async def _candidates(
     nodes: Sequence[InferenceNodeRow],
     weights_device: str | None,
     now: datetime,
-) -> tuple[list[_Candidate], int, int]:
-    """Every item with bytes on disk that no replica uses and that was not used in the
-    last 7 days, in prune order; and how many were kept for each reason."""
+    keep_artifact_ids: frozenset[str],
+) -> tuple[list[_Candidate], int, int, int]:
+    """Every item with bytes on disk that no replica uses, that was not used in the last
+    7 days and that the caller did not name to keep, in prune order; and how many were
+    kept for each reason."""
     node_ids = [node.inference_node_id for node in nodes]
     weights_device_of = {
         node.inference_node_id: (storage.device if (storage := _weights_storage(node)) else None)
@@ -428,7 +466,8 @@ async def _candidates(
     )
 
     found: list[tuple[PruneItem, bool, DesiredInferenceNodeCachedFileSetRow | DesiredInferenceNodeModelImageRow]] = []
-    kept_in_use = kept_recently_used = 0
+    kept_in_use = kept_recently_used = kept_on_request = 0
+    artifact_ids: set[str] = set()
     kept_after = now - KEPT_WHEN_USED_WITHIN
 
     def consider(
@@ -437,11 +476,13 @@ async def _candidates(
         on_weights_filesystem: bool,
         row: DesiredInferenceNodeCachedFileSetRow | DesiredInferenceNodeModelImageRow,
     ) -> None:
-        nonlocal kept_in_use, kept_recently_used
+        nonlocal kept_in_use, kept_recently_used, kept_on_request
         if in_use:
             kept_in_use += 1
         elif _recency(item) > kept_after:
             kept_recently_used += 1
+        elif item.artifact_id in keep_artifact_ids:
+            kept_on_request += 1
         else:
             found.append((item, on_weights_filesystem, row))
 
@@ -450,6 +491,8 @@ async def _candidates(
             DesiredInferenceNodeCachedFileSetRow.inference_node_id.in_(node_ids)
         )
     ):
+        artifact_id = f"{fileset.provider}/{fileset.cache_key}"
+        artifact_ids.add(artifact_id)
         observed = observed_filesets.get((fileset.inference_node_id, fileset.provider, fileset.cache_key))
         if observed is None or not observed.size_bytes:
             continue
@@ -457,6 +500,7 @@ async def _candidates(
         consider(
             PruneItem(
                 type="cached-fileset",
+                artifact_id=artifact_id,
                 inference_node_id=fileset.inference_node_id,
                 provider=fileset.provider,
                 cache_key=fileset.cache_key,
@@ -470,7 +514,7 @@ async def _candidates(
                 ),
                 expected_freed_bytes_so_far=0,
             ),
-            (fileset.inference_node_id, f"{fileset.provider}/{fileset.cache_key}") in mounted,
+            (fileset.inference_node_id, artifact_id) in mounted,
             weights_device is None or weights_device_of[fileset.inference_node_id] == weights_device,
             fileset,
         )
@@ -479,6 +523,7 @@ async def _candidates(
             DesiredInferenceNodeModelImageRow.inference_node_id.in_(node_ids)
         )
     ):
+        artifact_ids.add(image.model_image_id)
         observed_image = next(
             (
                 each
@@ -494,6 +539,7 @@ async def _candidates(
         consider(
             PruneItem(
                 type="model-image",
+                artifact_id=image.model_image_id,
                 inference_node_id=image.inference_node_id,
                 provider=None,
                 cache_key=None,
@@ -510,6 +556,17 @@ async def _candidates(
             (image.inference_node_id, image.model_image_id) in images_run,
             weights_device is not None and image_device == weights_device,
             image,
+        )
+    if unknown := sorted(keep_artifact_ids - artifact_ids):
+        # A misspelled id would otherwise remove what the caller asked to keep.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Nothing was removed: keep_artifact_ids names what this machine does not have: "
+                f"{', '.join(unknown)}.\n"
+                "Fix: take artifact_id from this operation's items with dry_run, or from "
+                "inference_nodes_model_artifacts_read, operation overview."
+            ),
         )
     # Least recently used first; of two used alike, the larger first, so fewer go.
     found.sort(
@@ -528,6 +585,7 @@ async def _candidates(
         ],
         kept_in_use,
         kept_recently_used,
+        kept_on_request,
     )
 
 
@@ -577,6 +635,7 @@ async def _untracked_candidates(
         _Candidate(
             item=PruneItem(
                 type="untracked-cached-fileset-directory",
+                artifact_id=None,
                 inference_node_id=row.inference_node_id,
                 provider=row.provider or None,
                 cache_key=None,
@@ -648,6 +707,7 @@ async def prune_machine(
     now: datetime,
     remove_untracked: RemoveUntracked | None,
     remove_untracked_cached_fileset_directories: bool,
+    keep_artifact_ids: frozenset[str] = frozenset(),
 ) -> _Pruned:
     """Choose what to prune and, without dry_run, remove it: each untracked directory by
     its node during the call, the cached filesets and model images by taking them out of
@@ -737,8 +797,8 @@ async def prune_machine(
             .order_by(InferenceNodeRow.inference_node_id)
             .with_for_update()
         )
-    candidates, kept_in_use, kept_recently_used = await _candidates(
-        database_session, nodes, storage.device if storage else None, now
+    candidates, kept_in_use, kept_recently_used, kept_on_request = await _candidates(
+        database_session, nodes, storage.device if storage else None, now, keep_artifact_ids
     )
     dropped: list[_Candidate] = []
     for candidate in candidates:
@@ -771,6 +831,7 @@ async def prune_machine(
                 "machine_id": machine_id,
                 "free_bytes": free_bytes,
                 "until_used_percent": until_used_percent,
+                "keep_artifact_ids": sorted(keep_artifact_ids),
                 "expected_freed_bytes": freed,
                 "removed": [_audit_name(item) for item in chosen if item.error_message is None],
                 "not_removed": [
@@ -792,12 +853,35 @@ async def prune_machine(
             items=chosen,
             kept_in_use=kept_in_use,
             kept_recently_used=kept_recently_used,
+            kept_on_request=kept_on_request,
             kept_untracked_cached_fileset_directories=kept_untracked,
             desired_state_revisions={},
         ),
         changed_inference_node_ids=changed,
         audited=audited,
+        model_images={
+            (row.inference_node_id, row.model_image_id): CatalogModelImage(
+                image_reference=row.image_reference, expected_digest=row.expected_digest
+            )
+            for candidate in dropped
+            if isinstance(row := candidate.desired_row, DesiredInferenceNodeModelImageRow)
+        },
     )
+
+
+async def _with_source_checks(pruned: _Pruned, client: AsyncHttpClient) -> DiskUsagePruneResponse:
+    """The preview, with each model image's registry asked whether it still has it."""
+    questions = asyncio.Semaphore(_REGISTRY_QUESTIONS_AT_ONCE)
+
+    async def checked(item: PruneItem) -> PruneItem:
+        if item.model_image_id is None:
+            return item
+        image = pruned.model_images[(item.inference_node_id, item.model_image_id)]
+        async with questions:
+            return item.model_copy(update={"source_check": await image_registry_offer(client, image)})
+
+    items = await asyncio.gather(*(checked(item) for item in pruned.response.items))
+    return pruned.response.model_copy(update={"items": items})
 
 
 def _audit_name(item: PruneItem) -> str:
@@ -814,6 +898,9 @@ def _audit_name(item: PruneItem) -> str:
         status.HTTP_409_CONFLICT: {
             "description": "Nothing was removed: until_used_percent, but the filesystem was not reported yet."
         },
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "description": "Nothing was removed: keep_artifact_ids names what the machine does not have."
+        },
     },
     **audited("disk-usage.prune"),
 )
@@ -826,7 +913,9 @@ async def prune_disk_usage(
     """Get disk space back on one machine, until the target is reached; without a target,
     everything that may go: the cached filesets and model images no replica uses and
     nobody used or requested in the last 7 days, least recently used first. dry_run=true
-    removes nothing and answers the same list: preview before removing. kept_in_use and
+    removes nothing and answers the same list: preview before removing, and tell the operator
+    which model images their registry no longer has (source_check not-found: removing may be
+    final). Keep any item with keep_artifact_ids. kept_in_use and
     kept_recently_used count the cached filesets and model images kept;
     inference_nodes_model_artifacts_read, operation overview, names them.
 
@@ -838,7 +927,8 @@ async def prune_disk_usage(
 
     Cached filesets and model images leave the inference node's desired state; the node
     deletes their files once it applies the revision answered (desired_state_revisions),
-    so sizes are expected, not yet freed. A deploy that needs a removed item downloads it again from its source.
+    so sizes are expected, not yet freed. A deploy that needs a removed item downloads it
+    again, if its source still has it: nobody asks the source of a cached fileset.
     Other images, volumes and build cache are never touched. One audit record per prune.
     What fills the machine: disk_usage_read. Prune on its own when a disk fills:
     config_change, operation automatic_disk_cleanup_put."""
@@ -863,7 +953,11 @@ async def prune_disk_usage(
         ),
         now=datetime.now(UTC),
         remove_untracked=None,
+        keep_artifact_ids=frozenset(prune_request.keep_artifact_ids),
     )
+    if prune_request.dry_run:
+        await end_transaction_before_waiting(database_session)
+        return await _with_source_checks(pruned, image_registry_client_of(request))
     if not pruned.audited:
         return pruned.response
     await database_session.commit()

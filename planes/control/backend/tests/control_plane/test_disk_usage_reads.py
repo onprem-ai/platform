@@ -255,6 +255,64 @@ async def test_an_engine_the_control_plane_could_not_measure_stays_the_inference
     assert machine.types_on_untraced_filesystem == []
 
 
+async def test_a_node_that_reports_no_disk_use_says_so_and_why_its_filesystem_is_not_known(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Software before 5.10.11 reports its cached filesets, but neither the engine's types
+    nor a device: the images it holds must not vanish without a word."""
+    node = _node()
+    node.lifecycle_manager_version = "5.10.8"
+    node.storage_inventory = [{**node.storage_inventory[0], "device": None}]
+    [_control_plane, machine] = machines_of(
+        nodes=[node],
+        machine_ids={INFERENCE_NODE_ID: "node"},
+        disk_uses=[],
+        cached_filesets=[_fileset("kept", 300 * GIB, 300 * GIB)],
+        mounted=set(),
+        control_plane_nodes=[_control_plane_node("cp")],
+        inventory=await _inventory(monkeypatch),
+        this_measurement=_measurement(),
+        this_control_plane_node_id=CONTROL_PLANE_NODE_ID,
+    )
+
+    [unmeasured] = machine.unmeasured_types
+    assert unmeasured.types == [
+        "container-images",
+        "containers",
+        "container-volumes",
+        "container-build-cache",
+        "console-logs",
+        "inference-node-data",
+    ]
+    assert unmeasured.inference_node_id == INFERENCE_NODE_ID
+    assert "5.10.8" in unmeasured.error_message and "update the inference node" in unmeasured.error_message
+    filesets = next(each for each in machine.types_on_untraced_filesystem if each.type == "cached-filesets")
+    assert filesets.size_bytes == 300 * GIB
+    assert "5.10.8" in filesets.untraced_reason and "5.10.11" in filesets.untraced_reason
+
+
+async def test_a_node_without_disk_use_leaves_the_engine_to_the_control_plane_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    node = _node()
+    node.lifecycle_manager_version = "5.10.8"
+    [machine] = machines_of(
+        nodes=[node],
+        machine_ids={INFERENCE_NODE_ID: "abc"},
+        disk_uses=[],
+        cached_filesets=[],
+        mounted=set(),
+        control_plane_nodes=[_control_plane_node("abc")],
+        inventory=await _inventory(monkeypatch),
+        this_measurement=_measurement(),
+        this_control_plane_node_id=CONTROL_PLANE_NODE_ID,
+    )
+    [unmeasured] = machine.unmeasured_types
+    assert unmeasured.types == ["console-logs", "inference-node-data"]
+    engine = next(each for each in machine.types_on_untraced_filesystem if each.type == "container-images")
+    assert "control plane cannot see" in engine.untraced_reason
+
+
 async def test_two_machines_each_answer_their_own_engine(monkeypatch: pytest.MonkeyPatch) -> None:
     inventory = await _inventory(monkeypatch)
     machines = _machines(inventory, control_plane_machine_id="cp", node_machine_id="node")

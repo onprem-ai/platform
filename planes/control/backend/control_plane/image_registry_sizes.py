@@ -17,12 +17,15 @@ trust (``certificate_failure_layout``).
 The control plane asks anonymously, as the registry's own token endpoint allows for
 public images; a registry that requires credentials answers 401 and the size is
 unknown. Inference nodes keep their own registry access, which this module never uses.
+
+A prune's preview asks the registry one more thing here: whether it still offers an image
+at all (``image_registry_offer``).
 """
 
 import asyncio
 import logging
 import re
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict
@@ -47,6 +50,10 @@ _DOCKER_HUB_OFFICIAL_NAMESPACE = "library"
 #: How long one image's whole lookup (token and manifests) may take: the download
 #: request waits for it, so a slow registry costs the operator at most this, once.
 REGISTRY_LOOKUP_TIMEOUT_SECONDS = 3.0
+#: How long asking whether a registry still has one image may take (token and manifest):
+#: a first connection to Docker Hub takes more than 3 seconds, and an unanswered question
+#: leaves the operator to decide without it.
+REGISTRY_OFFER_TIMEOUT_SECONDS = 10.0
 
 _MANIFEST_MEDIA_TYPES = ", ".join(
     (
@@ -156,15 +163,20 @@ async def _anonymous_token(
     return token
 
 
-async def _manifest(
-    client: AsyncHttpClient, repository: ImageRepository, reference: str, token: str | None
-) -> tuple[dict[str, Any], str | None]:
-    """One manifest and the token to keep using; asks for a token once when challenged."""
+async def _manifest_response(
+    client: AsyncHttpClient,
+    repository: ImageRepository,
+    reference: str,
+    token: str | None,
+    method: Literal["GET", "HEAD"] = "GET",
+) -> tuple[httpx.Response, str | None]:
+    """The registry's answer for one manifest and the token to keep using; asks for a
+    token once when challenged."""
     url = f"https://{repository.registry_host}/v2/{repository.repository}/manifests/{reference}"
     headers = {"Accept": _MANIFEST_MEDIA_TYPES}
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
-    response = await client.get(url, headers=headers)
+    response = await client.request(method, url, headers=headers)
     if response.status_code == httpx.codes.UNAUTHORIZED and token is None:
         challenge = _bearer_challenge(response)
         if challenge is None:
@@ -172,7 +184,15 @@ async def _manifest(
                 "the registry requires credentials the control plane does not hold"
             )
         token = await _anonymous_token(client, challenge, repository.repository)
-        return await _manifest(client, repository, reference, token)
+        return await _manifest_response(client, repository, reference, token, method)
+    return response, token
+
+
+async def _manifest(
+    client: AsyncHttpClient, repository: ImageRepository, reference: str, token: str | None
+) -> tuple[dict[str, Any], str | None]:
+    """One manifest and the token to keep using."""
+    response, token = await _manifest_response(client, repository, reference, token)
     if response.status_code != httpx.codes.OK:
         raise ImageRegistrySizeUnknown(
             f"the registry answered HTTP {response.status_code} for manifest {reference}: "
@@ -262,3 +282,42 @@ async def image_download_bytes(
             )
         logger.info("%s", logged)
         return None
+
+
+class ImageRegistryOffer(BaseModel):
+    """What an image's registry answered when asked whether it still has the image."""
+
+    model_config = _STRICT
+
+    result: Literal["offered", "not-found", "not-checked"]
+    #: What the registry answered, or why it could not be asked; None when offered.
+    detail: str | None
+
+
+async def image_registry_offer(client: AsyncHttpClient, image: CatalogModelImage) -> ImageRegistryOffer:
+    """Whether the registry still has what a node pulls for ``image``: its pinned digest,
+    or its tag when none is pinned.
+
+    Only the registry's own 404 for that manifest is ``not-found``. Every other answer
+    that is no manifest (credentials needed, unreachable, slow) is ``not-checked`` with
+    its reason: it says nothing about the image. Asked with HEAD, which Docker Hub does
+    not count as a pull. Bounded by REGISTRY_OFFER_TIMEOUT_SECONDS.
+    """
+    repository = image_repository(image.image_reference)
+    tag = image.image_reference.rsplit(":", 1)[1] if _has_tag(image.image_reference) else "latest"
+    reference = image.expected_digest or tag
+    try:
+        async with asyncio.timeout(REGISTRY_OFFER_TIMEOUT_SECONDS):
+            response, _ = await _manifest_response(client, repository, reference, None, "HEAD")
+    except TimeoutError:
+        reason = f"{repository.registry_host}: no answer within {REGISTRY_OFFER_TIMEOUT_SECONDS:g} seconds"
+        return ImageRegistryOffer(result="not-checked", detail=reason)
+    except (ImageRegistrySizeUnknown, httpx.HTTPError, ValueError) as exc:
+        reason = f"{repository.registry_host}: {type(exc).__name__}: {exc}"
+        return ImageRegistryOffer(result="not-checked", detail=reason)
+    if response.status_code == httpx.codes.OK:
+        return ImageRegistryOffer(result="offered", detail=None)
+    answer = f"{repository.registry_host} answered HTTP {response.status_code} for {reference}"
+    if response.status_code == httpx.codes.NOT_FOUND:
+        return ImageRegistryOffer(result="not-found", detail=answer)
+    return ImageRegistryOffer(result="not-checked", detail=answer)

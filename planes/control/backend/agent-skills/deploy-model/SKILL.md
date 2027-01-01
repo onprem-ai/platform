@@ -152,7 +152,10 @@ How downloads work, and what a pause keeps: docs:guides/models-and-deployments/d
 - Not enough disk space on the node: what fills it, `disk_usage_read`, operation `get`.
   To get space back, `disk_usage_change`, operation `prune` (unused, not used in 7 days,
   least recently used first) as a dry run first: show the operator the list, prune
-  only once they agree. A pruned item is downloaded again when a deploy needs it.
+  only once they agree. A pruned item is downloaded again when a deploy needs it, if its
+  source still has it. The dry run asks the images' registries: name to the operator each
+  image that is gone there, and say that nobody asked the sources of the cached filesets.
+  Name in the prune what the operator wants to keep.
   Untracked cached fileset directories (files copied in by hand, kept from an earlier
   installation) are never pruned; nothing downloads them again. When they are large,
   ask the operator whether they may go, and remove each one only on their word:

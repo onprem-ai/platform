@@ -210,6 +210,7 @@ async def test_every_http_row_says_what_running_it_does(signed_in) -> None:
     assert by_operation["GET /api/v1/inference-services/list"]["effect"] == "read_only"
     assert by_operation["POST /api/v1/inference-services/deploy"]["effect"] == "changes_state"
     assert by_operation["POST /api/v1/inference-services/undeploy"]["effect"] == "destructive"
+    assert by_operation["POST /api/v1/disk-usage/prune"]["effect"] == "destructive"
     # Operations MCP does not offer carry it too.
     assert by_operation["POST /api/v1/control-plane/api-keys/revoke"]["effect"] == "destructive"
     assert by_operation["POST /api/auth/login"]["effect"] == "changes_state"

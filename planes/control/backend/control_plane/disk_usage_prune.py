@@ -7,8 +7,8 @@ and the node deletes their files once it applies the revision without them. What
 platform did not download (other images, volumes, build cache) is never pruned here.
 
 Two callers: the operator's route below, and the automatic cleanup, which prunes a node
-whose filesystem of cached filesets reached AUTOMATIC_CLEANUP_START_PERCENT down to
-AUTOMATIC_CLEANUP_STOP_PERCENT when the setting is on.
+whose filesystem of cached filesets reached the setting's start_at_used_percent down to
+its until_used_percent when the setting is on.
 """
 
 from __future__ import annotations
@@ -76,10 +76,8 @@ router = APIRouter(prefix="/api/v1/disk-usage", tags=["disk usage"])
 #: What was used or requested this recently is never pruned: a model taken down this
 #: week is likely deployed again, and downloading it again costs hours.
 KEPT_WHEN_USED_WITHIN = timedelta(days=7)
-AUTOMATIC_CLEANUP_START_PERCENT = 90.0
-AUTOMATIC_CLEANUP_STOP_PERCENT = 80.0
 
-PruneItemType = Literal["untracked-directory", "cached-fileset", "model-image"]
+PruneItemType = Literal["untracked-cached-fileset-directory", "cached-fileset", "model-image"]
 
 #: Deletes one untracked directory on a node: None when it is gone, else the node's
 #: refusal or failure. Raises InferenceNodeDidNotAccept or InferenceNodeDidNotAnswer.
@@ -87,6 +85,18 @@ RemoveUntracked = Callable[[uuid.UUID, str, str], Awaitable[pb.ErrorDetail | Non
 
 #: The filesystem's own directory at the root of a mount point: never the node's.
 _LOST_AND_FOUND = "lost+found"
+
+
+class UntrackedCachedFilesetDirectory(BaseModel):
+    """One directory the node does not track, named for removal."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    inference_node_id: uuid.UUID
+    provider: str | None = Field(
+        default=None, max_length=64, description="Null for a directory outside a provider's."
+    )
+    directory_name: str = Field(min_length=1, max_length=255)
 
 
 class DiskUsagePruneRequest(BaseModel):
@@ -117,6 +127,15 @@ class DiskUsagePruneRequest(BaseModel):
     dry_run: bool = Field(
         default=False,
         description="true: remove nothing, answer what a real call would remove.",
+    )
+    untracked_cached_fileset_directories: list[UntrackedCachedFilesetDirectory] = Field(
+        default_factory=list,
+        max_length=1000,
+        description=(
+            "Directories the node does not track to remove first, largest first, each as "
+            "kept_untracked_cached_fileset_directories names it. Nothing downloads them "
+            "again: name only those the operator agreed to. Unnamed ones stay."
+        ),
     )
 
     @model_validator(mode="after")
@@ -171,6 +190,17 @@ class PruneItem(BaseModel):
     error_report_id: str | None = Field(default=None, description="The error report of that failure.")
 
 
+class KeptUntrackedCachedFilesetDirectory(BaseModel):
+    """A directory the node does not track that this prune leaves in place."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    inference_node_id: uuid.UUID
+    provider: str | None = Field(description="Null for a directory outside a provider's.")
+    directory_name: str
+    size_bytes: int
+
+
 class DiskUsagePruneResponse(BaseModel):
     """What a prune removed, or with dry_run would remove, in prune order."""
 
@@ -197,6 +227,12 @@ class DiskUsagePruneResponse(BaseModel):
     )
     kept_recently_used: int = Field(
         description="Cached filesets and model images kept: used or requested in the last 7 days."
+    )
+    kept_untracked_cached_fileset_directories: list[KeptUntrackedCachedFilesetDirectory] = Field(
+        description=(
+            "Directories the node does not track that untracked_cached_fileset_directories "
+            "did not name; left in place, largest first."
+        )
     )
     desired_state_revisions: dict[str, int] = Field(
         description=(
@@ -559,7 +595,7 @@ async def _untracked_candidates(
     return [
         _Candidate(
             item=PruneItem(
-                type="untracked-directory",
+                type="untracked-cached-fileset-directory",
                 inference_node_id=row.inference_node_id,
                 provider=row.provider or None,
                 cache_key=None,
@@ -630,6 +666,7 @@ async def prune_machine(
     trigger: AuditTrigger,
     now: datetime,
     remove_untracked: RemoveUntracked | None,
+    untracked_cached_fileset_directories: Sequence[UntrackedCachedFilesetDirectory] | Literal["all"],
 ) -> _Pruned:
     """Choose what to prune and, without dry_run, remove it: each untracked directory by
     its node during the call, the cached filesets and model images by taking them out of
@@ -674,9 +711,32 @@ async def prune_machine(
     def reached() -> bool:
         return target is not None and freed >= target
 
-    # Untracked directories first, each deleted by its node during the call: outside
-    # the lock below, which a deploy waits on.
+    # Untracked directories first when asked for, each deleted by its node during the
+    # call: outside the lock below, which a deploy waits on.
+    named = (
+        None
+        if untracked_cached_fileset_directories == "all"
+        else {
+            (each.inference_node_id, each.provider or None, each.directory_name)
+            for each in untracked_cached_fileset_directories
+        }
+    )
+    untracked_chosen: list[_Candidate] = []
+    kept_untracked: list[KeptUntrackedCachedFilesetDirectory] = []
     for candidate in await _untracked_candidates(database_session, nodes):
+        item = candidate.item
+        if named is None or (item.inference_node_id, item.provider, item.directory_name) in named:
+            untracked_chosen.append(candidate)
+        else:
+            kept_untracked.append(
+                KeptUntrackedCachedFilesetDirectory(
+                    inference_node_id=item.inference_node_id,
+                    provider=item.provider,
+                    directory_name=str(item.directory_name),
+                    size_bytes=item.expected_freed_bytes,
+                )
+            )
+    for candidate in untracked_chosen:
         if reached():
             break
         item = candidate.item
@@ -759,6 +819,7 @@ async def prune_machine(
             items=chosen,
             kept_in_use=kept_in_use,
             kept_recently_used=kept_recently_used,
+            kept_untracked_cached_fileset_directories=kept_untracked,
             desired_state_revisions={},
         ),
         changed_inference_node_ids=changed,
@@ -790,14 +851,18 @@ async def prune_disk_usage(
     database_session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DiskUsagePruneResponse:
     """Get disk space back on one machine, until the target is reached; without a target,
-    everything that may go. First the directories in the cached fileset directory the
-    node does not track (copied in by hand, kept from an earlier installation), largest
-    first, deleted by the node during the call; an item with error_message stayed. Then
-    the cached filesets and model images no replica uses and nobody used or requested in
-    the last 7 days, least recently used first. dry_run=true removes nothing and answers
-    the same list: preview before removing. kept_in_use and kept_recently_used count the
-    cached filesets and model images kept; inference_nodes_model_artifacts_read, operation
-    overview, names them.
+    everything that may go: the cached filesets and model images no replica uses and
+    nobody used or requested in the last 7 days, least recently used first. dry_run=true
+    removes nothing and answers the same list: preview before removing. kept_in_use and
+    kept_recently_used count the cached filesets and model images kept;
+    inference_nodes_model_artifacts_read, operation overview, names them.
+
+    Directories in the cached fileset directory the node does not track (copied in by
+    hand, kept from an earlier installation) stay and are listed in
+    kept_untracked_cached_fileset_directories. Nothing downloads them again: when they are
+    large, ask the operator, and name in untracked_cached_fileset_directories only those
+    they agreed to; those go first, largest first, deleted by the node during the call.
+    An item with error_message stayed.
 
     Cached filesets and model images leave the inference node's desired state; the node
     deletes their files once it applies the revision answered (desired_state_revisions),
@@ -812,6 +877,7 @@ async def prune_disk_usage(
         free_bytes=prune_request.free_bytes,
         until_used_percent=prune_request.until_used_percent,
         dry_run=prune_request.dry_run,
+        untracked_cached_fileset_directories=prune_request.untracked_cached_fileset_directories,
         actor=UserActor.of(user),
         trigger=AuditTrigger(
             kind="api",
@@ -919,10 +985,8 @@ class AutomaticDiskCleanup:
         self, inference_node_id: uuid.UUID, remove_untracked: RemoveUntracked | None
     ) -> bool:
         async with self._database_sessions() as database_session:
-            enabled = await database_session.scalar(
-                select(ControlPlaneSettingsRow.automatic_disk_cleanup_enabled).limit(1)
-            )
-            if not enabled:
+            settings = await database_session.scalar(select(ControlPlaneSettingsRow).limit(1))
+            if settings is None or not settings.automatic_disk_cleanup_enabled:
                 return False
             node = await database_session.get(InferenceNodeRow, inference_node_id)
             if node is None or node.administrative_state == InferenceNodeAdministrativeState.REMOVED:
@@ -930,7 +994,7 @@ class AutomaticDiskCleanup:
             storage = _weights_storage(node)
             if storage is None or storage.error is not None:
                 return False
-            if used_percent_of(storage) < AUTOMATIC_CLEANUP_START_PERCENT:
+            if used_percent_of(storage) < settings.automatic_disk_cleanup_start_at_used_percent:
                 return False
             if await removal_pending(database_session, inference_node_id):
                 return False
@@ -943,7 +1007,10 @@ class AutomaticDiskCleanup:
                 ),
                 nodes=[node],
                 free_bytes=None,
-                until_used_percent=AUTOMATIC_CLEANUP_STOP_PERCENT,
+                until_used_percent=settings.automatic_disk_cleanup_until_used_percent,
+                untracked_cached_fileset_directories=(
+                    "all" if settings.automatic_disk_cleanup_untracked_cached_fileset_directories else []
+                ),
                 dry_run=False,
                 actor=SystemActor(),
                 trigger=_AUTOMATIC_TRIGGER,

@@ -115,6 +115,19 @@ def _fileset(cache_key: str, size: int, unshared: int | None) -> ObservedInferen
     )
 
 
+def _untracked(provider: str, directory_name: str, size: int) -> ObservedInferenceNodeCachedFileSetRow:
+    return ObservedInferenceNodeCachedFileSetRow(
+        inference_node_id=INFERENCE_NODE_ID,
+        provider=provider,
+        directory_name=directory_name,
+        cache_key=None,
+        size_bytes=size,
+        unshared_size_bytes=None,
+        phase="RESOURCE_PHASE_READY",
+        observed_at=MEASURED_AT,
+    )
+
+
 def _control_plane_node(machine_id: str | None) -> ControlPlaneNodeRow:
     return ControlPlaneNodeRow(
         control_plane_node_id=CONTROL_PLANE_NODE_ID, hostname="backend", machine_id=machine_id
@@ -154,7 +167,12 @@ def _machines(inventory, *, control_plane_machine_id: str | None, node_machine_i
             _disk_use("container-volumes", 6 * GIB, 2 * GIB),
             _disk_use("console-logs", GIB, 0),
         ],
-        cached_filesets=[_fileset("kept", 300 * GIB, 300 * GIB), _fileset("unwanted", 200 * GIB, 150 * GIB)],
+        cached_filesets=[
+            _fileset("kept", 300 * GIB, 300 * GIB),
+            _fileset("unwanted", 200 * GIB, 150 * GIB),
+            _untracked("huggingface", "copied-by-hand", 20 * GIB),
+            _untracked("", "lost+found", GIB),
+        ],
         mounted={(INFERENCE_NODE_ID, "huggingface/kept")},
         control_plane_nodes=[_control_plane_node(control_plane_machine_id)],
         inventory=inventory,
@@ -181,6 +199,7 @@ async def test_one_machine_answers_its_engine_and_each_filesystem_once(
     assert {(each.type, bool(each.control_plane_node_id)) for each in on_disk} == {
         ("console-logs", False),
         ("cached-filesets", False),
+        ("untracked-cached-fileset-directories", False),
         ("container-images", True),
         ("container-volumes", True),
     }
@@ -189,11 +208,15 @@ async def test_one_machine_answers_its_engine_and_each_filesystem_once(
     filesets = next(each for each in on_disk if each.type == "cached-filesets")
     # Only the fileset no replica mounts is reclaimable, by what it alone holds.
     assert (filesets.size_bytes, filesets.reclaimable_bytes) == (500 * GIB, 150 * GIB)
+    # A directory the node does not track is its own type, never reclaimable: nothing
+    # downloads it again. The filesystem's lost+found is not the platform's.
+    untracked = next(each for each in on_disk if each.type == "untracked-cached-fileset-directories")
+    assert (untracked.size_bytes, untracked.reclaimable_bytes) == (20 * GIB, 0)
     volumes = next(each for each in on_disk if each.type == "container-volumes")
     # The control plane's own state is never reclaimable; a volume nothing mounts is.
     assert (untraced["database"].size_bytes, untraced["database"].reclaimable_bytes) == (3 * GIB, 0)
     assert (volumes.size_bytes, volumes.reclaimable_bytes) == (2 * GIB, 2 * GIB)
-    assert machine.filesystems[0].other_bytes == 900 * GIB - 500 * GIB - GIB - 40 * GIB - 2 * GIB
+    assert machine.filesystems[0].other_bytes == 900 * GIB - 500 * GIB - 20 * GIB - GIB - 40 * GIB - 2 * GIB
 
 
 async def test_an_engine_the_control_plane_could_not_measure_stays_the_inference_nodes(
@@ -218,7 +241,7 @@ async def test_an_engine_the_control_plane_could_not_measure_stays_the_inference
     )
     images = [each for each in machine.filesystems[0].types if each.type == "container-images"]
     assert [(each.inference_node_id, each.size_bytes) for each in images] == [(INFERENCE_NODE_ID, 50 * GIB)]
-    assert machine.size_bytes == 50 * GIB
+    assert machine.platform_size_bytes == 50 * GIB
     # The cause is answered once, with every type it left unmeasured, and those types
     # appear on no filesystem.
     [unmeasured] = machine.unmeasured_types
@@ -246,8 +269,15 @@ async def test_a_list_row_is_short(
     inventory = await _inventory(monkeypatch)
     [machine] = _machines(inventory, control_plane_machine_id="abc", node_machine_id="abc")
     row = _list_row(machine, "cached-filesets")
-    # The least free filesystem that holds one of the platform's types.
-    assert row.free_bytes == min(each.free_bytes for each in machine.filesystems if each.types)
+    # The least free filesystem that holds one of the platform's types, named with its
+    # size, so its free bytes never read as the platform's.
+    least_free = min((each for each in machine.filesystems if each.types), key=lambda each: each.free_bytes)
+    assert row.least_free_filesystem is not None
+    assert (row.least_free_filesystem.device, row.least_free_filesystem.free_bytes) == (
+        least_free.device,
+        least_free.free_bytes,
+    )
+    assert row.platform_size_bytes == machine.platform_size_bytes
 
     assert row.type_sizes is not None
     assert (row.type_sizes.size_bytes, row.type_sizes.reclaimable_bytes) == (500 * GIB, 150 * GIB)

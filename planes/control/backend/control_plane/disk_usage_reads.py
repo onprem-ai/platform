@@ -88,7 +88,9 @@ class DiskUseOfType(BaseModel):
         description=(
             "What nothing uses now: removing it frees the space, and it is downloaded or made "
             "again when needed. Always 0: console-logs, inference-node-data, database, object-storage, "
-            "metrics."
+            "metrics, and untracked-cached-fileset-directories: directories in the cached "
+            "fileset directory the node does not track (copied in by hand, kept from an earlier "
+            "installation); nothing downloads them again."
         )
     )
     measured_at: datetime
@@ -155,8 +157,12 @@ class DiskUsageMachine(BaseModel):
         description="Filesystems that were not measured, with why; absent from filesystems."
     )
     unmeasured_types: list[UnmeasuredTypes]
-    size_bytes: int = Field(description="Every measured type together.")
-    reclaimable_bytes: int
+    platform_size_bytes: int = Field(
+        description="What the platform's measured types hold together, on every filesystem."
+    )
+    platform_reclaimable_bytes: int = Field(
+        description="What of platform_size_bytes nothing uses now; by type in filesystems."
+    )
 
 
 class DiskUsageListTypeSizes(BaseModel):
@@ -165,6 +171,17 @@ class DiskUsageListTypeSizes(BaseModel):
     type: DiskUsageType
     size_bytes: int
     reclaimable_bytes: int
+
+
+class DiskUsageLeastFreeFilesystem(BaseModel):
+    """The filesystem holding the platform's types with the least free space."""
+
+    model_config = _STRICT
+
+    device: str
+    size_bytes: int
+    free_bytes: int
+    used_percent: float
 
 
 class DiskUsageListRow(BaseModel):
@@ -176,15 +193,18 @@ class DiskUsageListRow(BaseModel):
     hostname: str
     inference_node_ids: list[uuid.UUID]
     control_plane_node_ids: list[uuid.UUID]
-    free_bytes: int | None = Field(
+    least_free_filesystem: DiskUsageLeastFreeFilesystem | None = Field(
         description=(
-            "Free bytes of the least free filesystem that holds the platform's types; null "
-            "when none was traced. The list is ordered by it, least free first."
+            "Of the filesystems holding the platform's types, the one with the least free "
+            "space; null when none was traced. The list is ordered by its free_bytes, least "
+            "free first."
         )
     )
-    size_bytes: int = Field(description="The platform's measured types together, every filesystem.")
-    reclaimable_bytes: int = Field(
-        description="What of size_bytes nothing uses now; get: by type, with what removing costs."
+    platform_size_bytes: int = Field(
+        description="What the platform's measured types hold together, on every filesystem."
+    )
+    platform_reclaimable_bytes: int = Field(
+        description="What of platform_size_bytes nothing uses now; get: by type, with what removing costs."
     )
     measured_at: datetime | None = Field(
         description="The oldest measurement in the row; null when nothing was measured."
@@ -489,8 +509,16 @@ def machines_of(
                     ),
                 )
             )
-        filesets = filesets_by_node[node_id]
-        if filesets or node.storage_inventory:
+        # The node's own partial downloads are hidden and never reported; a directory it
+        # reports without a cache key is one it does not track. The filesystem's own
+        # lost+found is neither.
+        filesets = [each for each in filesets_by_node[node_id] if each.cache_key is not None]
+        untracked = [
+            each
+            for each in filesets_by_node[node_id]
+            if each.cache_key is None and not (each.provider == "" and each.directory_name == "lost+found")
+        ]
+        if filesets or untracked or node.storage_inventory:
             weights_storage = next(
                 (
                     StorageInventoryEntry.model_validate(each)
@@ -516,6 +544,27 @@ def machines_of(
                         ),
                         measured_at=min(
                             (each.observed_at for each in filesets),
+                            default=node.latest_snapshot_at or node.first_seen_at,
+                        ),
+                    ),
+                )
+            )
+            machine.types.append(
+                (
+                    weights_storage.device if weights_storage else None,
+                    DiskUseOfType(
+                        type="untracked-cached-fileset-directories",
+                        inference_node_id=node_id,
+                        control_plane_node_id=None,
+                        size_bytes=sum(
+                            each.size_bytes if each.unshared_size_bytes is None else each.unshared_size_bytes
+                            for each in untracked
+                        ),
+                        # Nothing downloads them again, so none of it counts as
+                        # reclaimable: a person decides whether they go.
+                        reclaimable_bytes=0,
+                        measured_at=min(
+                            (each.observed_at for each in untracked),
                             default=node.latest_snapshot_at or node.first_seen_at,
                         ),
                     ),
@@ -572,8 +621,8 @@ def _machine_of_parts(machine: _MachineParts) -> DiskUsageMachine:
             )
             for (inference_node_id, control_plane_node_id, message, report_id), types in machine.failed.items()
         ],
-        size_bytes=sum(each.size_bytes for each in every_type),
-        reclaimable_bytes=sum(each.reclaimable_bytes for each in every_type),
+        platform_size_bytes=sum(each.size_bytes for each in every_type),
+        platform_reclaimable_bytes=sum(each.reclaimable_bytes for each in every_type),
     )
 
 
@@ -585,9 +634,18 @@ def _list_row(machine: DiskUsageMachine, type_name: DiskUsageType | None) -> Dis
         hostname=machine.hostname,
         inference_node_ids=machine.inference_node_ids,
         control_plane_node_ids=machine.control_plane_node_ids,
-        free_bytes=_free_bytes(machine),
-        size_bytes=machine.size_bytes,
-        reclaimable_bytes=machine.reclaimable_bytes,
+        least_free_filesystem=(
+            DiskUsageLeastFreeFilesystem(
+                device=least_free.device,
+                size_bytes=least_free.size_bytes,
+                free_bytes=least_free.free_bytes,
+                used_percent=least_free.used_percent,
+            )
+            if (least_free := _least_free_filesystem(machine)) is not None
+            else None
+        ),
+        platform_size_bytes=machine.platform_size_bytes,
+        platform_reclaimable_bytes=machine.platform_reclaimable_bytes,
         measured_at=min((each.measured_at for each in every_type), default=None),
         type_sizes=(
             DiskUsageListTypeSizes(
@@ -601,13 +659,17 @@ def _list_row(machine: DiskUsageMachine, type_name: DiskUsageType | None) -> Dis
     )
 
 
-def _free_bytes(machine: DiskUsageMachine) -> int | None:
-    return min((each.free_bytes for each in machine.filesystems if each.types), default=None)
+def _least_free_filesystem(machine: DiskUsageMachine) -> DiskUsageFilesystem | None:
+    return min(
+        (each for each in machine.filesystems if each.types),
+        key=lambda each: (each.free_bytes, each.device),
+        default=None,
+    )
 
 
 def _list_order(machine: DiskUsageMachine) -> tuple[bool, int, str]:
-    free = _free_bytes(machine)
-    return (free is None, free or 0, _key_of(machine))
+    least_free = _least_free_filesystem(machine)
+    return (least_free is None, least_free.free_bytes if least_free else 0, _key_of(machine))
 
 
 def _key_of(machine: DiskUsageMachine) -> str:
@@ -670,7 +732,9 @@ async def get_disk_usage(
     and other_bytes, what anything else uses. Exactly one of the three ids.
 
     The cached filesets and model images by name, and the deployments using each:
-    inference_nodes_model_artifacts_read, operation overview. Other images, volumes and
+    inference_nodes_model_artifacts_read, operation overview. Untracked cached fileset
+    directories by name: disk_usage_change, operation prune, with dry_run; ask the operator
+    before removing large ones, nothing downloads them again. Other images, volumes and
     build cache are answered as totals only.
     """
     given = [value for value in (machine_id, inference_node_id, control_plane_node_id) if value]

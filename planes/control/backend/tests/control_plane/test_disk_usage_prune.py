@@ -157,6 +157,7 @@ async def _prune(
     free_bytes: int | None = None,
     until_used_percent: float | None = None,
     remove_untracked=None,
+    untracked_cached_fileset_directories=(),
 ):
     async with sessions() as session:
         node = await session.get(InferenceNodeRow, inference_node_id)
@@ -172,6 +173,7 @@ async def _prune(
             trigger=TRIGGER,
             now=NOW,
             remove_untracked=remove_untracked,
+            untracked_cached_fileset_directories=untracked_cached_fileset_directories,
         )
         await session.commit()
         return pruned
@@ -277,13 +279,23 @@ async def test_a_real_prune_takes_the_items_out_of_the_desired_state_with_one_au
         assert len(record.parameters["removed"]) == 2
 
 
-async def _enable_cleanup(sessions: async_sessionmaker[AsyncSession], enabled: bool) -> None:
+async def _enable_cleanup(
+    sessions: async_sessionmaker[AsyncSession],
+    enabled: bool,
+    *,
+    start_at_used_percent: float = 90.0,
+    until_used_percent: float = 80.0,
+    untracked_cached_fileset_directories: bool = False,
+) -> None:
     async with sessions() as session:
         row = (await session.scalars(select(ControlPlaneSettingsRow))).first()
         if row is None:
             row = ControlPlaneSettingsRow(singleton_key=_SETTINGS_KEY, timezone="UTC", beta_features_enabled=[])
             session.add(row)
         row.automatic_disk_cleanup_enabled = enabled
+        row.automatic_disk_cleanup_start_at_used_percent = start_at_used_percent
+        row.automatic_disk_cleanup_until_used_percent = until_used_percent
+        row.automatic_disk_cleanup_untracked_cached_fileset_directories = untracked_cached_fileset_directories
         await session.commit()
 
 
@@ -517,9 +529,12 @@ async def _untracked(
         await session.commit()
 
 
-async def test_untracked_directories_go_first_largest_first(sessions: async_sessionmaker[AsyncSession]) -> None:
-    """Nothing can use a directory the node does not track. The filesystem's own
-    lost+found and a directory a desired set is about to take stay out."""
+async def test_untracked_directories_go_first_largest_first_only_when_asked_for(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """Nothing can use a directory the node does not track, but nothing downloads it
+    again: it goes only when asked for, and is listed as kept otherwise. The filesystem's
+    own lost+found and a directory a desired set is about to take stay out."""
     node_id = await _node(sessions)
     await _fileset(sessions, node_id, "org--old", size_gib=10, last_used_days_ago=300)
     await _untracked(sessions, node_id, "onprem-ai", "org--copied", size_gib=5)
@@ -531,14 +546,23 @@ async def test_untracked_directories_go_first_largest_first(sessions: async_sess
         await session.commit()
     await _untracked(sessions, node_id, upcoming.provider, upcoming.cache_key, size_gib=7)
 
-    pruned = await _prune(sessions, node_id, dry_run=True)
+    kept = await _prune(sessions, node_id, dry_run=True)
+
+    assert [(each.type, each.cache_key) for each in kept.response.items] == [("cached-fileset", "org--old")]
+    assert [
+        (each.provider, each.directory_name, each.size_bytes // GIB)
+        for each in kept.response.kept_untracked_cached_fileset_directories
+    ] == [(None, "kept-from-before", 20), ("onprem-ai", "org--copied", 5)]
+
+    pruned = await _prune(sessions, node_id, dry_run=True, untracked_cached_fileset_directories="all")
 
     assert [(each.type, each.provider, each.directory_name or each.cache_key) for each in pruned.response.items] == [
-        ("untracked-directory", None, "kept-from-before"),
-        ("untracked-directory", "onprem-ai", "org--copied"),
+        ("untracked-cached-fileset-directory", None, "kept-from-before"),
+        ("untracked-cached-fileset-directory", "onprem-ai", "org--copied"),
         ("cached-fileset", "onprem-ai", "org--old"),
     ]
     assert [each.expected_freed_bytes_so_far // GIB for each in pruned.response.items] == [20, 25, 35]
+    assert pruned.response.kept_untracked_cached_fileset_directories == []
 
 
 async def test_a_real_prune_has_the_node_delete_untracked_directories_and_keeps_what_it_refused(
@@ -555,7 +579,14 @@ async def test_a_real_prune_has_the_node_delete_untracked_directories_and_keeps_
             return pb.ErrorDetail(code="untracked-directory-in-use", message="A replica running on this node may use onprem-ai/org--mounted")
         return None
 
-    pruned = await _prune(sessions, node_id, dry_run=False, free_bytes=25 * GIB, remove_untracked=remove)
+    pruned = await _prune(
+        sessions,
+        node_id,
+        dry_run=False,
+        free_bytes=25 * GIB,
+        remove_untracked=remove,
+        untracked_cached_fileset_directories="all",
+    )
 
     assert asked == [(node_id, "onprem-ai", "org--copied"), (node_id, "onprem-ai", "org--mounted")]
     copied, mounted = pruned.response.items
@@ -567,7 +598,7 @@ async def test_a_real_prune_has_the_node_delete_untracked_directories_and_keeps_
     assert pruned.changed_inference_node_ids == [] and pruned.audited
     async with sessions() as session:
         [record] = (await session.scalars(select(ControlPlaneAuditLogRow))).all()
-        assert record.parameters["removed"] == [f"untracked-directory {node_id} onprem-ai/org--copied"]
+        assert record.parameters["removed"] == [f"untracked-cached-fileset-directory {node_id} onprem-ai/org--copied"]
         assert len(record.parameters["not_removed"]) == 1
 
 
@@ -577,8 +608,108 @@ async def test_an_untracked_directory_on_a_node_not_connected_here_stays_with_th
     node_id = await _node(sessions)
     await _untracked(sessions, node_id, "", "kept-from-before", size_gib=20)
 
-    pruned = await _prune(sessions, node_id, dry_run=False, remove_untracked=None)
+    pruned = await _prune(
+        sessions, node_id, dry_run=False, remove_untracked=None, untracked_cached_fileset_directories="all"
+    )
 
     [item] = pruned.response.items
     assert "not connected" in (item.error_message or "")
     assert pruned.response.expected_freed_bytes == 0
+
+
+async def test_the_automatic_cleanup_follows_its_settings(sessions: async_sessionmaker[AsyncSession]) -> None:
+    """At 85% full with a start at 80 and a stop at 70: 150 GiB to free. Without the
+    untracked switch the copied directory stays; with it, it goes first."""
+    node_id = await _node(sessions, used_gib=850)
+    await _fileset(sessions, node_id, "org--a", size_gib=100, last_used_days_ago=30)
+    await _fileset(sessions, node_id, "org--b", size_gib=100, last_used_days_ago=20)
+    await _untracked(sessions, node_id, "", "copied-by-hand", size_gib=100)
+    removed: list[str] = []
+
+    async def remove(inference_node_id: uuid.UUID, provider: str, directory_name: str):
+        removed.append(directory_name)
+        return None
+
+    await _enable_cleanup(sessions, True, start_at_used_percent=90, until_used_percent=70)
+    assert await AutomaticDiskCleanup(sessions).after_snapshot(node_id, remove) is False
+
+    await _enable_cleanup(sessions, True, start_at_used_percent=80, until_used_percent=70)
+    assert await AutomaticDiskCleanup(sessions).after_snapshot(node_id, remove) is True
+    assert (removed, await _desired_filesets(sessions)) == ([], [])
+
+
+async def test_the_automatic_cleanup_removes_untracked_directories_only_when_switched_on(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    node_id = await _node(sessions, used_gib=950)
+    await _fileset(sessions, node_id, "org--a", size_gib=100, last_used_days_ago=30)
+    await _untracked(sessions, node_id, "", "copied-by-hand", size_gib=200)
+    removed: list[str] = []
+
+    async def remove(inference_node_id: uuid.UUID, provider: str, directory_name: str):
+        removed.append(directory_name)
+        return None
+
+    await _enable_cleanup(sessions, True, untracked_cached_fileset_directories=True)
+
+    await AutomaticDiskCleanup(sessions).after_snapshot(node_id, remove)
+
+    # 950 of 1000 GiB down to 80% is 150 GiB: the untracked directory alone reaches it.
+    assert removed == ["copied-by-hand"]
+    assert await _desired_filesets(sessions) == ["org--a"]
+
+
+async def test_the_setting_refuses_a_stop_at_or_above_its_start(
+    client: tuple[AsyncClient, AsyncMock],
+) -> None:
+    http, _service = client
+    refused = await http.put(
+        "/api/config/automatic-disk-cleanup",
+        json={
+            "automatic_disk_cleanup_enabled": True,
+            "automatic_disk_cleanup_start_at_used_percent": 80,
+            "automatic_disk_cleanup_until_used_percent": 80,
+            "automatic_disk_cleanup_untracked_cached_fileset_directories": False,
+        },
+    )
+    assert refused.status_code == 422, refused.text
+    assert "below" in refused.text
+
+    current = await http.get("/api/config/automatic-disk-cleanup")
+    assert current.json() == {
+        "automatic_disk_cleanup_enabled": False,
+        "automatic_disk_cleanup_start_at_used_percent": 90.0,
+        "automatic_disk_cleanup_until_used_percent": 80.0,
+        "automatic_disk_cleanup_untracked_cached_fileset_directories": False,
+    }
+
+
+async def test_the_route_removes_only_the_untracked_directories_it_names(
+    sessions: async_sessionmaker[AsyncSession], client: tuple[AsyncClient, AsyncMock]
+) -> None:
+    """The operator may agree to one directory and not another: only the named go."""
+    http, service = client
+    node_id = await _node(sessions)
+    await _untracked(sessions, node_id, "onprem-ai", "org--copied", size_gib=5)
+    await _untracked(sessions, node_id, "", "kept-from-before", size_gib=20)
+    service.remove_untracked_cached_fileset_directory = AsyncMock(return_value=None)
+
+    pruned = await http.post(
+        "/api/v1/disk-usage/prune",
+        json={
+            "inference_node_id": str(node_id),
+            "untracked_cached_fileset_directories": [
+                {"inference_node_id": str(node_id), "provider": "onprem-ai", "directory_name": "org--copied"}
+            ],
+        },
+    )
+
+    assert pruned.status_code == 200, pruned.text
+    body = pruned.json()
+    assert [(each["type"], each["directory_name"]) for each in body["items"]] == [
+        ("untracked-cached-fileset-directory", "org--copied")
+    ]
+    assert [each["directory_name"] for each in body["kept_untracked_cached_fileset_directories"]] == [
+        "kept-from-before"
+    ]
+    service.remove_untracked_cached_fileset_directory.assert_awaited_once_with(node_id, "onprem-ai", "org--copied")

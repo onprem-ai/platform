@@ -153,3 +153,6 @@ How downloads work, and what a pause keeps: docs:guides/models-and-deployments/d
   To get space back, `disk_usage_change`, operation `prune` (unused, not used in 7 days,
   least recently used first) as a dry run first: show the operator the list, prune
   only once they agree. A pruned item is downloaded again when a deploy needs it.
+  Untracked cached fileset directories (files copied in by hand, kept from an earlier
+  installation) stay unless asked for; nothing downloads them again. When they are
+  large, ask the operator whether they may go, and prune them only on their word.

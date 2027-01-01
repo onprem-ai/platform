@@ -16,7 +16,9 @@ const { isDark } = useTheme()
 const colors = computed(() => timelineColors(isDark.value))
 const now = computed(() => Date.parse(props.data.as_of))
 const from = computed(() => now.value - props.data.summary_seconds * 1000)
-const layout = computed(() => pack(props.data.requests, from.value, now.value))
+const layout = computed<ReturnType<typeof pack>>(previous =>
+  pack(props.data.requests, from.value, now.value, previous?.laneById),
+)
 const height = computed(() => Math.max(96, layout.value.lanes * ROW_HEIGHT + 4))
 const axis = computed(() => timelineAxis(width.value, from.value, now.value))
 const active = shallowRef<LaneItem | null>(null)

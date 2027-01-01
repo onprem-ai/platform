@@ -24,6 +24,59 @@ function recorder() {
   return { ctx: ctx as unknown as CanvasRenderingContext2D, bars }
 }
 
+function request(id: string, start: number, end: number | null): RequestTiming {
+  return {
+    ...row, request_id: id, started_at: new Date(start).toISOString(),
+    ended_at: end === null ? null : new Date(end).toISOString(), outcome: end === null ? 'running' : 'served',
+  }
+}
+
+describe('Live lane assignments', () => {
+  it('reserves survivors before reusing a gap, dropping expired IDs and empty trailing lanes', () => {
+    const a = request('a', 0, 2000)
+    const b = request('b', 1000, null)
+    const c = request('c', 1500, 2000)
+    const first = pack([a, b, c], 0, 4000)
+    expect(first.items.map(i => i.lane)).toEqual([0, 1, 2])
+    const next = pack([b, request('d', 4500, null)], 4000, 6000, first.laneById)
+    expect(next.items.map(i => i.lane)).toEqual([1, 0])
+    expect(next.laneById).toEqual(new Map([['b', 1], ['d', 0]]))
+    expect(next.lanes).toBe(2)
+    expect(next.items[0].end).toBe(6000)
+    const empty = pack([], 6000, 8000, next.laneById)
+    expect(empty.lanes).toBe(0)
+    expect(empty.laneById.size).toBe(0)
+  })
+
+  it('fits delayed observations around pinned intervals and keeps pointer lookup in time order', () => {
+    const a = request('a', 0, 2000)
+    const b = request('b', 4000, 6000)
+    const first = pack([a, b], 0, 6000)
+    const next = pack([a, request('fits', 2000, 4000), request('overlaps', 3500, 5000), b], 0, 8000, first.laneById)
+    expect(next.byLane[0].map(i => i.row.request_id)).toEqual(['a', 'fits', 'b'])
+    expect(next.byLane[1].map(i => i.row.request_id)).toEqual(['overlaps'])
+    expect(requestAt(next.byLane, axis, axis.x(4200), 9)?.row.request_id).toBe('b')
+  })
+
+  it('keeps simultaneous starts at the right edge separate until a completion frees the lane', () => {
+    const a = request('a', 2000, null)
+    const b = request('b', 2000, null)
+    const first = pack([a, b], 0, 2000)
+    expect(first.lanes).toBe(2)
+    const next = pack([request('a', 2000, 4000), b, request('c', 4000, null)], 0, 4000, first.laneById)
+    expect(next.items.map(i => i.lane)).toEqual([0, 1, 0])
+  })
+
+  it('resolves a corrected overlap without moving unrelated requests', () => {
+    const a = request('a', 0, 2000)
+    const b = request('b', 2000, 3000)
+    const c = request('c', 3000, 4000)
+    const first = pack([a, b, c], 0, 4000)
+    const next = pack([request('a', 0, 2500), b, c], 0, 6000, first.laneById)
+    expect(next.items.map(i => i.lane)).toEqual([0, 1, 0])
+  })
+})
+
 describe('Request Concurrency canvas', () => {
   it('finds the exact request in the lane and excludes gutters and gaps', () => {
     const { byLane } = pack([

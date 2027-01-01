@@ -112,26 +112,54 @@ export interface LaneItem {
   lane: number
 }
 
-// Each bar reuses the first available lane. Two requests touching at an end
-// share a lane. A request that spans the left edge keeps its real start.
-export function pack(rows: RequestTiming[], from: number, now: number) {
-  const ends: number[] = []
+// A running request still occupies its lane at the snapshot boundary.
+// Completed requests can share an endpoint with the next request.
+function before(a: LaneItem, b: LaneItem) {
+  return a.row.ended_at !== null && a.end <= b.start
+}
+
+function insertIfFree(lane: LaneItem[], item: LaneItem) {
+  const last = lane[lane.length - 1]
+  if (!last || before(last, item)) {
+    lane.push(item)
+    return true
+  }
+  if (!before(item, last)) return false
+
+  // An older request can arrive late. Fit it into a gap without displacing
+  // any later request or breaking the time order used for pointer lookup.
+  const next = lane.findIndex(other => !before(other, item))
+  if (!before(item, lane[next])) return false
+  lane.splice(next, 0, item)
+  return true
+}
+
+// The gateway window is sorted by start time. Reserve returning requests
+// first so an expiry at the left edge cannot reshuffle the whole chart.
+export function pack(rows: RequestTiming[], from: number, now: number, previous?: ReadonlyMap<string, number>) {
   const byLane: LaneItem[][] = []
   const items: LaneItem[] = []
+  const laneById = new Map<string, number>()
   for (const row of rows) {
     const start = Date.parse(row.started_at)
     const end = row.ended_at === null ? now : Date.parse(row.ended_at)
     if (end < from || start > now) continue
-    let lane = ends.findIndex(last => last <= start)
-    if (lane < 0) {
-      lane = ends.length
-      byLane.push([])
-    }
-    ends[lane] = end
     const wait = row.time_to_first_token_seconds
-    const item = { row, start, end, first: wait === null ? null : start + wait * 1000, lane }
+    const item = { row, start, end, first: wait === null ? null : start + wait * 1000, lane: -1 }
     items.push(item)
-    byLane[lane].push(item)
+    const lane = previous?.get(row.request_id)
+    if (lane === undefined) continue
+    while (byLane.length <= lane) byLane.push([])
+    if (insertIfFree(byLane[lane], item)) item.lane = lane
   }
-  return { items, lanes: ends.length, byLane }
+  for (const item of items) {
+    if (item.lane < 0) {
+      let lane = 0
+      while (lane < byLane.length && !insertIfFree(byLane[lane], item)) lane++
+      if (lane === byLane.length) byLane.push([item])
+      item.lane = lane
+    }
+    laneById.set(item.row.request_id, item.lane)
+  }
+  return { items, lanes: byLane.length, byLane, laneById }
 }

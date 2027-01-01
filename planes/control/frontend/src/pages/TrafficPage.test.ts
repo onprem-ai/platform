@@ -107,6 +107,24 @@ describe('Traffic', () => {
     }
   })
 
+  it('keeps a selected request in its lane when the live window rolls forward', async () => {
+    const expired = { ...row, started_at: date(99), ended_at: date(101) }
+    const survivor = { ...row, request_id: 'survivor', started_at: date(100), ended_at: date(300) }
+    const timeline = mount(RequestTimeline, { props: { data: { ...data, requests: [expired, survivor] } } })
+    const host = timeline.get('[aria-label^="Requests by time"]')
+    try {
+      await host.trigger('keydown.left')
+      expect(host.get('.pointer-events-none').attributes('style')).toContain('top: 20px')
+      await timeline.setProps({ data: { ...data, as_of: date(402), requests: [{ ...survivor }, { ...row, request_id: 'new' }] } })
+      expect(host.get('.pointer-events-none').attributes('style')).toContain('top: 20px')
+      expect(timeline.get('[role="tooltip"]').text()).toContain('#survivo')
+      await host.trigger('keydown.right')
+      expect(host.get('.pointer-events-none').attributes('style')).toContain('top: 4px')
+    } finally {
+      timeline.unmount()
+    }
+  })
+
   it('focuses a replica without dropping other lanes or scatter points, then restores the fleet', async () => {
     const page = mount(TrafficPage)
     const replica = { ...data, request_count: 1, failed_requests: 0,

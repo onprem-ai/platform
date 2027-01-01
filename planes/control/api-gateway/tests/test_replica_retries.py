@@ -258,20 +258,20 @@ async def test_engine_streaming_uses_the_gateway_refresh_and_keeps_the_last_succ
     settings = GatewaySettings()
     membership = PostgresInferenceApiTunnelSecurity(database_url="unused", gateway_settings=settings)
     pool = AsyncMock()
-    assert not settings.stream_for_non_streaming_clients
+    assert not settings.stream_from_engine_return_json
     pool.fetchrow.return_value = {
         "api_gateway_retries_enabled": False,
         "api_gateway_retry_max_attempts": 3,
         "api_gateway_retry_backoff_milliseconds": 10,
-        "api_gateway_stream_for_non_streaming_clients": True,
+        "api_gateway_stream_from_engine_return_json": True,
     }
     await membership._refresh_gateway_settings(pool)
-    assert settings.stream_for_non_streaming_clients
+    assert settings.stream_from_engine_return_json
     assert not settings.retries.enabled
     pool.fetchrow.side_effect = RuntimeError("___probe___database unavailable")
     await membership._refresh_gateway_settings(pool)
-    assert settings.stream_for_non_streaming_clients and not settings.retries.enabled
+    assert settings.stream_from_engine_return_json and not settings.retries.enabled
     pool.fetchrow.side_effect = None
     pool.fetchrow.return_value = None
     await membership._refresh_gateway_settings(pool)
-    assert not settings.stream_for_non_streaming_clients and settings.retries.enabled
+    assert not settings.stream_from_engine_return_json and settings.retries.enabled

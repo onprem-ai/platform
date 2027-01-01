@@ -7,13 +7,22 @@ vi.mock('axios', () => ({ default: { get: vi.fn(), put: vi.fn() } }))
 vi.mock('vue-sonner', () => ({ toast: { success: vi.fn() } }))
 
 const path = '/api/config/api-gateway-streaming'
-const setting = (value: boolean) => ({ api_gateway_stream_for_non_streaming_clients: value })
+const setting = (value: boolean) => ({ api_gateway_stream_from_engine_return_json: value })
 const render = () => mount(ApiGatewayStreamingSettingsCard, {
   global: { stubs: { DisabledReason: true } },
 })
 
-describe('Engine streaming', () => {
+describe('Stream from engine, return JSON', () => {
   beforeEach(() => vi.resetAllMocks())
+
+  it('explains the response format and which requests stay unchanged', async () => {
+    vi.mocked(axios.get).mockResolvedValue({ data: setting(false) })
+    const card = render()
+    await flushPromises()
+    expect(card.text()).toContain('Stream from engine, return JSON')
+    const hint = card.get('input').attributes('aria-describedby')
+    expect(card.get('#' + hint).text()).toBe('Existing streaming requests are unaffected.')
+  })
 
   it.each([false, true])('reads %s and saves the opposite choice', async (enabled) => {
     vi.mocked(axios.get).mockResolvedValue({ data: setting(enabled) })

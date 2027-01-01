@@ -66,7 +66,7 @@ class GatewaySettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, validate_assignment=True)
 
     retries: ReplicaRetrySettings = ReplicaRetrySettings()
-    stream_for_non_streaming_clients: bool = False
+    stream_from_engine_return_json: bool = False
 
 
 def never_took_the_request(refusal_code: str | None) -> bool:

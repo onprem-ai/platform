@@ -189,13 +189,14 @@ Every forwarded response names the replica that answered in
 Request headers starting with `X-Onprem-Ai-` are this gateway's own: one a client sends is
 removed before the request reaches a node.
 
-### Engine streaming for non-streaming clients
+### Stream from engine, return JSON
 
-In **Configuration → Network → Engine streaming**, an administrator can ask all API
+In **Configuration → Network → Stream from engine, return JSON**, an administrator can ask all API
 gateways to request a stream from the engine even when the client wants a single JSON
 response. The option starts off. The gateway reads it with its other settings once a
-second. Saving a change affects new requests only. The setting is available through
-`GET` and `PUT /api/config/api-gateway-streaming`.
+second. Saving a change affects new requests only. Read or update the Boolean field
+`api_gateway_stream_from_engine_return_json` with `GET` or `PUT` on
+`/api/config/api-gateway-streaming`.
 
 This applies to POST requests to `/v1/chat/completions`, `/v1/completions` and
 `/v1/messages`, including paths under a model prefix. The gateway leaves explicit

@@ -1407,11 +1407,13 @@ async def update_replica_removal_settings(
 class ApiGatewayStreamingSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    api_gateway_stream_for_non_streaming_clients: bool = Field(
+    api_gateway_stream_from_engine_return_json: bool = Field(
         description=(
-            "Request streamed engine responses for new non-streaming Chat Completions, "
-            "Completions and Messages calls on all API gateways. Return one JSON answer "
-            "to the client. Off by default. Requires engine streaming support."
+            "For new non-streaming Chat Completions, Completions and Messages calls, "
+            "ask the engine to stream and return one JSON response to the client. "
+            "Existing streaming requests are unaffected. Off by default. All API gateways "
+            "read this saved setting about once a second. Requires streaming support. "
+            "A broken stream or one exceeding 32 MiB including framing fails without a retry."
         )
     )
 
@@ -1424,8 +1426,8 @@ async def get_api_gateway_streaming_settings(
     """Read whether the API gateway asks engines to stream for non-streaming clients."""
     row = await _read_settings(session)
     return ApiGatewayStreamingSettings(
-        api_gateway_stream_for_non_streaming_clients=(
-            row.api_gateway_stream_for_non_streaming_clients if row is not None else False
+        api_gateway_stream_from_engine_return_json=(
+            row.api_gateway_stream_from_engine_return_json if row is not None else False
         )
     )
 
@@ -1436,8 +1438,7 @@ async def update_api_gateway_streaming_settings(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_WRITE))],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ApiGatewayStreamingSettings:
-    """Set engine streaming for non-streaming clients. Applies to new requests within
-    about a second. A broken stream fails the request without replaying it."""
+    """Choose whether to stream from the engine and return JSON to non-streaming clients."""
     await record_audit(
         session,
         action="settings.api-gateway-streaming.update",
@@ -1451,13 +1452,13 @@ async def update_api_gateway_streaming_settings(
     )
     try:
         row = await _get_or_create_settings(session)
-        row.api_gateway_stream_for_non_streaming_clients = body.api_gateway_stream_for_non_streaming_clients
+        row.api_gateway_stream_from_engine_return_json = body.api_gateway_stream_from_engine_return_json
         await session.commit()
     except Exception as exc:
         await session.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to store the API gateway streaming setting ({type(exc).__name__}): {exc}",
+            detail=f"Failed to store the API gateway setting for non-streaming clients ({type(exc).__name__}): {exc}",
         ) from exc
     return body
 

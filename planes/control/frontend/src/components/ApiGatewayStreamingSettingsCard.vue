@@ -10,7 +10,7 @@ import DisabledReason from '@/components/DisabledReason.vue'
 import { apiFailureOf, type ApiFailure } from '@/utils/error'
 
 interface StreamingSettings {
-  api_gateway_stream_for_non_streaming_clients: boolean
+  api_gateway_stream_from_engine_return_json: boolean
 }
 
 const path = '/api/config/api-gateway-streaming'
@@ -20,14 +20,14 @@ const saving = ref(false)
 const failure = ref<ApiFailure | null>(null)
 
 function apply(settings: StreamingSettings) {
-  saved.value = enabled.value = settings.api_gateway_stream_for_non_streaming_clients
+  saved.value = enabled.value = settings.api_gateway_stream_from_engine_return_json
 }
 
 onMounted(async () => {
   try {
     apply((await axios.get<StreamingSettings>(path)).data)
   } catch (error) {
-    failure.value = apiFailureOf(error, 'Could not read the engine streaming setting')
+    failure.value = apiFailureOf(error, 'Could not read the setting for non-streaming clients')
   }
 })
 
@@ -37,12 +37,12 @@ async function save() {
   saving.value = true
   try {
     const response = await axios.put<StreamingSettings>(path, {
-      api_gateway_stream_for_non_streaming_clients: enabled.value,
+      api_gateway_stream_from_engine_return_json: enabled.value,
     })
     apply(response.data)
-    toast.success('Engine streaming setting saved. API gateways read it within a second.')
+    toast.success('Setting saved. API gateways apply it to new requests within a second.')
   } catch (error) {
-    failure.value = apiFailureOf(error, 'Could not save the engine streaming setting')
+    failure.value = apiFailureOf(error, 'Could not save the setting for non-streaming clients')
   } finally {
     saving.value = false
   }
@@ -54,29 +54,35 @@ async function save() {
     <CardHeader>
       <CardTitle class="flex items-center gap-2">
         <Activity class="size-5" />
-        Engine streaming
+        Stream from engine, return JSON
       </CardTitle>
       <p class="text-sm text-muted-foreground">
-        Measure time to first token and decode speed in Experience even when clients
-        request one JSON response. The client still receives the complete answer at once.
+        The gateway receives a stream so Experience can measure time to first token
+        and decode speed. The client still gets one complete JSON response.
       </p>
     </CardHeader>
     <CardContent class="space-y-4">
-      <label v-if="saved !== null" class="flex items-center gap-2 text-sm">
-        <input v-model="enabled" type="checkbox" class="size-4" :disabled="saving" />
-        Stream from the engine for non-streaming clients
-      </label>
+      <div v-if="saved !== null" class="space-y-1">
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="enabled" type="checkbox" class="size-4" :disabled="saving"
+            aria-describedby="engine-stream-scope" />
+          Stream from the engine for non-streaming clients
+        </label>
+        <p id="engine-stream-scope" class="pl-6 text-xs text-muted-foreground">
+          Existing streaming requests are unaffected.
+        </p>
+      </div>
       <p v-else-if="!failure" role="status" class="text-sm text-muted-foreground">Loading setting…</p>
       <p class="text-xs text-muted-foreground">
         Off by default. Applies to new Chat Completions, Completions and Messages requests on all API gateways.
-        Engines must support streaming. The gateway buffers up to 32 MiB per stream.
-        A broken stream returns an error without repeating the request.
+        Engines must support streaming. The gateway buffers the answer in memory.
+        If the stream breaks or exceeds 32 MiB including framing, the request fails without a retry.
       </p>
       <ApiFailureMessage v-if="failure" :failure="failure" class="text-sm text-destructive" />
       <div class="flex items-center justify-end gap-2">
         <Button :disabled="saved === null || saving" @click="save">
           <Loader2 v-if="saving" class="mr-2 size-4 animate-spin" aria-label="Saving" />
-          Save engine streaming
+          Save setting
         </Button>
         <DisabledReason
           :reason="failure && saved === null ? 'Reload the page to read the current setting before saving.' : null"

@@ -62,7 +62,7 @@ API_GATEWAY_DATABASE_GRANTS: dict[str, tuple[str, ...]] = {
         "api_gateway_retries_enabled",
         "api_gateway_retry_max_attempts",
         "api_gateway_retry_backoff_milliseconds",
-        "api_gateway_stream_for_non_streaming_clients",
+        "api_gateway_stream_from_engine_return_json",
     ),
 }
 

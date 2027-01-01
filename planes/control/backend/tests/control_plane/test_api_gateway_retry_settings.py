@@ -114,14 +114,14 @@ def test_the_api_gateway_role_may_read_exactly_these_settings() -> None:
         "api_gateway_retries_enabled",
         "api_gateway_retry_max_attempts",
         "api_gateway_retry_backoff_milliseconds",
-        "api_gateway_stream_for_non_streaming_clients",
+        "api_gateway_stream_from_engine_return_json",
     )
 
 
 @pytest.mark.asyncio
 async def test_engine_streaming_is_explicit_persistent_and_audited(retries_api) -> None:
     path = "/api/config/api-gateway-streaming"
-    field = "api_gateway_stream_for_non_streaming_clients"
+    field = "api_gateway_stream_from_engine_return_json"
     client = retries_api.client
     assert (await client.get(path)).json() == {field: False}
     for invalid in ({}, {field: None}, {field: "true"}, {field: True, "extra": 1}):

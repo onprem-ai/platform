@@ -130,7 +130,7 @@ WHERE replicas.removal_requested_at IS NULL
 #: The administrator's gateway settings (replica_retries.py); the row may not exist yet.
 _GATEWAY_SETTINGS_QUERY = """
 SELECT api_gateway_retries_enabled, api_gateway_retry_max_attempts,
-       api_gateway_retry_backoff_milliseconds, api_gateway_stream_for_non_streaming_clients
+       api_gateway_retry_backoff_milliseconds, api_gateway_stream_from_engine_return_json
 FROM control_plane_settings
 """
 
@@ -681,8 +681,8 @@ class PostgresInferenceApiTunnelSecurity(InferenceApiTunnelSecurity):
                 row["api_gateway_retry_backoff_milliseconds"],
             )
         )
-        self.gateway_settings.stream_for_non_streaming_clients = (
-            row is not None and row["api_gateway_stream_for_non_streaming_clients"]
+        self.gateway_settings.stream_from_engine_return_json = (
+            row is not None and row["api_gateway_stream_from_engine_return_json"]
         )
 
     async def refresh_once(self) -> None:

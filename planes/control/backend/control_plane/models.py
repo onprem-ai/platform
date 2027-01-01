@@ -489,7 +489,7 @@ class ControlPlaneSettingsRow(Base):
     # the node default, 30 seconds; 0 means no wait for running requests.
     replica_removal_request_grace_seconds: Mapped[int | None] = mapped_column(Integer())
     # Request a stream from the engine and assemble one JSON response for the client.
-    api_gateway_stream_for_non_streaming_clients: Mapped[bool] = mapped_column(
+    api_gateway_stream_from_engine_return_json: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
     # Whether the API gateway sends a request again to another replica of the same model

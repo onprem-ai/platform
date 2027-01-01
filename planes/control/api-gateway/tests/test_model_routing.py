@@ -426,7 +426,7 @@ def sse(*events):
 @pytest.fixture
 def internal_stream(client, monkeypatch):
     http, registry = client
-    monkeypatch.setattr(main.gateway_settings, "stream_for_non_streaming_clients", True)
+    monkeypatch.setattr(main.gateway_settings, "stream_from_engine_return_json", True)
     registry.metrics.sparklines.generations = GenerationRecorder()
     registry.content_type = b"text/event-stream; charset=utf-8"
     registry.reply = sse(

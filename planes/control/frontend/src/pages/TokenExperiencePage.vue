@@ -64,7 +64,7 @@ const status = computed(() => {
           <strong>What one request experiences</strong>
           <p>The marker on each gauge shows the median over one minute. The bright arc spans the 10th to 90th percentiles. Better results sit on the right.</p>
           <p>Each dot is a successful call. Larger dots mean more output tokens. The line shows a 30-second median when at least three calls qualify.</p>
-          <p>The wait ends when the gateway sees the first text, reasoning or tool event. With engine streaming enabled, a non-streaming client still waits for the full answer. Speed uses the reported output tokens divided by the remaining time. Both plots require more than 0.2 seconds of generation and a token count.</p>
+          <p>The wait ends when the gateway sees the first text, reasoning or tool event. Clients that request one JSON response still wait for the full answer. Speed uses the reported output tokens divided by the remaining time. Both plots require more than 0.2 seconds of generation and a token count.</p>
           <p>The timeline includes waiting, failed and non-streamed calls. A pink end marks a failure or cancellation, even after HTTP 200. Events can contain several tokens.</p>
           <p>Point to a request or focus a chart and use the arrow keys. Pause to inspect a time range. Use Ctrl or Command with the wheel to zoom.</p>
         </PopoverContent>

@@ -416,7 +416,7 @@ async def test_internal_stream_keeps_the_client_waiting_and_releases_the_tunnel(
 ) -> None:
     url, engine, connection, metrics = gateway
     metrics.sparklines.generations = GenerationRecorder()
-    monkeypatch.setattr(main.gateway_settings, "stream_for_non_streaming_clients", True)
+    monkeypatch.setattr(main.gateway_settings, "stream_from_engine_return_json", True)
     observed = asyncio.Event()
     original = main.RequestAccounting.observe_engine_event
 
@@ -436,7 +436,7 @@ async def test_internal_stream_keeps_the_client_waiting_and_releases_the_tunnel(
         row, = GenerationBatch.model_validate_json(await metrics.sparklines.generations.take()).requests
         assert row.outcome == "running" and row.first_token_ms is not None and row.output_events == 1
         # Changing the setting mid-answer only affects subsequent calls.
-        monkeypatch.setattr(main.gateway_settings, "stream_for_non_streaming_clients", False)
+        monkeypatch.setattr(main.gateway_settings, "stream_from_engine_return_json", False)
         if disconnect:
             waiting.cancel()
             with pytest.raises(asyncio.CancelledError):

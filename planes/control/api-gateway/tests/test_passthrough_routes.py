@@ -250,7 +250,7 @@ async def test_the_v1_body_routed_paths_still_win_over_the_catch_all(passthrough
 
 async def test_only_generation_json_is_rewritten_on_prefixed_routes(passthrough_gateway, monkeypatch):
     client, registry = passthrough_gateway
-    monkeypatch.setattr(main.gateway_settings, "stream_for_non_streaming_clients", True)
+    monkeypatch.setattr(main.gateway_settings, "stream_from_engine_return_json", True)
     path = f"/{ROUTING_MODEL_ID}/v1/completions"
     response = await client.post(path, json={"prompt": "hi"})
     assert response.json() == {"ok": True}

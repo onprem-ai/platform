@@ -1665,7 +1665,7 @@ async def route_request_by_model_name(operation_path: str, request: Request) -> 
         return _refusal(path, 400, str(error), RejectionReason.INVALID_REQUEST)
     internal_body = (
         engine_stream_body(payload, operation)
-        if gateway_settings.stream_for_non_streaming_clients and request.method == "POST"
+        if gateway_settings.stream_from_engine_return_json and request.method == "POST"
         else None
     )
     if payload.get("stream") is True:
@@ -2028,7 +2028,7 @@ async def route_by_model_path_prefix(
 
     internal_body = None
     operation_on_engine = operation_label(engine_path)
-    if (gateway_settings.stream_for_non_streaming_clients and request.method == "POST"
+    if (gateway_settings.stream_from_engine_return_json and request.method == "POST"
             and operation_on_engine in ("chat_completions", "completions", "messages")):
         try:
             payload = parse_outside_json(body)

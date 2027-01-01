@@ -41,7 +41,7 @@ interface Scale {
 
 export const scales: Record<Metric, Scale> = {
   decode_tokens_per_second: {
-    heading: 'Decode speed', unit: 'tok/s', min: 1, max: 200, reversed: false,
+    heading: 'Decode speed', unit: 'tokens/sec', min: 1, max: 200, reversed: false,
     ticks: [1, 5, 10, 20, 40, 100, 200],
     bands: [
       { from: 0, label: 'Slower than reading', tone: 'slow' },
@@ -52,7 +52,7 @@ export const scales: Record<Metric, Scale> = {
     ],
   },
   time_to_first_token_seconds: {
-    heading: 'Time to first token', unit: 's', min: 0.1, max: 60, reversed: true,
+    heading: 'Time to first token', unit: 'sec', min: 0.1, max: 60, reversed: true,
     ticks: [0.1, 1, 10, 60],
     bands: [
       { from: 0, label: 'Flow holds', tone: 'fast' },

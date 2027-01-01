@@ -62,7 +62,7 @@ const status = computed(() => {
         </PopoverTrigger>
         <PopoverContent align="start" class="w-80 max-w-[90vw] space-y-2 text-sm">
           <strong>What one request experiences</strong>
-          <p>Each needle shows the median over one minute. The bright arc spans the 10th to 90th percentiles. Better results sit on the right.</p>
+          <p>The marker on each gauge shows the median over one minute. The bright arc spans the 10th to 90th percentiles. Better results sit on the right.</p>
           <p>Each dot is a successful call. Larger dots mean more output tokens. The line shows a 30-second median when at least three calls qualify.</p>
           <p>The wait ends at the first text, reasoning or tool event. Speed uses the reported output tokens divided by the remaining time. Both plots require more than 0.2 seconds of generation and a token count.</p>
           <p>The timeline includes waiting, failed and non-streamed calls. A pink end marks a failure or cancellation, even after HTTP 200. Events can contain several tokens.</p>

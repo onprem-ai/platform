@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { pack, position, scales, type RequestTiming, type TokenExperience } from '@/components/token-experience/measurements'
+import ExperienceGauge from '@/components/token-experience/ExperienceGauge.vue'
 import TokenExperiencePage from './TokenExperiencePage.vue'
 
 const store = reactive({
@@ -35,6 +36,24 @@ describe('Token experience', () => {
     expect(position(scales.time_to_first_token_seconds, 60)).toBe(0)
   })
 
+  it('keeps the median inside the percentile arc when the first-token scale is reversed', async () => {
+    const gauge = mount(ExperienceGauge, {
+      props: { metric: 'time_to_first_token_seconds', spread: { p10: 0.1, p50: 0.5, p90: 60 } },
+    })
+    expect(gauge.get('.spread').attributes('stroke-dasharray')).toBe('100 100')
+    expect(gauge.get('.spread').attributes('stroke-dashoffset')).toBe('0')
+    expect(gauge.get('strong').text()).toBe('0.5')
+    expect(gauge.get('.marker').attributes('style')).toMatch(/rotate\(\d/)
+    await gauge.setProps({ spread: { p10: 10, p50: 10, p90: 10 } })
+    expect(gauge.get('.marker').attributes('style')).toMatch(/rotate\(-/)
+    expect(gauge.get('.spread').attributes('stroke-dasharray')).toBe('0 100')
+    await gauge.setProps({ spread: null })
+    expect(gauge.get('strong').text()).toBe('N/A')
+    expect(gauge.find('.marker').exists()).toBe(false)
+    expect(gauge.find('.spread').exists()).toBe(false)
+    gauge.unmount()
+  })
+
   it('packs overlapping calls in separate lanes until the first free instant', () => {
     const layout = pack([row, { ...row, ended_at: null, outcome: 'running' },
       { ...row, started_at: date(395), ended_at: date(396) }], 392000, 400000, 400000)
@@ -54,7 +73,10 @@ describe('Token experience', () => {
       expect(page.get('[role="alert"]').text()).toContain('No recent')
       store.apiGatewaySparklines = { generated_at: data.as_of, token_experience: data }
       await nextTick()
-      expect(page.findAll('svg[viewBox="0 0 210 110"]')).toHaveLength(2)
+      const gauges = page.findAll('[role="group"][aria-labelledby]')
+      expect(gauges).toHaveLength(2)
+      expect(gauges.map(gauge => gauge.get('strong').text())).toEqual(['20', '1'])
+      expect(gauges.map(gauge => gauge.get('h2').text())).toEqual(['Decode speed', 'Time to first token'])
       expect(page.findAll('circle.fast, circle.mid, circle.high')).toHaveLength(2)
       expect(page.text()).toContain('1 failed')
       await page.get('[aria-label^="Requests by time"]').trigger('keydown.left')

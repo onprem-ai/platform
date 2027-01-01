@@ -59,7 +59,7 @@ from grpc_status import rpc_status
 from pydantic import BaseModel, ConfigDict
 
 from api_gateway.error_reports import FailureStreak
-from api_gateway.replica_retries import ReplicaRetrySettings, ReplicaRetrySettingsSource
+from api_gateway.replica_retries import GatewaySettings, ReplicaRetrySettings
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -127,10 +127,10 @@ JOIN desired_inference_services AS services
 WHERE replicas.removal_requested_at IS NULL
 """
 
-#: The administrator's retry setting (replica_retries.py); the row may not exist yet.
-_RETRY_SETTINGS_QUERY = """
+#: The administrator's gateway settings (replica_retries.py); the row may not exist yet.
+_GATEWAY_SETTINGS_QUERY = """
 SELECT api_gateway_retries_enabled, api_gateway_retry_max_attempts,
-       api_gateway_retry_backoff_milliseconds
+       api_gateway_retry_backoff_milliseconds, api_gateway_stream_for_non_streaming_clients
 FROM control_plane_settings
 """
 
@@ -584,14 +584,14 @@ class PostgresInferenceApiTunnelSecurity(InferenceApiTunnelSecurity):
         database_url: str,
         refresh_interval_seconds: float = REFRESH_INTERVAL_SECONDS,
         max_stale_seconds: float = MAX_STALE_SECONDS,
-        retry_settings: ReplicaRetrySettingsSource | None = None,
+        gateway_settings: GatewaySettings | None = None,
     ) -> None:
         super().__init__(max_stale_seconds=max_stale_seconds)
         self._database_url = database_url
-        # The administrator's retry setting, read with every refresh (replica_retries.py).
-        self.retry_settings = retry_settings if retry_settings is not None else ReplicaRetrySettingsSource()
-        self._retry_settings_streak = FailureStreak(
-            domain="api-gateway-settings", operation="read the API gateway retry setting"
+        # The administrator's gateway settings, read with every refresh (replica_retries.py).
+        self.gateway_settings = gateway_settings if gateway_settings is not None else GatewaySettings()
+        self._gateway_settings_streak = FailureStreak(
+            domain="api-gateway-settings", operation="read the API gateway settings"
         )
         self._refresh_interval_seconds = refresh_interval_seconds
         self._pool: Any | None = None
@@ -658,21 +658,21 @@ class PostgresInferenceApiTunnelSecurity(InferenceApiTunnelSecurity):
                     )
                 self._consecutive_refresh_failures = 0
 
-    async def _refresh_retry_settings(self, pool: Any) -> None:
-        """Read the retry setting; a failed read keeps the last values and writes one
+    async def _refresh_gateway_settings(self, pool: Any) -> None:
+        """Read the gateway settings; a failed read keeps the last values and writes one
         report per streak. It never fails the membership refresh: the inference nodes'
         certificates matter more than a retry setting."""
         try:
-            row = await pool.fetchrow(_RETRY_SETTINGS_QUERY)
+            row = await pool.fetchrow(_GATEWAY_SETTINGS_QUERY)
         except Exception as error:  # noqa: BLE001 -- kept whole in the streak's report
-            self._retry_settings_streak.failed(
-                "Could not read the API gateway retry setting "
-                f"({type(error).__name__}): {error} -- keeping {self.retry_settings.current()}",
+            self._gateway_settings_streak.failed(
+                "Could not read the API gateway settings "
+                f"({type(error).__name__}): {error} -- keeping {self.gateway_settings}",
                 error,
             )
             return
-        self._retry_settings_streak.succeeded()
-        self.retry_settings.replace(
+        self._gateway_settings_streak.succeeded()
+        self.gateway_settings.retries = (
             ReplicaRetrySettings()
             if row is None
             else ReplicaRetrySettings.from_columns(
@@ -680,6 +680,9 @@ class PostgresInferenceApiTunnelSecurity(InferenceApiTunnelSecurity):
                 row["api_gateway_retry_max_attempts"],
                 row["api_gateway_retry_backoff_milliseconds"],
             )
+        )
+        self.gateway_settings.stream_for_non_streaming_clients = (
+            row is not None and row["api_gateway_stream_for_non_streaming_clients"]
         )
 
     async def refresh_once(self) -> None:
@@ -691,7 +694,7 @@ class PostgresInferenceApiTunnelSecurity(InferenceApiTunnelSecurity):
         removed_rows = await pool.fetch(_REMOVED_INFERENCE_NODES_QUERY)
         adopted_rows = await pool.fetch(_ADOPTED_IDENTITIES_QUERY)
         replica_rows = await pool.fetch(_DESIRED_REPLICAS_QUERY)
-        await self._refresh_retry_settings(pool)
+        await self._refresh_gateway_settings(pool)
         snapshot = InferenceNodeMembershipSnapshot(
             certificates=tuple(
                 InferenceNodeCertificateRecord(

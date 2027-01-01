@@ -170,7 +170,7 @@ class ResponseUsageScan:
             )
 
 
-def _observe_event(sample: GenerationCounters, payload: dict[str, Any]) -> None:
+def observe_output_event(sample: GenerationCounters, payload: dict[str, Any]) -> None:
     """Read the existing scan's decoded event once, counting at most one output per event."""
     kind = payload.get("type")
     if payload.get("error") is not None or kind == "error":
@@ -254,7 +254,7 @@ class StreamingResponseUsageScan(ResponseUsageScan):
             if "usage" in payload or payload.get("type") == "message_start":
                 self._absorb(usage_from_payload(payload))
             if sample is not None:
-                _observe_event(sample, payload)
+                observe_output_event(sample, payload)
 
 
 class JsonBufferingUsageScan(ResponseUsageScan):

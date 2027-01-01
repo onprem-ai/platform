@@ -9,6 +9,7 @@ slot busy, and a first-token deadline that grows with the prompt. The timings ar
 from __future__ import annotations
 
 import asyncio
+import json
 import socket
 
 import httpx
@@ -25,6 +26,7 @@ from api_gateway.request_timing import (
     REQUEST_TIMEOUT_SECONDS,
     first_token_deadline_seconds,
 )
+from api_gateway.token_experience import GenerationBatch, GenerationRecorder
 from api_gateway.tunnel import InferenceTunnelRegistry
 from onprem_ai.platform.v1 import inference_api_tunnel_pb2 as pb
 
@@ -406,3 +408,46 @@ async def test_a_cancelled_caller_stays_cancelled_while_it_waits_for_a_cancel() 
     finish_cleanup.set()
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+@pytest.mark.parametrize("disconnect", [False, True])
+async def test_internal_stream_keeps_the_client_waiting_and_releases_the_tunnel(
+    gateway, monkeypatch, disconnect: bool
+) -> None:
+    url, engine, connection, metrics = gateway
+    metrics.sparklines.generations = GenerationRecorder()
+    monkeypatch.setattr(main.gateway_settings, "stream_for_non_streaming_clients", True)
+    observed = asyncio.Event()
+    original = main.RequestAccounting.observe_engine_event
+
+    def observe(accounting, payload):
+        original(accounting, payload)
+        observed.set()
+
+    monkeypatch.setattr(main.RequestAccounting, "observe_engine_event", observe)
+    async with asyncio.timeout(8), httpx.AsyncClient(timeout=6) as client:
+        waiting = asyncio.create_task(client.post(f"{url}/v1/chat/completions", json=_chat(False)))
+        request = await engine.next_request()
+        assert json.loads(request.body)["stream"] is True
+        request.respond_start(200, "text/event-stream")
+        await request.respond_body(b'data: {"choices":[{"delta":{"content":"abc"}}]}\n\n')
+        await observed.wait()
+        assert not waiting.done()
+        row, = GenerationBatch.model_validate_json(await metrics.sparklines.generations.take()).requests
+        assert row.outcome == "running" and row.first_token_ms is not None and row.output_events == 1
+        # Changing the setting mid-answer only affects subsequent calls.
+        monkeypatch.setattr(main.gateway_settings, "stream_for_non_streaming_clients", False)
+        if disconnect:
+            waiting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiting
+            await engine.wait_for(lambda: bool(engine.cancelled))
+        else:
+            await request.respond_body(b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n')
+            await request.respond_body(b'data: [DONE]\n\n')
+            await request.respond_end()
+            response = await waiting
+            assert response.json()["choices"][0]["message"]["content"] == "abc"
+            assert _requests_by_ending(metrics) == {("answered", "2xx", "served"): 1.0}
+        assert not connection.pending
+        assert len(engine.started) == 1

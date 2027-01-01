@@ -42,7 +42,11 @@ from prometheus_client.registry import Collector
 from api_gateway.error_reports import FailureStreak
 from api_gateway.outbound_http import AsyncHttpClient, internal_service_http_client
 from api_gateway.sparklines import SparklineRecorder
-from api_gateway.usage_scan import ResponseUsageScan, StreamingResponseUsageScan
+from api_gateway.usage_scan import (
+    ResponseUsageScan,
+    StreamingResponseUsageScan,
+    observe_output_event,
+)
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -674,6 +678,14 @@ class RequestAccounting:
             self._metrics.response_limit_trips_total.labels(
                 self._routing_model_id, self._api_gateway_key_name
             ).inc()
+
+    def observe_engine_event(self, payload: dict[str, object]) -> None:
+        """Measure engine output while the client waits for its one JSON answer.
+
+        Usage and delivered bytes are counted once, from the final client response.
+        """
+        if self._generation is not None:
+            observe_output_event(self._generation, payload)
 
     def wrapped(self, response_body, status_code: int, usage_scan=None):  # type: ignore[no-untyped-def]
         """The replica's body iterator, timed, counted, token-read, and outcome-classified

@@ -29,6 +29,11 @@ from api_gateway.api_translation.anthropic_types import (
     SUPPORTED_ANTHROPIC_API_VERSION,
     AnthropicMessagesRequest,
 )
+from api_gateway.api_translation.buffered import (
+    MAX_TRANSLATED_RESPONSE_BYTES,
+    collect_engine_stream,
+    engine_stream_body,
+)
 from api_gateway.api_translation.openai_types import OpenAiChatResponse
 from api_gateway.api_translation.streaming import (
     AnthropicTranslatedStream,
@@ -81,7 +86,7 @@ from api_gateway.long_requests import (
 )
 from api_gateway.outside_json import InvalidJson, parse_outside_json
 from api_gateway.replica_addresses import ReplicaAddressServer
-from api_gateway.replica_retries import ATTEMPTS_RESPONSE_HEADER, ReplicaRetrySettingsSource
+from api_gateway.replica_retries import ATTEMPTS_RESPONSE_HEADER, GatewaySettings
 from api_gateway.request_timing import (
     EARLY_COMMIT_SECONDS,
     STREAM_CHUNK_IDLE_TIMEOUT_SECONDS,
@@ -110,10 +115,10 @@ from onprem_ai.platform.v1 import inference_api_tunnel_pb2_grpc as pb_grpc
 
 logger = logging.getLogger("uvicorn.error")
 gateway_metrics = GatewayMetrics()
-#: The administrator's retry setting: the membership refresh writes it, the registry
-#: reads it for every request.
-replica_retry_settings = ReplicaRetrySettingsSource()
-registry = InferenceTunnelRegistry(metrics=gateway_metrics, retry_settings=replica_retry_settings)
+#: The administrator's gateway settings: the membership refresh writes them, the registry
+#: reads them for every request.
+gateway_settings = GatewaySettings()
+registry = InferenceTunnelRegistry(metrics=gateway_metrics, gateway_settings=gateway_settings)
 MAX_PUBLIC_REQUEST_BYTES = 16 * 1024 * 1024
 
 # Empty means "do not push": a gateway can be run without a metrics backend, and it must
@@ -225,11 +230,6 @@ def _control_plane_node_id() -> uuid.UUID | None:
 
 
 CONTROL_PLANE_NODE_ID = _control_plane_node_id()
-#: The largest engine response the non-streaming translation will read before answering.
-#: The tunnel enforces its own byte cap on every response; this bounds how much a single
-#: translated JSON answer may occupy here while it is being parsed.
-MAX_TRANSLATED_RESPONSE_BYTES = 32 * 1024 * 1024
-
 #: The engine path a translated Messages request is sent to.
 TRANSLATED_ENGINE_PATH = "/v1/chat/completions"
 
@@ -260,8 +260,7 @@ def _requested_model_name(body: bytes, *, path: str) -> str:
     the `model` field -- nothing else about the request influences where it goes.
 
     Every API family the gateway routes by model name puts it in the body, as `model`. Only
-    that one field is read; the body forwarded onward is the client's own bytes, so the
-    engine sees the name the client sent and agrees with the gateway about what is answering.
+    that field determines the route. Streaming settings may change other fields.
     """
     if not body:
         raise ModelNameUnavailable(
@@ -527,6 +526,57 @@ def _requests_a_stream(body: bytes) -> bool:
     return isinstance(payload, dict) and payload.get("stream") is True
 
 
+def _is_event_stream(head: TunnelHttpResponseHead) -> bool:
+    return any(
+        name.lower() == "content-type"
+        and value.split(b";", 1)[0].strip().lower() == b"text/event-stream"
+        for name, value in head.headers
+    )
+
+
+def _stream_headers(headers: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]:
+    # The gateway receives uncompressed SSE and returns JSON to the client.
+    return [
+        (name, value) for name, value in headers
+        if name.lower() not in {"accept", "accept-encoding"}
+    ] + [("accept", b"text/event-stream"), ("accept-encoding", b"identity")]
+
+
+def _stream_start_timeout(path: str, accounting: RequestAccounting) -> Response:
+    accounting.rejected(RejectionReason.TTFT_DEADLINE)
+    return _refusal(
+        path, 503, "The engine did not start its stream before the first-token deadline.",
+        RejectionReason.TTFT_DEADLINE, retry_after=2,
+    )
+
+
+async def _assembled_answer(
+    request: Request, path: str, head: TunnelHttpResponseHead, body: Any,
+    operation: str, accounting: RequestAccounting, deadline: float,
+) -> bytes | Response:
+    try:
+        return await unless_client_disconnects(
+            collect_engine_stream(body, operation, accounting, deadline), request.receive
+        )
+    except ClientDisconnected:
+        accounting.rejected(RejectionReason.CLIENT_DISCONNECTED)
+        return Response(status_code=499)
+    except TimeoutError:
+        accounting.rejected(RejectionReason.TTFT_DEADLINE)
+        return _refusal(
+            path, 503, "The engine stream timed out before a complete response arrived.",
+            RejectionReason.TTFT_DEADLINE, retry_after=2,
+        )
+    except (RuntimeError, ValueError) as error:
+        accounting.rejected(RejectionReason.UPSTREAM_FAILURE)
+        status = head.status_code if head.status_code >= 400 else 502
+        return _refusal(path, status, str(error), RejectionReason.UPSTREAM_FAILURE)
+
+
+async def _json_body(payload: bytes) -> AsyncIterator[bytes]:
+    yield payload
+
+
 async def _forward_long_request(
     request: Request,
     *,
@@ -534,6 +584,7 @@ async def _forward_long_request(
     body: bytes,
     accounting: RequestAccounting,
     subject: str,
+    buffered_operation: str | None = None,
     forward: Callable[[], Awaitable[tuple[SelectedReplica, TunnelHttpResponseHead, Any]]],
 ) -> Response:
     """Forward one request that may take minutes, keeping it alive and cancellable.
@@ -553,14 +604,39 @@ async def _forward_long_request(
       abandoned: refused with 503 if nothing was committed yet, an in-stream error if it
       was.
     """
-    stream = _requests_a_stream(body)
+    stream = buffered_operation is None and _requests_a_stream(body)
     loop = asyncio.get_running_loop()
     first_data_deadline = loop.time() + first_token_deadline_seconds(len(body))
     forwarding = asyncio.ensure_future(forward())
     try:
         if not stream:
-            result = await unless_client_disconnects(forwarding, request.receive)
-            _record(accounting, result[0])
+            if buffered_operation is None:
+                result = await unless_client_disconnects(forwarding, request.receive)
+                _record(accounting, result[0])
+                return _streaming_response(result, accounting)
+            async with asyncio.timeout_at(first_data_deadline):
+                result = await unless_client_disconnects(forwarding, request.receive)
+            selected, head, upstream = result
+            _record(accounting, selected)
+            if _is_event_stream(head):
+                answer = await _assembled_answer(
+                    request, path, head, upstream, buffered_operation, accounting, first_data_deadline
+                )
+                if isinstance(answer, Response):
+                    return answer
+                # Preserve engine metadata, except headers describing the original SSE body.
+                headers = tuple(
+                    (key, value) for key, value in head.headers
+                    if key.lower() not in {
+                        "content-type", "content-length", "content-encoding", "etag",
+                        "content-md5", "digest", "x-accel-buffering",
+                    }
+                )
+                json_head = TunnelHttpResponseHead(
+                    status_code=head.status_code,
+                    headers=(*headers, ("content-type", b"application/json")),
+                )
+                result = selected, json_head, _json_body(answer)
             return _streaming_response(result, accounting)
         if await wait_briefly(forwarding, request.receive, EARLY_COMMIT_SECONDS):
             result = forwarding.result()
@@ -568,6 +644,10 @@ async def _forward_long_request(
             return _kept_alive_stream_response(
                 path, result, accounting, first_data_deadline=first_data_deadline
             )
+    except TimeoutError as error:
+        if buffered_operation is None:
+            return _forward_failure(path, accounting, subject, error)
+        return _stream_start_timeout(path, accounting)
     except ClientDisconnected:
         accounting.rejected(RejectionReason.CLIENT_DISCONNECTED)
         logger.info("The client of %s left before the response started; the request was cancelled", subject)
@@ -760,12 +840,7 @@ def _kept_alive_stream_response(
     """The engine answered inside the early-commit window: its own status, headers and
     body, plus keepalives and the anti-buffering headers when the answer is a stream."""
     selected, response_head, response_body = result
-    is_event_stream = any(
-        name.lower() == "content-type"
-        and value.decode("latin-1").split(";", 1)[0].strip().lower() == "text/event-stream"
-        for name, value in response_head.headers
-    )
-    if not is_event_stream:
+    if not _is_event_stream(response_head):
         return _streaming_response(result, accounting)
     kept = KeptAliveStream(
         response_body,
@@ -795,12 +870,13 @@ async def _request_body(request: Request) -> bytes:
     return bytes(body)
 
 
-def _forwarded_headers(request: Request) -> list[tuple[str, bytes]]:
-    return [
+def _forwarded_headers(request: Request, *, internal_stream: bool = False) -> list[tuple[str, bytes]]:
+    headers = [
         (name.decode("latin-1"), value)
         for name, value in request.headers.raw
         if name.lower() not in {b"host", b"content-length", b"connection"}
     ]
+    return _stream_headers(headers) if internal_stream else headers
 
 
 
@@ -901,6 +977,7 @@ async def _anthropic_messages_response(
     body: bytes,
     routing_model_id: str,
     accounting: RequestAccounting,
+    internal_body: bytes | None = None,
 ) -> Response:
     """Handle one Messages API request: translate it, or forward it as the client wrote it.
 
@@ -912,8 +989,7 @@ async def _anthropic_messages_response(
     Chat Completions body the translation produces (the endpoint picker reads that form),
     whichever way the request is then sent. The translation depends only on the request;
     what depends on the route is only whether the translated body or the client's own
-    bytes are sent, and a replica that speaks the Messages API itself still receives the
-    client's bytes unchanged. The prompt, and so the prefix the picker indexes, is the same
+    bytes are sent. Engine streaming can change the stream flag in either form. The prompt, and so the prefix the picker indexes, is the same
     in both forms.
     """
     _warn_on_unsupported_anthropic_version(request)
@@ -955,12 +1031,16 @@ async def _anthropic_messages_response(
         )
     openai_request = anthropic_request_to_openai(anthropic_request)
     request_payload = openai_request.model_dump(exclude_none=True)
-    if anthropic_request.stream:
+    if internal_body is not None:
+        request_payload["stream"] = True
+    if anthropic_request.stream or internal_body is not None:
         # Ask the engine to report exact usage in the final chunk, so the Anthropic
         # message_delta carries real token counts instead of zeros.
         inject_stream_usage(request_payload)
     engine_body = json.dumps(request_payload).encode("utf-8")
     engine_headers = _translated_engine_headers(request)
+    if internal_body is not None:
+        engine_headers = _stream_headers(engine_headers)
 
     try:
         selected = await registry.select_routable_replica_of_model(
@@ -1001,16 +1081,15 @@ async def _anthropic_messages_response(
     mode = _anthropic_request_translation_mode()
     anthropic_upstream = selected.route.upstream_of_family("API_PROTOCOL_ANTHROPIC")
     if mode == "auto" and anthropic_upstream is not None:
-        # The deploy profile names a port that speaks the Messages API itself; the
-        # client's bytes are already the right bytes, and forwarding them unchanged keeps
-        # the passthrough guarantee.
+        # The selected endpoint speaks Messages. Keep the native protocol, including
+        # when only the engine was asked to stream.
         async def forward_messages() -> tuple[SelectedReplica, TunnelHttpResponseHead, Any]:
             response_head, response_body = await registry.forward_selected(
                 selected,
                 method=request.method,
                 path=path,
-                headers=_forwarded_headers(request),
-                body=body,
+                headers=_forwarded_headers(request, internal_stream=internal_body is not None),
+                body=internal_body or body,
                 upstream=anthropic_upstream,
             )
             return selected, response_head, response_body
@@ -1021,6 +1100,7 @@ async def _anthropic_messages_response(
             body=body,
             accounting=accounting,
             subject=f"model {routing_model_id!r}",
+            buffered_operation="messages" if internal_body is not None else None,
             forward=forward_messages,
         )
 
@@ -1031,6 +1111,7 @@ async def _anthropic_messages_response(
         anthropic_request=anthropic_request,
         engine_headers=engine_headers,
         engine_body=engine_body,
+        internal_stream=internal_body is not None,
         accounting=accounting,
     )
 
@@ -1043,6 +1124,7 @@ async def _translated_anthropic_request(
     anthropic_request: AnthropicMessagesRequest,
     engine_headers: list[tuple[str, bytes]],
     engine_body: bytes,
+    internal_stream: bool,
     accounting: RequestAccounting,
 ) -> Response:
     """One Messages API request, answered by an engine that speaks Chat Completions.
@@ -1053,23 +1135,29 @@ async def _translated_anthropic_request(
     an engine-side 401 forwarded as this gateway's 401 would be read as *this* plane's
     authentication failing.
     """
+    deadline = asyncio.get_running_loop().time() + first_token_deadline_seconds(len(engine_body))
     try:
-        response_head, response_body = await unless_client_disconnects(
-            registry.forward_selected(
-                selected,
-                method="POST",
-                path=TRANSLATED_ENGINE_PATH,
-                headers=engine_headers,
-                body=engine_body,
-                # The translated request is a Chat Completions request: the port that
-                # answers OpenAI.
-                upstream=selected.route.upstream_of_family("API_PROTOCOL_OPENAI"),
-            ),
-            request.receive,
-        )
+        async with asyncio.timeout_at(deadline if internal_stream else None):
+            response_head, response_body = await unless_client_disconnects(
+                registry.forward_selected(
+                    selected,
+                    method="POST",
+                    path=TRANSLATED_ENGINE_PATH,
+                    headers=engine_headers,
+                    body=engine_body,
+                    # The translated request is a Chat Completions request: the port that
+                    # answers OpenAI.
+                    upstream=selected.route.upstream_of_family("API_PROTOCOL_OPENAI"),
+                ),
+                request.receive,
+            )
     except ClientDisconnected:
         accounting.rejected(RejectionReason.CLIENT_DISCONNECTED)
         return Response(status_code=499)
+    except TimeoutError as error:
+        if internal_stream:
+            return _stream_start_timeout(path, accounting)
+        return _forward_failure(path, accounting, f"model {anthropic_request.model!r}", error)
     except RequestSlotsExhausted as error:
         accounting.rejected(RejectionReason.CONCURRENCY_BUDGET)
         return _refusal(path, 503, str(error), RejectionReason.CONCURRENCY_BUDGET, retry_after=2)
@@ -1155,11 +1243,19 @@ async def _translated_anthropic_request(
         streamed.headers[REPLICA_ID_RESPONSE_HEADER] = selected.route.inference_service_replica_id
         return streamed
 
-    try:
-        engine_payload = await _drain_engine_response(response_body)
-    except ValueError as error:
-        accounting.rejected(RejectionReason.UPSTREAM_FAILURE)
-        return _refusal(path, 502, str(error), RejectionReason.UPSTREAM_FAILURE)
+    if internal_stream and _is_event_stream(response_head):
+        answer = await _assembled_answer(
+            request, path, response_head, response_body, "chat_completions", accounting, deadline
+        )
+        if isinstance(answer, Response):
+            return answer
+        engine_payload = answer
+    else:
+        try:
+            engine_payload = await _drain_engine_response(response_body)
+        except ValueError as error:
+            accounting.rejected(RejectionReason.UPSTREAM_FAILURE)
+            return _refusal(path, 502, str(error), RejectionReason.UPSTREAM_FAILURE)
     try:
         engine_response = OpenAiChatResponse.model_validate_json(engine_payload)
     except ValidationError as error:
@@ -1177,15 +1273,12 @@ async def _translated_anthropic_request(
     ).model_dump(exclude_none=True)
     response_bytes = json.dumps(response_payload).encode("utf-8")
 
-    async def translated_body() -> AsyncIterator[bytes]:
-        yield response_bytes
-
     # Send even a non-streaming response through accounting to close the in-flight
     # entry and count the request, bytes and tokens.
     # The accounting feeds the scan the bytes it delivers; feeding it here as well would
     # hand it two JSON documents in a row, which read as none.
     return StreamingResponse(
-        accounting.wrapped(translated_body(), 200, JsonBufferingUsageScan()),
+        accounting.wrapped(_json_body(response_bytes), 200, JsonBufferingUsageScan()),
         status_code=200,
         media_type="application/json",
         headers={REPLICA_ID_RESPONSE_HEADER: selected.route.inference_service_replica_id},
@@ -1248,7 +1341,7 @@ async def lifespan(application: FastAPI):
     except ValueError as error:
         raise RuntimeError(f"The API gateway cannot reach its database: {error}") from error
     tunnel_security = PostgresInferenceApiTunnelSecurity(
-        database_url=database_url, retry_settings=replica_retry_settings
+        database_url=database_url, gateway_settings=gateway_settings
     )
     await tunnel_security.start()
     # Replica selection: every routable replica served at a loopback address, the llm-d
@@ -1529,7 +1622,7 @@ async def route_request_by_model_name(operation_path: str, request: Request) -> 
     second routing scheme the OpenAI and Anthropic clients do not speak. Several inference
     services may serve one name, and the request goes to any routable replica of any of them.
 
-    The body travels unchanged, so the engine sees the name the client sent. Paths that are
+    The engine sees the model name the client sent. Paths that are
     not under `/v1` (an engine's own unversioned endpoints, for example) are reachable
     through the model's passthrough path prefix, or the debug paths, which forward any path
     unchanged.
@@ -1538,7 +1631,7 @@ async def route_request_by_model_name(operation_path: str, request: Request) -> 
     speaks Chat Completions is translated -- request, response, and streaming events -- by
     :func:`_anthropic_messages_response`, which decides against the protocols the selected
     route advertises. A replica that speaks the Messages API itself gets the client's bytes
-    unchanged, exactly like every other path.
+    unchanged unless engine streaming was requested for a non-streaming client.
     """
     path = f"/v1/{operation_path}" + (f"?{request.url.query}" if request.url.query else "")
     operation = operation_label(path)
@@ -1570,6 +1663,11 @@ async def route_request_by_model_name(operation_path: str, request: Request) -> 
     except ModelNameUnavailable as error:
         accounting.rejected(RejectionReason.INVALID_REQUEST)
         return _refusal(path, 400, str(error), RejectionReason.INVALID_REQUEST)
+    internal_body = (
+        engine_stream_body(payload, operation)
+        if gateway_settings.stream_for_non_streaming_clients and request.method == "POST"
+        else None
+    )
     if payload.get("stream") is True:
         # Ask the engine to report exact usage in the final stream chunk, so the token
         # counts are the engine's own numbers. The client's other stream options are
@@ -1603,6 +1701,7 @@ async def route_request_by_model_name(operation_path: str, request: Request) -> 
             body=body,
             routing_model_id=routing_model_id,
             accounting=accounting,
+            internal_body=internal_body,
         )
 
     return await _forward_long_request(
@@ -1611,12 +1710,13 @@ async def route_request_by_model_name(operation_path: str, request: Request) -> 
         body=body,
         accounting=accounting,
         subject=f"model {routing_model_id!r}",
+        buffered_operation=operation if internal_body is not None else None,
         forward=lambda: registry.request_for_routing_model_id(
             routing_model_id=routing_model_id,
             method=request.method,
             path=path,
-            headers=_forwarded_headers(request),
-            body=body,
+            headers=_forwarded_headers(request, internal_stream=internal_body is not None),
+            body=internal_body or body,
             api_protocol="API_PROTOCOL_ANTHROPIC" if api == "anthropic" else "API_PROTOCOL_OPENAI",
         ),
     )
@@ -1805,7 +1905,8 @@ async def route_by_model_path_prefix(
     This is the ingress for APIs a request body cannot describe: multipart uploads,
     binary payloads, custom JSON -- anything that cannot carry a ``model`` field for the
     body-routed paths. The first path segment is the model's routing label and everything
-    after it is the engine's own path, forwarded unchanged with the body the client sent.
+    after it is the engine's own path. Only the opt-in engine streaming setting rewrites
+    a generation request here.
 
     The model name is the path prefix, by the one-name rule: the same label a client
     sends as ``model`` on `/v1/chat/completions` is the prefix here, and a service is
@@ -1925,18 +2026,30 @@ async def route_by_model_path_prefix(
         # main API.
         return route.main_upstream() if matched_prefix is None else None
 
+    internal_body = None
+    operation_on_engine = operation_label(engine_path)
+    if (gateway_settings.stream_for_non_streaming_clients and request.method == "POST"
+            and operation_on_engine in ("chat_completions", "completions", "messages")):
+        try:
+            payload = parse_outside_json(body)
+        except InvalidJson:
+            payload = None  # Passthrough requests may carry arbitrary bytes.
+        if isinstance(payload, dict):
+            internal_body = engine_stream_body(payload, operation_on_engine)
+
     return await _forward_long_request(
         request,
         path=path,
         body=body,
         accounting=accounting,
         subject=f"model {routing_model_id!r}",
+        buffered_operation=operation_on_engine if internal_body is not None else None,
         forward=lambda: registry.request_for_routing_model_id(
             routing_model_id=routing_model_id,
             method=request.method,
             path=engine_path,
-            headers=_forwarded_headers(request),
-            body=body,
+            headers=_forwarded_headers(request, internal_stream=internal_body is not None),
+            body=internal_body or body,
             upstream_of=upstream_of,
         ),
     )

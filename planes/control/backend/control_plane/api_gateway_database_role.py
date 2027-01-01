@@ -35,8 +35,7 @@ API_GATEWAY_DATABASE_ROLE = "onprem_ai_api_gateway"
 #: - ``desired_inference_service_replicas`` and ``desired_inference_services``: the routes
 #:   an inference node may announce (a replica with ``removal_requested_at`` set may
 #:   announce none).
-#: - ``control_plane_settings``: the administrator's retry setting for requests a replica
-#:   never took (``api_gateway_retries_*``), and nothing else of the settings row.
+#: - ``control_plane_settings``: replica retries and streaming for non-streaming clients.
 API_GATEWAY_DATABASE_GRANTS: dict[str, tuple[str, ...]] = {
     "api_gateway_keys": ("api_gateway_key_id", "name", "key_digest", "revoked_at"),
     "issued_certificates": (
@@ -63,6 +62,7 @@ API_GATEWAY_DATABASE_GRANTS: dict[str, tuple[str, ...]] = {
         "api_gateway_retries_enabled",
         "api_gateway_retry_max_attempts",
         "api_gateway_retry_backoff_milliseconds",
+        "api_gateway_stream_for_non_streaming_clients",
     ),
 }
 

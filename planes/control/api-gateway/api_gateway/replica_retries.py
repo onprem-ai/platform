@@ -60,17 +60,13 @@ class ReplicaRetrySettings(BaseModel):
         )
 
 
-class ReplicaRetrySettingsSource:
-    """The settings the gateway applies now; the membership refresh replaces them."""
+class GatewaySettings(BaseModel):
+    """Live settings shared by request handlers and the membership refresh."""
 
-    def __init__(self) -> None:
-        self._settings = ReplicaRetrySettings()
+    model_config = ConfigDict(extra="forbid", strict=True, validate_assignment=True)
 
-    def current(self) -> ReplicaRetrySettings:
-        return self._settings
-
-    def replace(self, settings: ReplicaRetrySettings) -> None:
-        self._settings = settings
+    retries: ReplicaRetrySettings = ReplicaRetrySettings()
+    stream_for_non_streaming_clients: bool = False
 
 
 def never_took_the_request(refusal_code: str | None) -> bool:

@@ -72,8 +72,8 @@ POST /v1/messages             POST /v1/{any other v1 path}
 GET  /v1/models
 ```
 
-Only the body's `model` field is read; the bytes forwarded onward are the client's own, so
-the engine sees the name the client sent. One model name may be served by several inference
+The body's `model` field selects the route. The engine sees the name the client sent.
+The gateway requests usage on streams and can request streaming for JSON clients. One model name may be served by several inference
 services and by several replicas of one -- the name is a routing label, never an identity --
 and the replica is chosen as the next section says. `GET /v1/models` reports the names this
 gateway can currently route, answered by the gateway itself rather than proxied to one
@@ -120,8 +120,8 @@ before.
 aimed at an engine that speaks OpenAI's Chat Completions is translated in both directions
 -- request, response, and streaming events -- including tool calls, tool results, images,
 and `system` prompts. The decision is made against the protocols the selected route
-advertises: a replica advertised to speak the Messages API gets the client's bytes
-unchanged, exactly like every other path. `ANTHROPIC_REQUEST_TRANSLATION` is `auto` by
+advertises. A replica that speaks Messages receives a native request, with the
+stream flag set when engine streaming is enabled for non-streaming clients. `ANTHROPIC_REQUEST_TRANSLATION` is `auto` by
 default and can be forced to `always` or `never`, because a route's protocols are the
 node's claim rather than a measurement until they are derived from what the engine
 actually serves.
@@ -160,9 +160,9 @@ ANY  /<routing_model_id>/<engine path>
 
 The first segment is the model's routing label -- the same name a client sends as
 `model` on the body-routed paths -- and everything after it is the engine's own path,
-forwarded unchanged with the body exactly as the client sent it: no translation, no body
-reading. Multipart uploads, binary payloads, and custom JSON reach their engines this
-way. Every HTTP method is forwarded. The prefix is always stripped (`/<name>` forwards
+forwarded with the original body by default. The engine streaming option applies only
+to the three generation paths below. Multipart uploads, binary payloads, and custom
+endpoints pass through. Every HTTP method is forwarded. The prefix is always stripped (`/<name>` forwards
 `/`), because the routing label *is* the prefix. A name colliding with the gateway's own
 first segments (`v1`, `_debug`, `healthz`) is unreachable by this path (the deploy profile
 checker refuses a passthrough path_prefix under them) -- the body-routed paths and the debug paths
@@ -189,6 +189,26 @@ Every forwarded response names the replica that answered in
 Request headers starting with `X-Onprem-Ai-` are this gateway's own: one a client sends is
 removed before the request reaches a node.
 
+### Engine streaming for non-streaming clients
+
+In **Configuration → Network → Engine streaming**, an administrator can ask all API
+gateways to request a stream from the engine even when the client wants a single JSON
+response. The option starts off. The gateway reads it with its other settings once a
+second. Saving a change affects new requests only. The setting is available through
+`GET` and `PUT /api/config/api-gateway-streaming`.
+
+This applies to POST requests to `/v1/chat/completions`, `/v1/completions` and
+`/v1/messages`, including paths under a model prefix. The gateway leaves explicit
+client streams and requests with `best_of` greater than one alone. The JSON client
+still waits for the whole answer. Experience measures the first output seen at the
+gateway. OpenAI streams must end in `[DONE]` and native Messages in `message_stop`.
+
+Enable this only for engines that support streaming. The gateway assembles the
+response in memory, limits each engine stream to 32 MiB including event framing
+and cancels generation if the client disconnects. A malformed or incomplete stream
+returns an error. There is no second attempt after the engine answers. An engine
+that ignores the flag and returns JSON still works, with no first-token measurement.
+
 ### Retry on another replica
 
 A request the chosen replica provably never took goes to another replica of the same model
@@ -203,8 +223,7 @@ none left, the first failure is answered, naming every attempt, and its error re
 carries them. An administrator sets whether it retries, the attempts in total (default 2,
 at most 5) and the wait between them (default 0, at most 5000 ms) on the Configuration
 page's Network tab (`GET`/`PUT /api/config/api-gateway-retries`); the gateway reads them
-with its other records once a second (its database role reads exactly those three
-columns of `control_plane_settings`). Every retry counts in
+alongside the engine streaming setting once a second. Every retry counts in
 `onprem_ai_api_gateway_replica_retries_total{reason}`. The translated Messages API path
 chooses its replica before it translates, and is not retried.
 

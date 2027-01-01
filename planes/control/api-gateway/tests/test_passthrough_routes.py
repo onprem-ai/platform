@@ -15,6 +15,7 @@ that make it safe to expose:
 - The `/v1` body-routed paths still win: registering a catch-all must not eat them.
 """
 
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -245,3 +246,17 @@ async def test_the_v1_body_routed_paths_still_win_over_the_catch_all(passthrough
     assert response.status_code == 200, response.text
     (forwarded,) = registry.forwarded
     assert forwarded["path"] == "/v1/chat/completions"
+
+
+async def test_only_generation_json_is_rewritten_on_prefixed_routes(passthrough_gateway, monkeypatch):
+    client, registry = passthrough_gateway
+    monkeypatch.setattr(main.gateway_settings, "stream_for_non_streaming_clients", True)
+    path = f"/{ROUTING_MODEL_ID}/v1/completions"
+    response = await client.post(path, json={"prompt": "hi"})
+    assert response.json() == {"ok": True}
+    assert json.loads(registry.forwarded[-1]["body"]) == {
+        "prompt": "hi", "stream": True, "stream_options": {"include_usage": True},
+    }
+    for url, data in [(path, b"binary"), (path, b'{"best_of":2}'), (f"/{ROUTING_MODEL_ID}/custom", b"{}")]:
+        await client.post(url, content=data)
+        assert registry.forwarded[-1]["body"] == data

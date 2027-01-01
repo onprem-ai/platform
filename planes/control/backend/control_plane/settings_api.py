@@ -1404,6 +1404,64 @@ async def update_replica_removal_settings(
     return _replica_removal_settings_view(row)
 
 
+class ApiGatewayStreamingSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    api_gateway_stream_for_non_streaming_clients: bool = Field(
+        description=(
+            "Request streamed engine responses for new non-streaming Chat Completions, "
+            "Completions and Messages calls on all API gateways. Return one JSON answer "
+            "to the client. Off by default. Requires engine streaming support."
+        )
+    )
+
+
+@config_router.get("/api-gateway-streaming", **admin_ui(shared_with_agents()))
+async def get_api_gateway_streaming_settings(
+    _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> ApiGatewayStreamingSettings:
+    """Read whether the API gateway asks engines to stream for non-streaming clients."""
+    row = await _read_settings(session)
+    return ApiGatewayStreamingSettings(
+        api_gateway_stream_for_non_streaming_clients=(
+            row.api_gateway_stream_for_non_streaming_clients if row is not None else False
+        )
+    )
+
+
+@config_router.put("/api-gateway-streaming", **admin_ui(audited("settings.api-gateway-streaming.update")))
+async def update_api_gateway_streaming_settings(
+    body: ApiGatewayStreamingSettings,
+    _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_WRITE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> ApiGatewayStreamingSettings:
+    """Set engine streaming for non-streaming clients. Applies to new requests within
+    about a second. A broken stream fails the request without replaying it."""
+    await record_audit(
+        session,
+        action="settings.api-gateway-streaming.update",
+        trigger=AuditTrigger(
+            kind="api",
+            context={"method": "PUT", "route": "/api/config/api-gateway-streaming", "request_id": str(uuid.uuid4())},
+        ),
+        actor=UserActor.of(_user),
+        parameters=body.model_dump(),
+        outcome="succeeded",
+    )
+    try:
+        row = await _get_or_create_settings(session)
+        row.api_gateway_stream_for_non_streaming_clients = body.api_gateway_stream_for_non_streaming_clients
+        await session.commit()
+    except Exception as exc:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to store the API gateway streaming setting ({type(exc).__name__}): {exc}",
+        ) from exc
+    return body
+
+
 #: The API gateway's own defaults and bounds (api_gateway/replica_retries.py), shown to
 #: the operator; the gateway applies the same when a column is NULL.
 DEFAULT_API_GATEWAY_RETRIES_ENABLED = True

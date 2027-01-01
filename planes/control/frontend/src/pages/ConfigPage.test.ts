@@ -39,6 +39,7 @@ const CARD_STUBS = {
   InferenceNodeEndpointsCard: { template: '<div data-testid="card-inference-node-endpoints" />' },
   OutboundProxyCard: { template: '<div data-testid="card-outbound-proxy" />' },
   ReplicaRemovalSettingsCard: { template: '<div data-testid="card-replica-removal" />' },
+  ApiGatewayStreamingSettingsCard: { template: '<div data-testid="card-api-gateway-streaming" />' },
   ApiGatewayRetrySettingsCard: { template: '<div data-testid="card-api-gateway-retries" />' },
   ErrorReportSettingsCard: { template: '<div data-testid="card-error-reports" />' },
   ErrorTracePolicyCard: { template: '<div data-testid="card-error-trace-policy" />' },
@@ -86,7 +87,7 @@ describe('ConfigPage', () => {
 
   it.each([
     ['access', ['card-users', 'card-sign-in']],
-    ['network', ['card-api-addresses', 'card-inference-node-endpoints', 'card-outbound-proxy']],
+    ['network', ['card-api-addresses', 'card-inference-node-endpoints', 'card-outbound-proxy', 'card-api-gateway-streaming']],
     ['catalogs', ['catalogs-settings']],
     ['env-files', ['env-files-settings']],
     ['security', ['card-certificates']],

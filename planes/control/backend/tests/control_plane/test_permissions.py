@@ -194,6 +194,7 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/config/replica-removal GET",
         # Added with the API gateway retries: likewise.
         "/api/config/api-gateway-retries GET",
+        "/api/config/api-gateway-streaming GET",
         # Added with the beta features: an Operator reads settings, so it reads which
         # beta features are switched on; switching one stays administrator-only.
         "/api/config/beta-features GET",

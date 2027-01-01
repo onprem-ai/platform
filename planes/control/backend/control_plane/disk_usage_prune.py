@@ -868,7 +868,8 @@ async def prune_disk_usage(
     deletes their files once it applies the revision answered (desired_state_revisions),
     so sizes are expected, not yet freed. A deploy that needs a removed item downloads it again from its source.
     Other images, volumes and build cache are never touched. One audit record per prune.
-    What fills the machine: disk_usage_read."""
+    What fills the machine: disk_usage_read. Prune on its own when a disk fills:
+    config_change, operation automatic_disk_cleanup_put."""
     machine_id, nodes = await nodes_of_machine(database_session, prune_request)
     pruned = await prune_machine(
         database_session,

@@ -555,3 +555,23 @@ def test_one_nodes_refused_telemetry_serves_the_node_without_stats_not_a_dead_fl
     # helper classifies only what it catches.
     with pytest.raises(ValidationError):
         socketio_module._stats_from_telemetry(future_payload, None)
+
+
+@pytest.mark.asyncio
+async def test_token_experience_subscribes_to_a_separate_five_minute_room(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    build = AsyncMock(return_value=None)
+    enter_room, leave_room = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(socketio_module, "_build_api_gateway_sparklines", build)
+    monkeypatch.setattr(socketio_module.socketio_server, "enter_room", enter_room)
+    monkeypatch.setattr(socketio_module.socketio_server, "leave_room", leave_room)
+    channel = socketio_module.API_GATEWAY_SPARKLINES_CHANNEL
+    await socketio_module.subscribe("socket-1", channel, {"include_token_experience": True})
+    enter_room.assert_awaited_once_with("socket-1", f"{channel}:5:token_experience")
+    assert build.await_args.args[0].include_token_experience
+    leave_room.reset_mock()
+    await socketio_module.subscribe("socket-1", channel, {"window_minutes": 5})
+    leave_room.assert_any_await("socket-1", f"{channel}:5:token_experience")
+    enter_room.assert_awaited_with("socket-1", f"{channel}:5")
+    assert not build.await_args.args[0].include_token_experience

@@ -110,14 +110,18 @@ class SnapshotChannel:
         """Every room this channel broadcasts to, with the window each carries."""
         if self.window_choices is None:
             return [(self.name, None)]
-        return [(self.room_of(window), window) for window in self.window_choices.windows]
+        windows = self.window_choices.windows
+        if self.window_choices.token_experience is not None:
+            windows = (*windows, self.window_choices.token_experience)
+        return [(self.room_of(window), window) for window in windows]
 
     def room_of(self, window: LiveChartWindow | None) -> str:
         """The room of one window of a live chart channel; the channel's own name
         for every other channel."""
         if self.window_choices is None or window is None:
             return self.name
-        return f"{self.name}:{window.window_minutes}"
+        suffix = ":token_experience" if window.include_token_experience else ""
+        return f"{self.name}:{window.window_minutes}{suffix}"
 
 
 #: The channels whose current state can be read on demand, keyed by channel

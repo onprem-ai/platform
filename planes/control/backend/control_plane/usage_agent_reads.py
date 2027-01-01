@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from control_plane.agent_reads import agents_only
 from control_plane.api_gateway_sparklines import (
     API_GATEWAY_CHART_WINDOWS,
+    TOKEN_EXPERIENCE_WINDOW,
     ApiGatewaySparklinesSnapshot,
     MultiSeriesResponse,
 )
@@ -48,6 +49,7 @@ from control_plane.metrics_usage import (
 )
 from control_plane.permissions import Permission
 from control_plane.socketio_server import API_GATEWAY_SPARKLINES_CHANNEL
+from control_plane.token_experience import ExperienceSummary, RequestTiming, TokenExperience
 from control_plane.victoria_metrics import SETTLED_DATA_LATENCY_OFFSET
 
 router = APIRouter(prefix="/api/v1/usage", tags=["usage"])
@@ -333,6 +335,26 @@ class ModelTraffic(BaseModel):
     bytes_per_second: float
 
 
+class RecentTokenExperience(ExperienceSummary):
+    """Ten latest open or finished calls. Only model names, timings, counts and
+    failure categories. No API keys, prompts, answer content or client identities."""
+    recent_requests: list[RequestTiming]
+
+
+def _recent(experience: TokenExperience) -> RecentTokenExperience:
+    return RecentTokenExperience(
+        **experience.model_dump(exclude={"requests", "medians"}),
+        recent_requests=[
+            RequestTiming.model_validate(row.model_dump(exclude={"progress"}))
+            for row in sorted(
+                experience.requests,
+                key=lambda r: (r.ended_at or experience.as_of, r.started_at),
+                reverse=True,
+            )[:10]
+        ],
+    )
+
+
 class LiveTrafficResponse(BaseModel):
     model_config = _STRICT
 
@@ -342,6 +364,7 @@ class LiveTrafficResponse(BaseModel):
     model_count: int
     #: All traffic through the API gateways, whichever model.
     gateway_bytes_per_second: float
+    token_experience: RecentTokenExperience | None = None
 
 
 def live_traffic(snapshot: ApiGatewaySparklinesSnapshot) -> LiveTrafficResponse:
@@ -373,6 +396,7 @@ def live_traffic(snapshot: ApiGatewaySparklinesSnapshot) -> LiveTrafficResponse:
     ]
     models.sort(key=lambda each: (-each.tokens_per_second, -each.requests_per_minute))
     return LiveTrafficResponse(
+        token_experience=_recent(snapshot.token_experience) if snapshot.token_experience else None,
         window_minutes=snapshot.window_minutes,
         models=models[:LIVE_TRAFFIC_MODELS],
         model_count=len(models),
@@ -386,6 +410,13 @@ async def get_live_traffic(
     window_minutes: Annotated[
         int, Query(description="The window, ending now: 3, 5, 10 or 15 minutes.")
     ] = 5,
+    include_token_experience: Annotated[
+        bool,
+        Query(
+            description="Five-minute window only. Add per-request speed and first-token wait "
+            "over the last minute, plus ten recent calls. Sampled every two seconds."
+        ),
+    ] = False,
 ) -> LiveTrafficResponse:
     """Which models clients use right now: requests per minute and tokens per second, over
     the last minutes. Longer ago, or per API gateway key: overview."""
@@ -395,7 +426,19 @@ async def get_live_traffic(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=API_GATEWAY_CHART_WINDOWS.refusal(window_minutes),
         )
+    if include_token_experience:
+        if window != API_GATEWAY_CHART_WINDOWS.default():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="For Token experience set window_minutes to 5.",
+            )
+        window = TOKEN_EXPERIENCE_WINDOW
     snapshot = await SNAPSHOT_CHANNELS[API_GATEWAY_SPARKLINES_CHANNEL].snapshot(window)
+    if snapshot is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No live API gateway traffic window. Check the API gateway on the APIs page, then retry.",
+        )
     return live_traffic(ApiGatewaySparklinesSnapshot.model_validate(snapshot))
 
 

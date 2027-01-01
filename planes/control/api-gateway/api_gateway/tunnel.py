@@ -39,7 +39,7 @@ from api_gateway.inference_node_authentication import (
 )
 from api_gateway.outbound_http import AsyncHttpClient, internal_service_http_client
 from api_gateway.replica_addresses import ReplicaAddressBook
-from api_gateway.replica_retries import ReplicaRetrySettingsSource, never_took_the_request
+from api_gateway.replica_retries import GatewaySettings, never_took_the_request
 from api_gateway.request_timing import REQUEST_SLOT_WAIT_SECONDS, REQUEST_TIMEOUT_SECONDS
 from api_gateway.route_changes import RouteChangeHistory
 from onprem_ai.platform.v1 import inference_api_tunnel_pb2 as pb
@@ -562,7 +562,7 @@ class InferenceTunnelRegistry:
         http: AsyncHttpClient | None = None,
         replica_addresses: ReplicaAddressBook | None = None,
         route_changes: RouteChangeHistory | None = None,
-        retry_settings: ReplicaRetrySettingsSource | None = None,
+        gateway_settings: GatewaySettings | None = None,
         retry_wait: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._metrics = metrics
@@ -570,8 +570,8 @@ class InferenceTunnelRegistry:
         self._retry_wait = retry_wait
         # When a request a replica never took goes to another one (replica_retries.py):
         # the administrator's setting, which the membership refresh keeps current.
-        self.retry_settings = (
-            retry_settings if retry_settings is not None else ReplicaRetrySettingsSource()
+        self.gateway_settings = (
+            gateway_settings if gateway_settings is not None else GatewaySettings()
         )
         # When each replica entered or left the routable set, and why: the timeline of
         # this gateway's error reports (route_changes.py).
@@ -915,7 +915,7 @@ class InferenceTunnelRegistry:
         A hand-rolled loop rather than a retry library: the next attempt's target depends
         on the failure (the failed replica is excluded), and only one class of failure is
         retried; a generic retry decorator would retry the same call."""
-        settings = self.retry_settings.current()
+        settings = self.gateway_settings.retries
         attempts: list[ReplicaAttempt] = []
         first_failure: ReplicaRequestFailed | None = None
         while True:

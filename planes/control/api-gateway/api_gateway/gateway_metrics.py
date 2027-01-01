@@ -42,6 +42,11 @@ from prometheus_client.registry import Collector
 from api_gateway.error_reports import FailureStreak
 from api_gateway.outbound_http import AsyncHttpClient, internal_service_http_client
 from api_gateway.sparklines import SparklineRecorder
+from api_gateway.usage_scan import (
+    ResponseUsageScan,
+    StreamingResponseUsageScan,
+    observe_output_event,
+)
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -544,6 +549,7 @@ class RequestAccounting:
         request_bytes: int,
         started_at: float,
         api_gateway_key_name: str = "",
+        engine_operation: str | None = None,
     ) -> None:
         self._metrics = metrics
         self.operation = operation
@@ -563,6 +569,13 @@ class RequestAccounting:
         self._outcome = "served"
         self._refused_in_stream = False
         self._engine_status_code: int | None = None
+        self._generations = metrics.sparklines.generations
+        self._generation = (
+            self._generations.start(started_at)
+            if self._generations is not None
+            and (engine_operation or operation) in ("chat_completions", "completions", "messages")
+            else None
+        )
         metrics.in_flight_requests.labels(operation).inc()
 
     def record_routing_model(self, routing_model_id: str) -> None:
@@ -574,6 +587,8 @@ class RequestAccounting:
         client input and never a label.
         """
         self._routing_model_id = routing_model_id
+        if self._generation is not None:
+            self._generation.routing_model_id = routing_model_id or None
 
     def record_replica(
         self,
@@ -592,6 +607,8 @@ class RequestAccounting:
         self._inference_service_id = inference_service_id
         self._inference_service_replica_id = inference_service_replica_id
         self._routing_model_id = routing_model_id
+        if self._generation is not None:
+            self._generation.routing_model_id = routing_model_id or None
         self._replica_selection = replica_selection.value
         self._record_request_bytes()
 
@@ -617,6 +634,8 @@ class RequestAccounting:
         ``record_replica`` are the only writers of ``_routing_model_id``). A name nobody
         deployed keeps the empty label, because it is client input and never a label.
         """
+        if self._generation is not None:
+            self._generation.failure = reason.metrics_label
         self._metrics.rejection(
             reason=reason,
             operation=self.operation,
@@ -633,6 +652,8 @@ class RequestAccounting:
         """No replica answered, and the stream was already committed: counted as a refusal
         now, and not as an answered request when the stream ends."""
         self._refused_in_stream = True
+        if self._generation is not None:
+            self._generation.failure = reason.metrics_label
         self._metrics.rejection(
             reason=reason,
             operation=self.operation,
@@ -649,10 +670,22 @@ class RequestAccounting:
         """A replica's answer ended before it was complete. ``error`` is what ended it;
         None for an engine that fell silent or said itself that it failed."""
         self._outcome = "failed"
+        if self._generation is not None and not self._generation.failure:
+            self._generation.failure = (
+                "response_limit" if isinstance(error, ResponseLimitExceeded) else "stream_cut"
+            )
         if isinstance(error, ResponseLimitExceeded):
             self._metrics.response_limit_trips_total.labels(
                 self._routing_model_id, self._api_gateway_key_name
             ).inc()
+
+    def observe_engine_event(self, payload: dict[str, object]) -> None:
+        """Measure engine output while the client waits for its one JSON answer.
+
+        Usage and delivered bytes are counted once, from the final client response.
+        """
+        if self._generation is not None:
+            observe_output_event(self._generation, payload)
 
     def wrapped(self, response_body, status_code: int, usage_scan=None):  # type: ignore[no-untyped-def]
         """The replica's body iterator, timed, counted, token-read, and outcome-classified
@@ -662,6 +695,13 @@ class RequestAccounting:
     async def _observed(self, response_body, status_code: int, usage_scan=None):  # type: ignore[no-untyped-def]
         first_chunk = True
         delivered = 0
+        sample = self._generation
+        if sample is not None:
+            sample.http_status = status_code
+            if isinstance(usage_scan, ResponseUsageScan):
+                usage_scan.generation = sample
+                if isinstance(usage_scan, StreamingResponseUsageScan):
+                    sample.stream_completed = False
         try:
             async for chunk in response_body:
                 if first_chunk:
@@ -725,6 +765,8 @@ class RequestAccounting:
         """The engine's own token counts for this response, as it reported them."""
         if usage is None:
             return
+        if self._generation is not None:
+            self._generation.output_tokens = usage.output_tokens
         self._metrics.tokens_total.labels(
             self.operation,
             self._api,
@@ -765,6 +807,12 @@ class RequestAccounting:
         if self._closed:
             return
         self._closed = True
+        sample = self._generation
+        if sample is not None and self._generations is not None:
+            sample.ended_at = time.perf_counter()
+            sample.engine_status = self._engine_status_code
+            sample.outcome = self._outcome
+            self._generations.finish(sample)
         # A request refused before a replica was chosen still counts its bytes, under
         # the labels known by then; an empty one means "unattributed".
         self._record_request_bytes()

@@ -61,9 +61,9 @@ class SseParser:
             chunk = chunk.encode("utf-8")
         self._line_buffer.extend(chunk)
         events: list[SseEvent] = []
-        while (line := self._next_line()) is not None:
+        while self._line_buffer and (line := self._next_line()) is not None:
             if line == "":
-                events.extend(self._dispatch())
+                self._dispatch(events)
             elif line.startswith(":"):
                 continue
             elif line.startswith("data:"):
@@ -105,7 +105,7 @@ class SseParser:
             line_end = newline_index
             if line_end > 0 and self._line_buffer[line_end - 1] == ord("\r"):
                 line_end -= 1
-            line = bytes(self._line_buffer[:line_end]).decode("utf-8", errors="replace")
+            line = self._line_buffer[:line_end].decode("utf-8", errors="replace") if line_end else ""
             del self._line_buffer[: newline_index + 1]
             return line
         carriage_index = self._line_buffer.find(b"\r")
@@ -116,19 +116,19 @@ class SseParser:
             and carriage_index < len(self._line_buffer) - 1
             and self._line_buffer[carriage_index + 1] != ord("\n")
         ):
-            line = bytes(self._line_buffer[:carriage_index]).decode("utf-8", errors="replace")
+            line = self._line_buffer[:carriage_index].decode("utf-8", errors="replace")
             del self._line_buffer[: carriage_index + 1]
             return line
         return None
 
-    def _dispatch(self) -> list[SseEvent]:
+    def _dispatch(self, events: list[SseEvent]) -> None:
         """Emit the pending event at a blank line, per the SSE specification."""
         if not self._pending_data_lines:
             # An event with no data lines is not dispatched. This is also what makes
             # keep-alive comment lines and bare `event:` announcements harmless.
             self._pending_event = ""
             self._pending_id = None
-            return []
+            return
         event = SseEvent(
             event=self._pending_event,
             data="\n".join(self._pending_data_lines),
@@ -137,7 +137,7 @@ class SseParser:
         self._pending_data_lines = []
         self._pending_event = ""
         self._pending_id = None
-        return [event]
+        events.append(event)
 
 
 def _field_value(line: str, prefix_length: int) -> str:

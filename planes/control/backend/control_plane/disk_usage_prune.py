@@ -189,8 +189,15 @@ class DiskUsagePruneResponse(BaseModel):
     expected_freed_bytes: int
     target_reached: bool
     items: list[PruneItem]
-    kept_in_use: int = Field(description="Items kept: a replica the desired state places uses them.")
-    kept_recently_used: int = Field(description="Items kept: used or requested in the last 7 days.")
+    kept_in_use: int = Field(
+        description=(
+            "Cached filesets and model images kept: a replica the desired state places "
+            "uses them. By name: inference_nodes_model_artifacts_read, operation overview."
+        )
+    )
+    kept_recently_used: int = Field(
+        description="Cached filesets and model images kept: used or requested in the last 7 days."
+    )
     desired_state_revisions: dict[str, int] = Field(
         description=(
             "Per inference node, the desired state revision without the removed items: the "
@@ -788,7 +795,9 @@ async def prune_disk_usage(
     first, deleted by the node during the call; an item with error_message stayed. Then
     the cached filesets and model images no replica uses and nobody used or requested in
     the last 7 days, least recently used first. dry_run=true removes nothing and answers
-    the same list: preview before removing.
+    the same list: preview before removing. kept_in_use and kept_recently_used count the
+    cached filesets and model images kept; inference_nodes_model_artifacts_read, operation
+    overview, names them.
 
     Cached filesets and model images leave the inference node's desired state; the node
     deletes their files once it applies the revision answered (desired_state_revisions),

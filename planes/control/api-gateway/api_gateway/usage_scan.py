@@ -28,10 +28,12 @@ honest, an estimated one is not.
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
-from api_gateway.api_translation.sse import SseParser
+from api_gateway.api_translation.sse import SseEvent, SseParser
 from api_gateway.outside_json import InvalidJson, parse_outside_json
+from api_gateway.token_experience import GenerationCounters
 
 #: The largest non-streaming response body scanned for a usage object. A response bigger
 #: than this is almost never a chat completion, and buffering unbounded model output to
@@ -122,7 +124,7 @@ class ResponseUsageScan:
         self._output_tokens = 0
         self._cached_input_tokens: int | None = None
         self._seen_any = False
-        self.response_error = False
+        self.generation: GenerationCounters | None = None
 
     @staticmethod
     def for_content_type(content_type: str | None) -> ResponseUsageScan | None:
@@ -168,27 +170,52 @@ class ResponseUsageScan:
             )
 
 
-def _has_output(payload: dict[str, Any]) -> bool:
-    """A real text, reasoning or tool event, never a role, ping or usage report."""
-    if payload.get("type") in ("content_block_start", "content_block_delta"):
-        block = payload.get("content_block") or payload.get("delta")
-        return isinstance(block, dict) and (
-            block.get("type") == "tool_use"
-            or any(block.get(k) for k in ("text", "thinking", "partial_json"))
-        )
+def _observe_event(sample: GenerationCounters, payload: dict[str, Any]) -> None:
+    """Read the existing scan's decoded event once, counting at most one output per event."""
+    kind = payload.get("type")
+    if payload.get("error") is not None or kind == "error":
+        sample.response_error = True
+    if kind == "message_stop":
+        sample.stream_completed = True
+
+    output = False
     choices = payload.get("choices")
-    if not isinstance(choices, list):
-        return False
-    for choice in choices:
-        if not isinstance(choice, dict):
-            continue
-        delta = choice.get("delta")
-        if choice.get("text") or (isinstance(delta, dict) and any(
-            delta.get(k) for k in ("content", "reasoning", "reasoning_content", "refusal",
-                                    "tool_calls", "function_call")
-        )):
-            return True
-    return False
+    if isinstance(choices, list):
+        for choice in choices:
+            if not isinstance(choice, dict):
+                continue
+            reason = choice.get("finish_reason")
+            if reason:
+                sample.stream_completed = True
+                if reason == "error":
+                    sample.response_error = True
+            # Later choices may still signal an error, even after the first output.
+            if output or choice.get("text"):
+                output = True
+                continue
+            delta = choice.get("delta")
+            if isinstance(delta, dict) and (
+                delta.get("content")
+                or delta.get("reasoning")
+                or delta.get("reasoning_content")
+                or delta.get("refusal")
+                or delta.get("tool_calls")
+                or delta.get("function_call")
+            ):
+                output = True
+    elif kind in ("content_block_start", "content_block_delta"):
+        block = payload.get("content_block") or payload.get("delta")
+        if isinstance(block, dict) and (
+            block.get("type") == "tool_use"
+            or block.get("text")
+            or block.get("thinking")
+            or block.get("partial_json")
+        ):
+            output = True
+    if output:
+        if not sample.output_events:
+            sample.first_token_at = time.perf_counter()
+        sample.output_events += 1
 
 
 class StreamingResponseUsageScan(ResponseUsageScan):
@@ -197,47 +224,37 @@ class StreamingResponseUsageScan(ResponseUsageScan):
     def __init__(self) -> None:
         super().__init__()
         self._parser = SseParser()
-        self.output_events = 0
-        self.completed = False
 
     def feed(self, chunk: bytes) -> None:
         for event in self._parser.feed(chunk):
-            if event.event == "error":
-                self.response_error = True
-            self._absorb_payload(event.data)
+            self._absorb_event(event)
 
     def finish(self) -> ReportedUsage | None:
         for event in self._parser.finish():
-            if event.event == "error":
-                self.response_error = True
-            self._absorb_payload(event.data)
+            self._absorb_event(event)
         return super().finish()
 
-    def _absorb_payload(self, data: str) -> None:
-        if data.strip() == "[DONE]":
-            self.completed = True
+    def _absorb_event(self, event: SseEvent) -> None:
+        sample = self.generation
+        if sample is not None and event.event == "error":
+            sample.response_error = True
+        if event.data.strip() == "[DONE]":
+            if sample is not None:
+                sample.stream_completed = True
             return
         try:
-            payload = parse_outside_json(data)
+            payload = parse_outside_json(event.data)
         except InvalidJson:
             # A stream event that is not JSON is a stream event this scan cannot use;
             # the bytes still flow to the client unchanged.
             return
         if isinstance(payload, dict):
-            self._absorb(usage_from_payload(payload))
-            if payload.get("error") is not None or payload.get("type") == "error":
-                self.response_error = True
-            if _has_output(payload):
-                self.output_events += 1
-            choices = payload.get("choices")
-            if payload.get("type") == "message_stop":
-                self.completed = True
-            if isinstance(choices, list):
-                for choice in choices:
-                    if isinstance(choice, dict) and choice.get("finish_reason"):
-                        self.completed = True
-                        if choice["finish_reason"] == "error":
-                            self.response_error = True
+            # Usage is top-level except on an Anthropic message_start. Ordinary text
+            # deltas need neither family's usage decoder.
+            if "usage" in payload or payload.get("type") == "message_start":
+                self._absorb(usage_from_payload(payload))
+            if sample is not None:
+                _observe_event(sample, payload)
 
 
 class JsonBufferingUsageScan(ResponseUsageScan):
@@ -266,6 +283,9 @@ class JsonBufferingUsageScan(ResponseUsageScan):
         self._buffer.clear()
         if not isinstance(payload, dict):
             return None
-        self.response_error = payload.get("error") is not None or payload.get("type") == "error"
+        if self.generation is not None:
+            self.generation.response_error = (
+                payload.get("error") is not None or payload.get("type") == "error"
+            )
         self._absorb(usage_from_payload(payload))
         return super().finish()

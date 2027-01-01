@@ -339,6 +339,34 @@ class TestSparklinePublisher:
             "models": {"qwen3.8-27b": {"requests": 1, "tokens": 0, "bytes": 0}},
         }
 
+    async def test_failed_detail_encoding_keeps_aggregate_counts_and_recovers(
+        self, monkeypatch, caplog
+    ) -> None:
+        clock = _Clock(T0 + 0.5)
+        recorder = SparklineRecorder(clock=clock)
+        redis = _FakeRedis()
+        publisher = SparklinePublisher(
+            recorder=recorder, redis_url="redis://localhost:6379/0", redis_client=redis
+        )
+        recorder.record_request(routing_model_id="___probe___model")
+        clock.now += 2
+
+        async def fail():
+            raise RuntimeError("___probe___failed to encode batch")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(recorder.generations, "take", fail)
+            assert await publisher.publish_once()
+        assert "___probe___failed to encode batch" in caplog.text
+        fields = redis.executed[0][0][1][1]
+        assert "generations" not in fields
+        assert json.loads(fields["bucket"])["models"]["___probe___model"]["requests"] == 1
+        clock.now += 2
+        assert await publisher.publish_once()
+        assert "generations" in redis.executed[1][0][1][1]
+        await publisher.aclose()
+        assert recorder.generations is None
+
     async def test_a_bucket_is_appended_once(self) -> None:
         clock = _Clock(T0 + 0.5)
         recorder = SparklineRecorder(clock=clock)

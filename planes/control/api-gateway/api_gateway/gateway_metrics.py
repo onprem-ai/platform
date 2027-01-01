@@ -565,9 +565,11 @@ class RequestAccounting:
         self._outcome = "served"
         self._refused_in_stream = False
         self._engine_status_code: int | None = None
+        self._generations = metrics.sparklines.generations
         self._generation = (
-            metrics.sparklines.generations.start(started_at)
-            if (engine_operation or operation) in ("chat_completions", "completions", "messages")
+            self._generations.start(started_at)
+            if self._generations is not None
+            and (engine_operation or operation) in ("chat_completions", "completions", "messages")
             else None
         )
         metrics.in_flight_requests.labels(operation).inc()
@@ -684,7 +686,10 @@ class RequestAccounting:
         sample = self._generation
         if sample is not None:
             sample.http_status = status_code
-        stream = usage_scan if isinstance(usage_scan, StreamingResponseUsageScan) else None
+            if isinstance(usage_scan, ResponseUsageScan):
+                usage_scan.generation = sample
+                if isinstance(usage_scan, StreamingResponseUsageScan):
+                    sample.stream_completed = False
         try:
             async for chunk in response_body:
                 if first_chunk:
@@ -695,10 +700,6 @@ class RequestAccounting:
                 delivered += len(chunk)
                 if usage_scan is not None:
                     usage_scan.feed(chunk)
-                if sample is not None and stream is not None and stream.output_events:
-                    if sample.first_token_ms is None:
-                        sample.first_token_ms = round((time.perf_counter() - self._started_at) * 1000)
-                    sample.output_events = stream.output_events
                 yield chunk
         except (GeneratorExit, asyncio.CancelledError):
             # The client stopped reading, or this response's task is being torn down.
@@ -715,11 +716,6 @@ class RequestAccounting:
         finally:
             if usage_scan is not None:
                 self._record_reported_usage(usage_scan.finish())
-            if sample is not None and not sample.failure and status_code < 400:
-                if isinstance(usage_scan, ResponseUsageScan) and usage_scan.response_error:
-                    sample.failure = "stream_error" if stream is not None else "response_error"
-                elif stream is not None and not stream.completed and self._outcome == "served":
-                    sample.failure = "stream_cut"
             self._metrics.response_bytes_total.labels(
                 self.operation, self._routing_model_id, self._api_gateway_key_name
             ).inc(delivered)
@@ -800,17 +796,11 @@ class RequestAccounting:
             return
         self._closed = True
         sample = self._generation
-        if sample is not None:
-            sample.duration_ms = round((time.perf_counter() - self._started_at) * 1000)
-            if self._engine_status_code:
-                sample.failure = f"engine_http_{self._engine_status_code}"
-            if self._outcome in ("aborted", "client_disconnected"):
-                sample.outcome = "aborted"
-            elif sample.failure or self._outcome == "failed" or (sample.http_status or 0) >= 400:
-                sample.outcome = "failed"
-            else:
-                sample.outcome = "served"
-            self._metrics.sparklines.generations.finish(sample)
+        if sample is not None and self._generations is not None:
+            sample.ended_at = time.perf_counter()
+            sample.engine_status = self._engine_status_code
+            sample.outcome = self._outcome
+            self._generations.finish(sample)
         # A request refused before a replica was chosen still counts its bytes, under
         # the labels known by then; an empty one means "unattributed".
         self._record_request_bytes()

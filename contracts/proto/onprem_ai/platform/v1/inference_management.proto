@@ -114,6 +114,9 @@ message InferenceNodeMessage {
     MaintenanceResult maintenance_result = 28;
     // The answer to one HostLogReadRequest.
     HostLogReadResult host_log_read_result = 30;
+    // The answer to one RemoveUntrackedCachedFilesetDirectoryRequest, sent after the
+    // snapshot that no longer lists the directory.
+    RemoveUntrackedCachedFilesetDirectoryResult remove_untracked_cached_fileset_directory_result = 31;
   }
 }
 
@@ -147,6 +150,7 @@ message ControlPlaneMessage {
     MaintenanceRequest maintenance_request = 29;
     // Read one log of the machine the inference node runs on, over a time window.
     HostLogReadRequest host_log_read_request = 31;
+    RemoveUntrackedCachedFilesetDirectoryRequest remove_untracked_cached_fileset_directory_request = 32;
   }
 }
 
@@ -2588,6 +2592,39 @@ message ChangeCachedFileSetDirectoryResult {
   // Set when the switch succeeded but the previous directory could not be deleted;
   // complete and actionable. The change stands.
   string previous_directory_removal_error = 4;
+}
+
+// Ask an inference node to delete one directory of its cached fileset directory that it
+// does not track: a ModelWeightDirectory it reports with an empty resource_id (files
+// copied in by hand, or kept from an earlier installation). Deleted for good: nothing
+// records where its files came from. Under the lock every reconcile takes, the node
+// refuses one it tracks by then, one a running replica mounts and one a download writes
+// to, and moves it to a hidden name before deleting it, so no new use can start on it.
+// A directory that is already gone counts as removed. On success the node sends a
+// fresh snapshot, then the result.
+message RemoveUntrackedCachedFilesetDirectoryRequest {
+  string request_id = 1;
+  // The provider directory it is in, as ModelWeightDirectory.provider names it; empty
+  // for a directory directly in the cached fileset directory.
+  string provider = 2;
+  // ModelWeightDirectory.directory_name: one path component.
+  string directory_name = 3;
+}
+
+message RemoveUntrackedCachedFilesetDirectoryResult {
+  string request_id = 1;
+  // Set when the node refused or failed. Codes:
+  //   untracked-directory-invalid          provider or directory_name is not one
+  //                                        visible path component, the provider is
+  //                                        not one the node knows, or it names the
+  //                                        filesystem's own lost+found
+  //   untracked-directory-tracked          the node tracks the directory: it is a
+  //                                        cached fileset of its desired state now
+  //   untracked-directory-in-use           a replica running on the node mounts it
+  //   untracked-directory-download-active  a download is queued or running into it
+  //   untracked-directory-removal-failed   the node could not delete it; the message
+  //                                        carries the reason
+  ErrorDetail error = 2;
 }
 
 // Ask an inference node to restart its lifecycle manager: the same restart-by-exit the

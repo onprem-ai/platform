@@ -1437,6 +1437,18 @@ func runNode(args []string) error {
 		result, changeErr := modelWeightReconciler.ChangeDirectory(ctx, store, requested)
 		return changeCachedFileSetDirectoryResult(modelWeightsLocation.Root(), result, changeErr)
 	})
+	// The removal of untracked directories the control plane's prune asks for.
+	client.SetUntrackedCachedFilesetDirectoryRemover(func(ctx context.Context, provider, directoryName string) *platformv1.ErrorDetail {
+		removeErr := modelWeightReconciler.RemoveUntrackedDirectory(ctx, provider, directoryName)
+		if removeErr == nil {
+			return nil
+		}
+		var refusal *modelweights.RemoveUntrackedError
+		if errors.As(removeErr, &refusal) {
+			return &platformv1.ErrorDetail{Code: refusal.Code, Message: refusal.Message}
+		}
+		return &platformv1.ErrorDetail{Code: modelweights.RemoveUntrackedFailed, Message: removeErr.Error()}
+	})
 	// The restart the control plane can ask for: the software update's own
 	// restart-by-exit, without a version switch. A development checkout --
 	// the development launcher's explicit setting, never inferred -- has

@@ -1412,12 +1412,15 @@ class AutomaticDiskCleanupSettings(BaseModel):
     automatic_disk_cleanup_enabled: bool = Field(
         description=(
             "When on, the control plane prunes an inference node whose filesystem of "
-            "cached filesets reached 90% full, down to 80%: the cached filesets (model "
-            "weights, benchmark files) and model images no replica uses and nobody used or "
-            "requested in the last 7 days, least recently used first, the same as "
-            "POST /api/v1/disk-usage/prune. Each cleanup is one audit record. A deploy that "
-            "needs a removed item downloads it again from its source, so leave it off where "
-            "a source cannot be reached again. Other images, volumes and build cache are "
+            "cached filesets reached 90% full, down to 80%, the same as "
+            "POST /api/v1/disk-usage/prune: first the directories of the cached fileset "
+            "directory the node does not track (files copied in by hand, kept from an "
+            "earlier installation), then the cached filesets (model weights, benchmark "
+            "files) and model images no replica uses and nobody used or requested in the "
+            "last 7 days, least recently used first. Each cleanup is one audit record. A "
+            "deploy that needs a removed item downloads it again from its source, so leave "
+            "it off where a source cannot be reached again or where files are copied in by "
+            "hand. Other images, volumes and build cache are "
             "never touched. One value for every inference node; off by default."
         ),
     )

@@ -134,7 +134,9 @@ through the same engine read. One container engine serves a machine, so its type
 answered once, under the control plane node when one runs there.
 
 Getting space back is one write, `disk-usage/prune` (MCP `disk_usage_change`): on one
-machine, it removes the cached filesets and model images no replica uses and nobody used or
+machine, it first has the node delete the directories of its cached fileset directory it
+does not track (copied in by hand, kept from an earlier installation), largest first; then
+it removes the cached filesets and model images no replica uses and nobody used or
 requested in the last 7 days, least recently used first, until a target (`free_bytes` or
 `until_used_percent`) is reached; without a target, all of them. `dry_run` answers the list
 and removes nothing. The control plane decides what goes; the items leave the node's desired
@@ -149,7 +151,7 @@ runs only a control plane ([#311](https://github.com/onprem-ai/platform/issues/3
 
 | Store | Where | Kind and limit |
 |---|---|---|
-| Cached filesets, model images | inference node | referenced: unused ones are pruned by the operator, least recently used first, or at 90% full down to 80% when the automatic disk cleanup is on; what was used in the last 7 days stays. Folders the node does not track stay: none yet ([#289](https://github.com/onprem-ai/platform/issues/289)) |
+| Cached filesets, model images | inference node | referenced: unused ones are pruned by the operator, least recently used first, or at 90% full down to 80% when the automatic disk cleanup is on; what was used in the last 7 days stays. Directories the node does not track are pruned first |
 | Model images of replica jobs | inference node | none yet ([#35](https://github.com/onprem-ai/platform/issues/35)) |
 | Partial downloads, the download queue's database | inference node | referenced: a partial download goes when its request is removed; after a cancel that timed out, the partial download and its queue entry stay ([#35](https://github.com/onprem-ai/platform/issues/35)); the download job history has no limit ([#290](https://github.com/onprem-ai/platform/issues/290)) |
 | Deployment plans, the node's copies | inference node | none yet ([#291](https://github.com/onprem-ai/platform/issues/291)) |

@@ -30,6 +30,7 @@ from control_plane.models import (
     ObservedInferenceNodeModelImageRow,
 )
 from control_plane.permissions import Role
+from onprem_ai.platform.v1 import inference_management_pb2 as pb
 from control_plane.settings_api import _SETTINGS_KEY
 from tests.control_plane.accounts import account
 from tests.control_plane.model_weight_test_support import (
@@ -155,6 +156,7 @@ async def _prune(
     dry_run: bool,
     free_bytes: int | None = None,
     until_used_percent: float | None = None,
+    remove_untracked=None,
 ):
     async with sessions() as session:
         node = await session.get(InferenceNodeRow, inference_node_id)
@@ -169,6 +171,7 @@ async def _prune(
             actor=SystemActor(),
             trigger=TRIGGER,
             now=NOW,
+            remove_untracked=remove_untracked,
         )
         await session.commit()
         return pruned
@@ -295,7 +298,7 @@ async def test_the_automatic_cleanup_is_off_by_default(sessions: async_sessionma
     node_id = await _node(sessions, used_gib=950)
     await _fileset(sessions, node_id, "org--a", size_gib=200, last_used_days_ago=30)
 
-    assert await AutomaticDiskCleanup(sessions).after_snapshot(node_id) is False
+    assert await AutomaticDiskCleanup(sessions).after_snapshot(node_id, None) is False
     assert await _desired_filesets(sessions) == ["org--a"]
 
 
@@ -309,7 +312,7 @@ async def test_the_automatic_cleanup_prunes_a_full_node_down_to_80_percent(
     await _fileset(sessions, node_id, "org--b", size_gib=100, last_used_days_ago=20)
     await _fileset(sessions, node_id, "org--c", size_gib=100, last_used_days_ago=10)
 
-    assert await AutomaticDiskCleanup(sessions).after_snapshot(node_id) is True
+    assert await AutomaticDiskCleanup(sessions).after_snapshot(node_id, None) is True
 
     assert await _desired_filesets(sessions) == ["org--c"]
     async with sessions() as session:
@@ -322,7 +325,7 @@ async def test_the_automatic_cleanup_waits_below_90_percent(sessions: async_sess
     node_id = await _node(sessions, used_gib=890)
     await _fileset(sessions, node_id, "org--a", size_gib=100, last_used_days_ago=30)
 
-    assert await AutomaticDiskCleanup(sessions).after_snapshot(node_id) is False
+    assert await AutomaticDiskCleanup(sessions).after_snapshot(node_id, None) is False
     assert await _desired_filesets(sessions) == ["org--a"]
 
 
@@ -350,7 +353,7 @@ async def test_the_automatic_cleanup_waits_until_the_node_deleted_what_the_last_
         )
         await session.commit()
 
-    assert await AutomaticDiskCleanup(sessions).after_snapshot(node_id) is False
+    assert await AutomaticDiskCleanup(sessions).after_snapshot(node_id, None) is False
     assert await _desired_filesets(sessions) == ["org--a"]
 
 
@@ -368,7 +371,7 @@ async def test_the_automatic_cleanup_does_not_wait_for_a_download_that_waits_for
         node.desired_state_revision = node.applied_desired_state_revision + 1
         await session.commit()
 
-    assert await AutomaticDiskCleanup(sessions).after_snapshot(node_id) is True
+    assert await AutomaticDiskCleanup(sessions).after_snapshot(node_id, None) is True
 
 
 async def test_a_set_asked_for_again_this_week_stays(sessions: async_sessionmaker[AsyncSession]) -> None:
@@ -492,3 +495,90 @@ async def test_the_route_refuses_two_targets_and_an_unknown_machine(
 async def _desired_rows(sessions: async_sessionmaker[AsyncSession]) -> list[DesiredInferenceNodeCachedFileSetRow]:
     async with sessions() as session:
         return list((await session.scalars(select(DesiredInferenceNodeCachedFileSetRow))).all())
+
+
+async def _untracked(
+    sessions: async_sessionmaker[AsyncSession], inference_node_id: uuid.UUID, provider: str, name: str, size_gib: int
+) -> None:
+    async with sessions() as session:
+        session.add(
+            ObservedInferenceNodeCachedFileSetRow(
+                inference_node_id=inference_node_id,
+                provider=provider,
+                directory_name=name,
+                cache_key=None,
+                content_kind=None,
+                size_bytes=size_gib * GIB,
+                phase="RESOURCE_PHASE_READY",
+                observed_at=NOW,
+                error=None,
+            )
+        )
+        await session.commit()
+
+
+async def test_untracked_directories_go_first_largest_first(sessions: async_sessionmaker[AsyncSession]) -> None:
+    """Nothing can use a directory the node does not track. The filesystem's own
+    lost+found and a directory a desired set is about to take stay out."""
+    node_id = await _node(sessions)
+    await _fileset(sessions, node_id, "org--old", size_gib=10, last_used_days_ago=300)
+    await _untracked(sessions, node_id, "onprem-ai", "org--copied", size_gib=5)
+    await _untracked(sessions, node_id, "", "kept-from-before", size_gib=20)
+    await _untracked(sessions, node_id, "", "lost+found", size_gib=1)
+    async with sessions() as session:
+        upcoming = desired_model_weight_row(node_id, "org--upcoming")
+        session.add(upcoming)
+        await session.commit()
+    await _untracked(sessions, node_id, upcoming.provider, upcoming.cache_key, size_gib=7)
+
+    pruned = await _prune(sessions, node_id, dry_run=True)
+
+    assert [(each.type, each.provider, each.directory_name or each.cache_key) for each in pruned.response.items] == [
+        ("untracked-directory", None, "kept-from-before"),
+        ("untracked-directory", "onprem-ai", "org--copied"),
+        ("cached-fileset", "onprem-ai", "org--old"),
+    ]
+    assert [each.expected_freed_bytes_so_far // GIB for each in pruned.response.items] == [20, 25, 35]
+
+
+async def test_a_real_prune_has_the_node_delete_untracked_directories_and_keeps_what_it_refused(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    node_id = await _node(sessions)
+    await _untracked(sessions, node_id, "onprem-ai", "org--copied", size_gib=20)
+    await _untracked(sessions, node_id, "onprem-ai", "org--mounted", size_gib=10)
+    asked: list[tuple[uuid.UUID, str, str]] = []
+
+    async def remove(inference_node_id: uuid.UUID, provider: str, directory_name: str):
+        asked.append((inference_node_id, provider, directory_name))
+        if directory_name == "org--mounted":
+            return pb.ErrorDetail(code="untracked-directory-in-use", message="A replica running on this node may use onprem-ai/org--mounted")
+        return None
+
+    pruned = await _prune(sessions, node_id, dry_run=False, free_bytes=25 * GIB, remove_untracked=remove)
+
+    assert asked == [(node_id, "onprem-ai", "org--copied"), (node_id, "onprem-ai", "org--mounted")]
+    copied, mounted = pruned.response.items
+    assert (copied.error_message, copied.expected_freed_bytes_so_far) == (None, 20 * GIB)
+    assert "may use onprem-ai/org--mounted" in (mounted.error_message or "")
+    assert mounted.error_report_id
+    assert (pruned.response.expected_freed_bytes, pruned.response.target_reached) == (20 * GIB, False)
+    # Only the desired state announces; the untracked ones are gone already.
+    assert pruned.changed_inference_node_ids == [] and pruned.audited
+    async with sessions() as session:
+        [record] = (await session.scalars(select(ControlPlaneAuditLogRow))).all()
+        assert record.parameters["removed"] == [f"untracked-directory {node_id} onprem-ai/org--copied"]
+        assert len(record.parameters["not_removed"]) == 1
+
+
+async def test_an_untracked_directory_on_a_node_not_connected_here_stays_with_the_reason(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    node_id = await _node(sessions)
+    await _untracked(sessions, node_id, "", "kept-from-before", size_gib=20)
+
+    pruned = await _prune(sessions, node_id, dry_run=False, remove_untracked=None)
+
+    [item] = pruned.response.items
+    assert "not connected" in (item.error_message or "")
+    assert pruned.response.expected_freed_bytes == 0

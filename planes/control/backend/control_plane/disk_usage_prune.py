@@ -17,7 +17,7 @@ import asyncio
 import logging
 import math
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
@@ -65,7 +65,9 @@ from control_plane.models import (
 )
 from control_plane.permissions import Permission
 from control_plane.schemas import User
+from control_plane.inference_node_requests import InferenceNodeDidNotAccept, InferenceNodeDidNotAnswer
 from control_plane.stored_moments import as_utc
+from onprem_ai.platform.v1 import inference_management_pb2 as pb
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +79,14 @@ KEPT_WHEN_USED_WITHIN = timedelta(days=7)
 AUTOMATIC_CLEANUP_START_PERCENT = 90.0
 AUTOMATIC_CLEANUP_STOP_PERCENT = 80.0
 
-PruneItemType = Literal["cached-fileset", "model-image"]
+PruneItemType = Literal["untracked-directory", "cached-fileset", "model-image"]
+
+#: Deletes one untracked directory on a node: None when it is gone, else the node's
+#: refusal or failure. Raises InferenceNodeDidNotAccept or InferenceNodeDidNotAnswer.
+RemoveUntracked = Callable[[uuid.UUID, str, str], Awaitable[pb.ErrorDetail | None]]
+
+#: The filesystem's own directory at the root of a mount point: never the node's.
+_LOST_AND_FOUND = "lost+found"
 
 
 class DiskUsagePruneRequest(BaseModel):
@@ -127,23 +136,39 @@ class DiskUsagePruneRequest(BaseModel):
 
 
 class PruneItem(BaseModel):
-    """One cached fileset or model image, in prune order."""
+    """One untracked directory, cached fileset or model image, in prune order.
+
+    An untracked directory is one in the cached fileset directory the node does not
+    track (copied in by hand, kept from an earlier installation): nothing can use it, so
+    it goes first, deleted by the node during the call."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
     type: PruneItemType
     inference_node_id: uuid.UUID
-    provider: str | None = Field(description="Of a cached fileset; null for a model image.")
-    cache_key: str | None = Field(description="Of a cached fileset; null for a model image.")
-    model_image_id: str | None = Field(description="Of a model image; null for a cached fileset.")
+    provider: str | None = Field(
+        description="Of a cached fileset or untracked directory; null for a model image or a directory outside a provider's."
+    )
+    cache_key: str | None = Field(description="Of a cached fileset, else null.")
+    directory_name: str | None = Field(description="Of an untracked directory, else null.")
+    model_image_id: str | None = Field(description="Of a model image, else null.")
     expected_freed_bytes: int = Field(
         description="Its last reported size: of a cached fileset the bytes it shares with no other."
     )
     last_used_at: datetime | None = Field(
         description="When a replica that used it was last released; null: not since recorded."
     )
-    requested_at: datetime = Field(description="When it was last asked for: a download, a deploy, a benchmark.")
-    expected_freed_bytes_so_far: int = Field(description="This item and every one before it.")
+    requested_at: datetime | None = Field(
+        description="When it was last asked for: a download, a deploy, a benchmark; null for an untracked directory."
+    )
+    expected_freed_bytes_so_far: int = Field(
+        description="This item and every one before it that was or would be removed."
+    )
+    error_message: str | None = Field(
+        default=None,
+        description="Set when the node did not delete this untracked directory: why. It stays and frees nothing.",
+    )
+    error_report_id: str | None = Field(default=None, description="The error report of that failure.")
 
 
 class DiskUsagePruneResponse(BaseModel):
@@ -182,7 +207,7 @@ class _Candidate(BaseModel):
 
     item: PruneItem
     on_weights_filesystem: bool
-    desired_row: DesiredInferenceNodeCachedFileSetRow | DesiredInferenceNodeModelImageRow
+    desired_row: DesiredInferenceNodeCachedFileSetRow | DesiredInferenceNodeModelImageRow | None
 
 
 class _Pruned(BaseModel):
@@ -190,6 +215,7 @@ class _Pruned(BaseModel):
 
     response: DiskUsagePruneResponse
     changed_inference_node_ids: list[uuid.UUID]
+    audited: bool
 
 
 async def nodes_of_machine(
@@ -410,6 +436,7 @@ async def _candidates(
                 inference_node_id=fileset.inference_node_id,
                 provider=fileset.provider,
                 cache_key=fileset.cache_key,
+                directory_name=None,
                 model_image_id=None,
                 expected_freed_bytes=freed,
                 last_used_at=as_utc(observed.last_used_at),
@@ -446,6 +473,7 @@ async def _candidates(
                 inference_node_id=image.inference_node_id,
                 provider=None,
                 cache_key=None,
+                directory_name=None,
                 model_image_id=image.model_image_id,
                 expected_freed_bytes=observed_image.size_bytes,
                 last_used_at=as_utc(observed_image.last_used_at),
@@ -486,9 +514,101 @@ def _latest(first: datetime, second: datetime | None) -> datetime:
 def _recency(item: PruneItem) -> datetime:
     """When it was last used or asked for, whichever is later: a set downloaded
     yesterday and never used yet is as new as one used yesterday."""
-    if item.last_used_at is None:
-        return item.requested_at
-    return max(item.last_used_at, item.requested_at)
+    moments = [moment for moment in (item.last_used_at, item.requested_at) if moment is not None]
+    return max(moments) if moments else datetime.min.replace(tzinfo=UTC)
+
+
+async def _untracked_candidates(
+    database_session: AsyncSession, nodes: Sequence[InferenceNodeRow]
+) -> list[_Candidate]:
+    """The directories the nodes report and do not track, largest first: nothing can use
+    them, and the largest frees the most for one round trip to the node. One whose name
+    a desired cached fileset takes is left out: the node is about to track it."""
+    node_ids = [node.inference_node_id for node in nodes]
+    desired = set(
+        (
+            await database_session.execute(
+                select(
+                    DesiredInferenceNodeCachedFileSetRow.inference_node_id,
+                    DesiredInferenceNodeCachedFileSetRow.provider,
+                    DesiredInferenceNodeCachedFileSetRow.cache_key,
+                ).where(DesiredInferenceNodeCachedFileSetRow.inference_node_id.in_(node_ids))
+            )
+        ).tuples().all()
+    )
+    untracked = [
+        row
+        for row in await database_session.scalars(
+            select(ObservedInferenceNodeCachedFileSetRow).where(
+                ObservedInferenceNodeCachedFileSetRow.inference_node_id.in_(node_ids),
+                ObservedInferenceNodeCachedFileSetRow.cache_key.is_(None),
+            )
+        )
+        if row.size_bytes
+        and not (row.provider == "" and row.directory_name == _LOST_AND_FOUND)
+        and (row.inference_node_id, row.provider, row.directory_name) not in desired
+    ]
+    untracked.sort(key=lambda row: (-row.size_bytes, row.provider, row.directory_name))
+    return [
+        _Candidate(
+            item=PruneItem(
+                type="untracked-directory",
+                inference_node_id=row.inference_node_id,
+                provider=row.provider or None,
+                cache_key=None,
+                directory_name=row.directory_name,
+                model_image_id=None,
+                expected_freed_bytes=(
+                    row.size_bytes if row.unshared_size_bytes is None else row.unshared_size_bytes
+                ),
+                last_used_at=None,
+                requested_at=None,
+                expected_freed_bytes_so_far=0,
+            ),
+            on_weights_filesystem=True,
+            desired_row=None,
+        )
+        for row in untracked
+    ]
+
+
+async def _remove_untracked(
+    remove_untracked: RemoveUntracked | None, item: PruneItem
+) -> tuple[str, str] | None:
+    """Delete one untracked directory; None when it is gone, else the reason it stays
+    and the error report written for it."""
+    directory = f"{item.provider}/{item.directory_name}" if item.provider else str(item.directory_name)
+    code = "untracked-directory-not-sent"
+    try:
+        if remove_untracked is None:
+            raise InferenceNodeDidNotAccept(
+                "no inference node connection is reachable from this caller, so nothing was sent"
+            )
+        failure = await remove_untracked(item.inference_node_id, item.provider or "", str(item.directory_name))
+        if failure is None:
+            return None
+        code = failure.code
+        message = f"The inference node did not delete {directory}: {failure.message}"
+        exception: BaseException | None = None
+    except (InferenceNodeDidNotAccept, InferenceNodeDidNotAnswer) as error:
+        message = (
+            f"{directory} was not deleted: the inference node is not connected to the "
+            f"control-plane backend instance that ran this prune ({error}). Retry once it is "
+            "connected."
+        )
+        exception = error
+    error_report_id = await record_error_report(
+        domain="disk-usage",
+        operation="prune-untracked-directory",
+        error=ErrorDetailView(code=code, message=message, retryable=True, context={}),
+        exception=exception,
+        involved_object_ids={"inference_node_id": str(item.inference_node_id)},
+        request_capture=None,
+        authenticated_user_id=None,
+        client_ip=None,
+    )
+    logger.warning("%s (error_report_id=%s)", message, error_report_id)
+    return message, error_report_id
 
 
 async def prune_machine(
@@ -502,32 +622,12 @@ async def prune_machine(
     actor: Actor,
     trigger: AuditTrigger,
     now: datetime,
+    remove_untracked: RemoveUntracked | None,
 ) -> _Pruned:
-    """Choose what to prune and, without dry_run, take it out of the desired state and
-    audit it in the caller's transaction. The caller commits and announces the new
-    desired state of every changed node."""
-    if not dry_run:
-        # The nodes locked in the order a deploy locks them: a deploy that starts using
-        # an item commits before this reads what is in use, or waits until this commits.
-        await database_session.execute(
-            select(InferenceNodeRow.inference_node_id)
-            .where(InferenceNodeRow.inference_node_id.in_([node.inference_node_id for node in nodes]))
-            .order_by(InferenceNodeRow.inference_node_id)
-            .with_for_update()
-        )
-    if until_used_percent is not None:
-        for node in nodes:
-            if await removal_pending(database_session, node.inference_node_id):
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=(
-                        "Nothing was removed: the inference node is still deleting what an "
-                        "earlier prune or removal took out, and how full its disk is still "
-                        "counts those files, so until_used_percent would remove too much.\n"
-                        "Fix: retry once disk_usage_read no longer shows them, or name "
-                        "free_bytes instead."
-                    ),
-                )
+    """Choose what to prune and, without dry_run, remove it: each untracked directory by
+    its node during the call, the cached filesets and model images by taking them out of
+    the desired state, audited in the caller's transaction. The caller commits and
+    announces the new desired state of every changed node."""
     storages = [
         (as_utc(node.latest_snapshot_at), storage)
         for node in nodes
@@ -548,46 +648,93 @@ async def prune_machine(
     if until_used_percent is not None and storage is not None:
         usable = storage.used_bytes + storage.available_bytes
         target = max(0, storage.used_bytes - math.floor(until_used_percent / 100 * usable))
+    if until_used_percent is not None:
+        for node in nodes:
+            if await removal_pending(database_session, node.inference_node_id):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "Nothing was removed: the inference node is still deleting what an "
+                        "earlier prune or removal took out, and how full its disk is still "
+                        "counts those files, so until_used_percent would remove too much.\n"
+                        "Fix: retry once disk_usage_read no longer shows them, or name "
+                        "free_bytes instead."
+                    ),
+                )
+    chosen: list[PruneItem] = []
+    freed = 0
+
+    def reached() -> bool:
+        return target is not None and freed >= target
+
+    # Untracked directories first, each deleted by its node during the call: outside
+    # the lock below, which a deploy waits on.
+    for candidate in await _untracked_candidates(database_session, nodes):
+        if reached():
+            break
+        item = candidate.item
+        failed = None if dry_run else await _remove_untracked(remove_untracked, item)
+        if failed is not None:
+            chosen.append(
+                item.model_copy(
+                    update={
+                        "expected_freed_bytes_so_far": freed,
+                        "error_message": failed[0],
+                        "error_report_id": failed[1],
+                    }
+                )
+            )
+            continue
+        freed += item.expected_freed_bytes
+        chosen.append(item.model_copy(update={"expected_freed_bytes_so_far": freed}))
+
+    if not dry_run:
+        # The nodes locked in the order a deploy locks them: a deploy that starts using
+        # an item commits before this reads what is in use, or waits until this commits.
+        await database_session.execute(
+            select(InferenceNodeRow.inference_node_id)
+            .where(InferenceNodeRow.inference_node_id.in_([node.inference_node_id for node in nodes]))
+            .order_by(InferenceNodeRow.inference_node_id)
+            .with_for_update()
+        )
     candidates, kept_in_use, kept_recently_used = await _candidates(
         database_session, nodes, storage.device if storage else None, now
     )
-    chosen: list[_Candidate] = []
-    freed = 0
+    dropped: list[_Candidate] = []
     for candidate in candidates:
-        if target is not None and freed >= target:
+        if reached():
             break
         if until_used_percent is not None and not candidate.on_weights_filesystem:
             continue
         freed += candidate.item.expected_freed_bytes
-        chosen.append(
-            candidate.model_copy(
-                update={"item": candidate.item.model_copy(update={"expected_freed_bytes_so_far": freed})}
-            )
-        )
+        chosen.append(candidate.item.model_copy(update={"expected_freed_bytes_so_far": freed}))
+        dropped.append(candidate)
     changed: list[uuid.UUID] = []
-    if not dry_run and chosen:
-        for candidate in chosen:
+    if not dry_run:
+        for candidate in dropped:
             if isinstance(candidate.desired_row, DesiredInferenceNodeCachedFileSetRow):
                 await drop_desired_cached_file_set(database_session, candidate.desired_row)
-            else:
+            elif isinstance(candidate.desired_row, DesiredInferenceNodeModelImageRow):
                 await drop_desired_model_image(database_session, candidate.desired_row)
-        changed = sorted({candidate.item.inference_node_id for candidate in chosen})
+        changed = sorted({candidate.item.inference_node_id for candidate in dropped})
+    audited = not dry_run and bool(chosen)
+    if audited:
+        touched = sorted({item.inference_node_id for item in chosen})
         await record_audit(
             database_session,
             action="disk-usage.prune",
             trigger=trigger,
             actor=actor,
-            inference_node_id=changed[0] if len(changed) == 1 else None,
-            targets=[AuditTarget(kind="inference-node", id=str(each)) for each in changed],
+            inference_node_id=touched[0] if len(touched) == 1 else None,
+            targets=[AuditTarget(kind="inference-node", id=str(each)) for each in touched],
             parameters={
                 "machine_id": machine_id,
                 "free_bytes": free_bytes,
                 "until_used_percent": until_used_percent,
                 "expected_freed_bytes": freed,
-                "removed": [
-                    f"{each.item.type} {each.item.inference_node_id} "
-                    f"{each.item.model_image_id or f'{each.item.provider}/{each.item.cache_key}'}"
-                    for each in chosen
+                "removed": [_audit_name(item) for item in chosen if item.error_message is None],
+                "not_removed": [
+                    f"{_audit_name(item)}: {item.error_message}" for item in chosen if item.error_message
                 ],
             },
             outcome="succeeded",
@@ -602,13 +749,21 @@ async def prune_machine(
             target_freed_bytes=target,
             expected_freed_bytes=freed,
             target_reached=target is None or freed >= target,
-            items=[candidate.item for candidate in chosen],
+            items=chosen,
             kept_in_use=kept_in_use,
             kept_recently_used=kept_recently_used,
             desired_state_revisions={},
         ),
         changed_inference_node_ids=changed,
+        audited=audited,
     )
+
+
+def _audit_name(item: PruneItem) -> str:
+    name = item.model_image_id or "/".join(
+        part for part in (item.provider, item.cache_key or item.directory_name) if part
+    )
+    return f"{item.type} {item.inference_node_id} {name}"
 
 
 @router.post(
@@ -627,14 +782,17 @@ async def prune_disk_usage(
     user: Annotated[User, Depends(require_permission(Permission.MODEL_ARTIFACTS_WRITE))],
     database_session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DiskUsagePruneResponse:
-    """Get disk space back on one machine: remove the cached filesets and model images no
-    replica uses and nobody used or requested in the last 7 days, least recently used
-    first, until the target is reached; without a target, all of them. dry_run=true
-    removes nothing and answers the same list: preview before removing.
+    """Get disk space back on one machine, until the target is reached; without a target,
+    everything that may go. First the directories in the cached fileset directory the
+    node does not track (copied in by hand, kept from an earlier installation), largest
+    first, deleted by the node during the call; an item with error_message stayed. Then
+    the cached filesets and model images no replica uses and nobody used or requested in
+    the last 7 days, least recently used first. dry_run=true removes nothing and answers
+    the same list: preview before removing.
 
-    The items leave the inference node's desired state; the node deletes their files once
-    it applies the revision answered (desired_state_revisions), so sizes are expected, not
-    yet freed. A deploy that needs a removed item downloads it again from its source.
+    Cached filesets and model images leave the inference node's desired state; the node
+    deletes their files once it applies the revision answered (desired_state_revisions),
+    so sizes are expected, not yet freed. A deploy that needs a removed item downloads it again from its source.
     Other images, volumes and build cache are never touched. One audit record per prune.
     What fills the machine: disk_usage_read."""
     machine_id, nodes = await nodes_of_machine(database_session, prune_request)
@@ -655,8 +813,13 @@ async def prune_disk_usage(
             },
         ),
         now=datetime.now(UTC),
+        remove_untracked=getattr(
+            getattr(request.app.state, "inference_management_service", None),
+            "remove_untracked_cached_fileset_directory",
+            None,
+        ),
     )
-    if not pruned.changed_inference_node_ids:
+    if not pruned.audited:
         return pruned.response
     await database_session.commit()
     revisions: dict[str, int] = {}
@@ -707,15 +870,19 @@ class AutomaticDiskCleanup:
         # another; the lock keeps a slow prune from overlapping the next snapshot's.
         self._locks: dict[uuid.UUID, asyncio.Lock] = {}
 
-    async def after_snapshot(self, inference_node_id: uuid.UUID) -> bool:
+    async def after_snapshot(
+        self, inference_node_id: uuid.UUID, remove_untracked: RemoveUntracked | None
+    ) -> bool:
         """Prune when due; True when the node's desired state changed and is to be pushed.
-        Never raises: a failure is logged and reported, and the next snapshot tries again."""
+        Never raises: a failure is logged and reported, and the next snapshot tries again.
+        Runs beside the stream's receive loop, never in it: the node's answer to an
+        untracked directory removal arrives through that loop."""
         lock = self._locks.setdefault(inference_node_id, asyncio.Lock())
         if lock.locked():
             return False
         async with lock:
             try:
-                return await self._clean_up(inference_node_id)
+                return await self._clean_up(inference_node_id, remove_untracked)
             except Exception as exc:
                 error_report_id = await record_error_report(
                     domain="disk-usage",
@@ -739,7 +906,9 @@ class AutomaticDiskCleanup:
                 )
                 return False
 
-    async def _clean_up(self, inference_node_id: uuid.UUID) -> bool:
+    async def _clean_up(
+        self, inference_node_id: uuid.UUID, remove_untracked: RemoveUntracked | None
+    ) -> bool:
         async with self._database_sessions() as database_session:
             enabled = await database_session.scalar(
                 select(ControlPlaneSettingsRow.automatic_disk_cleanup_enabled).limit(1)
@@ -770,8 +939,9 @@ class AutomaticDiskCleanup:
                 actor=SystemActor(),
                 trigger=_AUTOMATIC_TRIGGER,
                 now=datetime.now(UTC),
+                remove_untracked=remove_untracked,
             )
-            if not pruned.changed_inference_node_ids:
+            if not pruned.audited:
                 return False
             await database_session.commit()
         logger.info(
@@ -783,7 +953,7 @@ class AutomaticDiskCleanup:
             pruned.response.expected_freed_bytes,
             pruned.response.target_reached,
         )
-        return True
+        return bool(pruned.changed_inference_node_ids)
 
 
 async def removal_pending(database_session: AsyncSession, inference_node_id: uuid.UUID) -> bool:

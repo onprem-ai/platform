@@ -18,10 +18,13 @@
 # checks them against the plan's services; the control plane checks the
 # profile itself before.
 
-# The newest format: a format 5 plan may name env files of any filename (format 4:
-# `<name>.env` only) and pin mounted env files, which no `env_file:` list names. The
-# subset of compose.yaml itself is the same in both.
-deployment_plan_format_version: 5
+# The newest format. A format 5 plan may name env files of any filename (format 4:
+# `<name>.env` only) and pin mounted env files, which no `env_file:` list names; the
+# subset of compose.yaml itself is the same in both. Format 8 adds two fields to a
+# service: a locked-memory limit (`ulimits.memlock`) and a seccomp filter file among the
+# plan's container files (`security_opt`). Formats 6 and 7 are a job's plan, not a
+# replica's.
+deployment_plan_format_version: 8
 
 replica:
   gpu_uuids:
@@ -128,6 +131,25 @@ accepted:
     replace:
       - old: "    environment:\n      HELPER_ENDPOINT"
         new: "    env_file: [Engine.Settings.conf, .env]\n    environment:\n      HELPER_ENDPOINT"
+
+  # What an engine that reads tables from disk with io_uring asks for: a seccomp filter
+  # file of the profile, as Compose names one, and room to lock its buffers. Whether the
+  # file is a filter a replica may run under is not a question of the compose file:
+  # both sides decide it from the file's bytes.
+  - name: a seccomp filter file of the profile and no limit on locked memory
+    replace:
+      - old: "    shm_size: 16g\n"
+        new: "    shm_size: 16g\n    security_opt:\n      - seccomp=./container-files/seccomp-io-uring.json\n    ulimits:\n      memlock: -1\n"
+
+  - name: a locked-memory limit in bytes
+    replace:
+      - old: "    shm_size: 16g\n"
+        new: "    shm_size: 16g\n    ulimits:\n      memlock: 68719476736\n"
+
+  - name: a seccomp filter file in a folder of the container files
+    replace:
+      - old: "    shm_size: 16g\n"
+        new: "    shm_size: 16g\n    security_opt: [\"seccomp=./container-files/security/io-uring.json\"]\n"
 
   # A tag-only image: the node resolves the tag at its first pull and runs the digest it
   # got; the replica's revision desires the image by its tag.
@@ -251,6 +273,75 @@ refused:
       - old: "    shm_size: 16g\n"
         new: "    shm_size: 16g\n    privileged: true\n"
     names: ["privileged"]
+
+  # security_opt is Compose's switch for all of a container's confinement. One entry of
+  # one form is in the subset, a seccomp filter file among the profile's container files;
+  # every value that switches a protection off, and every file from elsewhere, is refused.
+  - name: the seccomp filter switched off
+    replace:
+      - old: "    shm_size: 16g\n"
+        new: "    shm_size: 16g\n    security_opt: [\"seccomp=unconfined\"]\n"
+    names: ["security_opt"]
+
+  - name: AppArmor switched off
+    replace:
+      - old: "    shm_size: 16g\n"
+        new: "    shm_size: 16g\n    security_opt: [\"apparmor=unconfined\"]\n"
+    names: ["security_opt"]
+
+  - name: SELinux labels switched off beside a seccomp filter file
+    replace:
+      - old: "    shm_size: 16g\n"
+        new: "    shm_size: 16g\n    security_opt: [\"seccomp=./container-files/seccomp-io-uring.json\", \"label=disable\"]\n"
+    names: ["security_opt"]
+
+  - name: a seccomp filter file of the machine
+    replace:
+      - old: "    shm_size: 16g\n"
+        new: "    shm_size: 16g\n    security_opt: [\"seccomp=/etc/docker/seccomp.json\"]\n"
+    names: ["security_opt"]
+
+  - name: a seccomp filter file outside the container files
+    replace:
+      - old: "    shm_size: 16g\n"
+        new: "    shm_size: 16g\n    security_opt: [\"seccomp=./container-files/../seccomp.json\"]\n"
+    names: ["security_opt"]
+
+  - name: a seccomp filter written with Compose's older colon
+    replace:
+      - old: "    shm_size: 16g\n"
+        new: "    shm_size: 16g\n    security_opt: [\"seccomp:./container-files/seccomp-io-uring.json\"]\n"
+    names: ["security_opt"]
+
+  - name: an empty list of security options
+    replace:
+      - old: "    shm_size: 16g\n"
+        new: "    shm_size: 16g\n    security_opt: []\n"
+    names: ["security_opt"]
+
+  - name: a resource limit other than locked memory
+    replace:
+      - old: "    shm_size: 16g\n"
+        new: "    shm_size: 16g\n    ulimits:\n      nofile: 1048576\n"
+    names: ["nofile"]
+
+  - name: a locked-memory limit with a soft limit apart from the hard one
+    replace:
+      - old: "    shm_size: 16g\n"
+        new: "    shm_size: 16g\n    ulimits:\n      memlock: {soft: 1024, hard: -1}\n"
+    names: ["memlock"]
+
+  - name: a locked-memory limit of zero
+    replace:
+      - old: "    shm_size: 16g\n"
+        new: "    shm_size: 16g\n    ulimits:\n      memlock: 0\n"
+    names: ["memlock"]
+
+  - name: a locked-memory limit written as a size
+    replace:
+      - old: "    shm_size: 16g\n"
+        new: "    shm_size: 16g\n    ulimits:\n      memlock: \"8G\"\n"
+    names: ["memlock"]
 
   - name: published host ports
     replace:

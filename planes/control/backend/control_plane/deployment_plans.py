@@ -17,7 +17,8 @@ File                       Content
 ``ai-deploy.yaml``         The profile's marker, verbatim.
 ``container-files/...``    Every file under the profile's ``container-files/``
                            directory, verbatim, at its profile-relative path, when
-                           the compose file mounts that directory; none otherwise.
+                           the compose file mounts that directory or names a seccomp
+                           filter file in it; none otherwise.
 =========================  ==========================================================
 
 Rendering is a pure function of the loaded profile, the chosen GPUs with their memory
@@ -56,6 +57,7 @@ from control_plane.ai_deploy_compose import (
     parse_deployment_plan_compose,
     service_gpu_device_request,
     service_problems,
+    states_container_permission_fields,
     without_ignored_compose_fields,
 )
 from control_plane.ai_deploy_profiles import (
@@ -88,13 +90,18 @@ from control_plane.tree_digest import tree_digest
 #: profile's container files, the plan's ``container-files/``, with one read-only bind
 #: mount, ``./container-files:<container path>:ro``, and names env files only as
 #: ``<name>.env`` in ``env_file:`` lists. Format 5 adds env files with any filename and
-#: mounted env files (``PinnedEnvFile.container_path``).
+#: mounted env files (``PinnedEnvFile.container_path``). Formats 6 and 7 are a job's plan
+#: (``replica_jobs.plans``). Format 8 is format 5 and two fields of a service: a
+#: locked-memory limit (``ulimits.memlock``) and a seccomp filter file among the plan's
+#: container files (``security_opt``).
 #:
 #: A plan is rendered in the oldest format that can hold it: format 4 unless a pinned env
-#: file needs format 5. So a node that runs only format 4 keeps receiving every deploy it
-#: can run, and only a deploy that attaches a new kind of env file asks for an update.
+#: file needs format 5 or the profile's compose file needs format 8. So a node that runs
+#: only format 4 keeps receiving every deploy it can run, and only a deploy that needs
+#: what a newer format added asks for an update.
 BASE_DEPLOYMENT_PLAN_FORMAT_VERSION = 4
-DEPLOYMENT_PLAN_FORMAT_VERSION = 5
+ENV_FILES_DEPLOYMENT_PLAN_FORMAT_VERSION = 5
+DEPLOYMENT_PLAN_FORMAT_VERSION = 8
 DEPLOYMENT_PLANS_OBJECT_STORAGE_PREFIX = "deployment-plans/"
 COMPOSE_PLAN_PATH = "compose.yaml"
 MARKER_PLAN_PATH = "ai-deploy.yaml"
@@ -119,15 +126,34 @@ class PlanEnvFile(BaseModel):
     container_path: str | None = None
 
 
-def deployment_plan_format_version_for(plan_env_files: tuple[PlanEnvFile, ...]) -> int:
-    """The oldest plan format that holds these env files (see
+def deployment_plan_format_version_for(
+    plan_env_files: tuple[PlanEnvFile, ...], compose_profile: ComposeProfileDocument
+) -> int:
+    """The oldest plan format that holds this compose file and these env files (see
     ``DEPLOYMENT_PLAN_FORMAT_VERSION``)."""
+    if states_container_permission_fields(compose_profile):
+        return DEPLOYMENT_PLAN_FORMAT_VERSION
     for plan_env_file in plan_env_files:
         if plan_env_file.container_path is not None:
-            return DEPLOYMENT_PLAN_FORMAT_VERSION
+            return ENV_FILES_DEPLOYMENT_PLAN_FORMAT_VERSION
         if _FORMAT_4_ENV_FILE_NAME_PATTERN.match(plan_env_file.env_file_name_as_rendered) is None:
-            return DEPLOYMENT_PLAN_FORMAT_VERSION
+            return ENV_FILES_DEPLOYMENT_PLAN_FORMAT_VERSION
     return BASE_DEPLOYMENT_PLAN_FORMAT_VERSION
+
+
+def what_needs_deployment_plan_format(format_version: int, replica_label: str) -> str:
+    """What of a replica's deploy needs a plan of this format, in an operator's words:
+    what an inference node that does not run the format cannot run."""
+    if format_version == DEPLOYMENT_PLAN_FORMAT_VERSION:
+        return (
+            f"the deploy profile of {replica_label}, whose compose file sets ulimits or "
+            "security_opt (a locked-memory limit, or a seccomp filter that allows the "
+            "io_uring system calls, for a container)"
+        )
+    return (
+        f"the env files attached to {replica_label} (a mounted env file, or a filename "
+        "that is not <name>.env)"
+    )
 
 _STRICT = ConfigDict(extra="forbid", strict=True)
 
@@ -333,7 +359,9 @@ def render_deployment_plan(
     }
     return RenderedDeploymentPlan(
         deployment_plan_digest=tree_digest(files),
-        deployment_plan_format_version=deployment_plan_format_version_for(plan_env_files),
+        deployment_plan_format_version=deployment_plan_format_version_for(
+            plan_env_files, compose_profile
+        ),
         files=files,
         routing_model_id=routing_model_id,
         gateway_path_prefixes=tuple(
@@ -680,6 +708,7 @@ __all__ = [
     "COMPOSE_PLAN_PATH",
     "DEPLOYMENT_PLANS_OBJECT_STORAGE_PREFIX",
     "DEPLOYMENT_PLAN_FORMAT_VERSION",
+    "ENV_FILES_DEPLOYMENT_PLAN_FORMAT_VERSION",
     "ENV_FILE_NAME_AS_RENDERED_PATTERN",
     "MARKER_PLAN_PATH",
     "DeploymentPlanError",
@@ -687,6 +716,7 @@ __all__ = [
     "PlanEnvFile",
     "RenderedDeploymentPlan",
     "deployment_plan_format_version_for",
+    "what_needs_deployment_plan_format",
     "deployment_plan_object_key",
     "deployment_plan_prefix",
     "engine_memory_share_of",

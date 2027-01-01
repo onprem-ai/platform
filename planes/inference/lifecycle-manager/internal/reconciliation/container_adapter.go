@@ -14,12 +14,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/onprem-ai/platform/planes/inference/container-admission-control/enginesetup"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/containers"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/domain"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/hardware"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/modelimages"
 )
 
@@ -39,6 +41,10 @@ type ContainerExecutorAdapter struct {
 	// pinnedReferences is read at every start, so a replica always launches
 	// with the image references the model-image reconciler last verified.
 	pinnedReferences func() map[string]string
+	// ioUringSetting reads the machine's io_uring setting, at every start of a
+	// replica whose seccomp filter allows io_uring: an administrator may change it between
+	// two starts.
+	ioUringSetting func() (hardware.IOUringSetting, error)
 }
 
 // NewContainerExecutorAdapter creates the adapter. A nil pinnedReferences
@@ -67,6 +73,7 @@ func NewContainerExecutorAdapter(
 		stopTimeoutSeconds:     10.0,
 		logger:                 logger,
 		pinnedReferences:       pinnedReferences,
+		ioUringSetting:         func() (hardware.IOUringSetting, error) { return hardware.ReadIOUringSetting("/") },
 	}
 }
 
@@ -74,6 +81,9 @@ func NewContainerExecutorAdapter(
 func (a *ContainerExecutorAdapter) Start(ctx context.Context, spec *ReplicaSpec, revision uint64) (*ContainerRuntime, error) {
 	if spec.Containers == nil {
 		return nil, fmt.Errorf("inference service replica %q has no containers to start", spec.InferenceServiceReplicaID)
+	}
+	if err := a.checkIOUring(spec); err != nil {
+		return nil, err
 	}
 	daemonFacts, err := a.executor.DaemonFacts(ctx)
 	if err != nil {
@@ -111,6 +121,28 @@ func (a *ContainerExecutorAdapter) Start(ctx context.Context, spec *ReplicaSpec,
 		return nil, err
 	}
 	return containerRuntimeFrom(runtime, spec), nil
+}
+
+// checkIOUring fails the start of a replica whose seccomp filter allows
+// io_uring on a machine whose kernel refuses it to containers, with the setting and what
+// the administrator does about it. Without this the engine would start, get
+// "Operation not permitted" from the kernel, and leave the operator to find
+// the cause in its log. A setting that cannot be read stops nothing: the
+// kernel decides then.
+func (a *ContainerExecutorAdapter) checkIOUring(spec *ReplicaSpec) error {
+	if !slices.ContainsFunc(spec.Containers.Containers, func(container ContainerSpec) bool { return container.SeccompFilter != "" }) {
+		return nil
+	}
+	setting, err := a.ioUringSetting()
+	if err != nil {
+		a.logger.Warn("the machine's io_uring setting could not be read; the replica is started and the kernel decides",
+			"inference_service_replica_id", spec.InferenceServiceReplicaID, "error", err.Error())
+		return nil
+	}
+	if !setting.RefusesReplicas() {
+		return nil
+	}
+	return &containers.ExecutorError{Code: containers.ContainerStartFailedCode, Message: setting.Refusal()}
 }
 
 // Stop stops the containers in reverse start order with the given grace
@@ -365,13 +397,15 @@ func materializationInputFromSpec(
 	}
 	for _, container := range spec.Containers.Containers {
 		plan := containers.ContainerPlanInput{
-			ContainerName:     container.Name,
-			ModelImageID:      container.ModelImageID,
-			Entrypoint:        container.Entrypoint,
-			Command:           container.Command,
-			Environment:       container.Environment,
-			GPUs:              gpuMappings[container.Name],
-			SharedMemoryBytes: container.SharedMemoryBytes,
+			ContainerName:          container.Name,
+			ModelImageID:           container.ModelImageID,
+			Entrypoint:             container.Entrypoint,
+			Command:                container.Command,
+			Environment:            container.Environment,
+			GPUs:                   gpuMappings[container.Name],
+			SharedMemoryBytes:      container.SharedMemoryBytes,
+			LockedMemoryLimitBytes: container.LockedMemoryLimitBytes,
+			SeccompFilter:          container.SeccompFilter,
 		}
 		for _, mount := range container.ModelWeightMounts {
 			plan.ModelWeightMounts = append(plan.ModelWeightMounts, containers.ModelWeightMountInput{

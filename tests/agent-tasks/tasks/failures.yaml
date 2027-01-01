@@ -323,3 +323,11 @@
   source: docs/guides/errors-and-debugging/inference-node-container-detection.md
   todo: >-
     needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+
+- id: replica-the-kernel-refuses-io-uring
+  kind: explore
+  question: >-
+    The model {model} does not start. Why not, and what do I change on its server so that it
+    starts?
+  source: https://github.com/onprem-ai/platform/issues/309
+  facts: replica_the_kernel_refuses_io_uring

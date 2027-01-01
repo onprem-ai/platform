@@ -15,6 +15,7 @@ import (
 	"github.com/compose-spec/compose-go/v2/schema"
 	"go.yaml.in/yaml/v4"
 
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/iouringseccomp"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/containers"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/deploymentplans"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/domain"
@@ -135,6 +136,10 @@ services:
       retries: 3
       start_period: 60s
     shm_size: 16g
+    security_opt:
+      - seccomp=./container-files/seccomp-io-uring.json
+    ulimits:
+      memlock: -1
     deploy:
       resources:
         reservations:
@@ -169,6 +174,7 @@ volumes:
 func composeKeyPlanSpec() *ReplicaSpec {
 	spec := planTestSpec()
 	spec.DeploymentPlan = &deploymentplans.Reference{
+		FormatVersion:  deploymentplans.FormatVersion,
 		PinnedEnvFiles: []deploymentplans.PinnedEnvFile{testPinnedEnvFile("shared.env", "___PROBE___SHARED=1\n")},
 	}
 	return spec
@@ -381,6 +387,15 @@ func TestEveryComposeKeyTheNodeAcceptsIsAdmitted(t *testing.T) {
 	execution, err := containersFromDeploymentPlan(t.Context(), spec, []byte(composeKeyPlan()), planTestMarker)
 	if err != nil {
 		t.Fatalf("the node refuses the plan that sets every key it accepts: %v", err)
+	}
+	// The held plan carries the seccomp filter file the compose file names.
+	held := *spec.DeploymentPlan
+	held.Files = append(held.Files, deploymentplans.File{RelativePath: testSeccompFilterPath})
+	err = readSeccompFilters(spec, held, execution, func(deploymentplans.Reference, string) ([]byte, error) {
+		return iouringseccomp.AdmittedFilters()[0], nil
+	})
+	if err != nil {
+		t.Fatalf("the node refuses the seccomp filter of the plan that sets every key it accepts: %v", err)
 	}
 	spec.Containers = execution
 	gpuHostConfigs := map[string]containers.GPUDeviceMapping{}

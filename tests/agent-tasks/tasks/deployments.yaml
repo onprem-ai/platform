@@ -151,6 +151,15 @@
   source: docs/guides/models-and-deployments/measuring-cpu-and-host-memory.md
   facts: container_cpu_held_back
 
+- id: engine-needs-io-uring
+  kind: explain
+  question: >-
+    The engine of a model I want to add reads its tables from disk with io_uring and locks its
+    memory. It stops at its start, because its container may do neither. What do I write into the
+    deploy profile so that the container may do both, and what must be true on the server?
+  source: https://github.com/onprem-ai/platform/issues/309, docs/guides/models-and-deployments/adding-a-new-model.md
+  facts: engine_needs_io_uring
+
 - id: can-it-measure-containers
   kind: explain
   question: >-

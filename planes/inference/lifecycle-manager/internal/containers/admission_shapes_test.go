@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/iouringseccomp"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/domain"
 )
 
@@ -110,6 +111,8 @@ func everyFieldMaterializationInput(gpu GPUDeviceMapping) MaterializationInput {
 	}
 	container.GPUs = gpu
 	container.SharedMemoryBytes = 1 << 35
+	container.LockedMemoryLimitBytes = UnlimitedLockedMemory
+	container.SeccompFilter = string(iouringseccomp.AdmittedFilters()[0])
 	return input
 }
 

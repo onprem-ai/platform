@@ -98,9 +98,9 @@ func TestAReferenceIsCheckedBeforeAnythingIsFetched(t *testing.T) {
 		},
 		"format version": {
 			func(r *platformv1.DeploymentPlanReference) {
-				r.DeploymentPlanFormatVersion = JobMountsFormatVersion + 1
+				r.DeploymentPlanFormatVersion = FormatVersion + 1
 			},
-			fmt.Sprintf("is format version %d; this inference node runs format versions 4", JobMountsFormatVersion+1),
+			fmt.Sprintf("is format version %d; this inference node runs format versions 4", FormatVersion+1),
 		},
 		// A format of an earlier major is refused with the reason: release 5
 		// runs the formats of release 5 only, and the model is deployed again.
@@ -427,13 +427,15 @@ func TestAWaitingPlanNamesWhyAFileCouldNotBeFetched(t *testing.T) {
 
 // TestEveryFormatOfThisMajorIsRun: a node runs every deployment plan format in
 // SupportedFormatVersions, so an update within the major never refuses a plan
-// an earlier release of it rendered, and JobMountsFormatVersion is the newest of them.
+// an earlier release of it rendered, and FormatVersion is the newest of them.
 func TestEveryFormatOfThisMajorIsRun(t *testing.T) {
-	if len(SupportedFormatVersions) == 0 || SupportedFormatVersions[len(SupportedFormatVersions)-1] != JobMountsFormatVersion {
-		t.Fatalf("SupportedFormatVersions = %v, want JobMountsFormatVersion %d last", SupportedFormatVersions, JobMountsFormatVersion)
+	if len(SupportedFormatVersions) == 0 || SupportedFormatVersions[len(SupportedFormatVersions)-1] != FormatVersion {
+		t.Fatalf("SupportedFormatVersions = %v, want the newest replica plan format %d last", SupportedFormatVersions, FormatVersion)
 	}
-	if !slices.Contains(SupportedFormatVersions, FormatVersion) {
-		t.Fatalf("SupportedFormatVersions = %v lacks the replica plan format %d", SupportedFormatVersions, FormatVersion)
+	for _, formatVersion := range []uint32{mountedEnvFilesFormatVersion, JobFormatVersion, JobMountsFormatVersion} {
+		if !slices.Contains(SupportedFormatVersions, formatVersion) {
+			t.Fatalf("SupportedFormatVersions = %v lacks the format %d", SupportedFormatVersions, formatVersion)
+		}
 	}
 	if !slices.IsSorted(SupportedFormatVersions) {
 		t.Fatalf("SupportedFormatVersions = %v, want ascending", SupportedFormatVersions)

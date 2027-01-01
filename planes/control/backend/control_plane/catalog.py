@@ -515,7 +515,11 @@ def loaded_profile_from_files(
     one way a profile becomes deployable, for a deploy from a catalog and for a replica
     added to a running service from its snapshot. Raises ``DeployProfileError`` with the
     complete reason when the profile cannot be read or a container file is too large."""
-    from control_plane.ai_deploy_compose import CONTAINER_FILES_DIRECTORY, mounts_container_files
+    from control_plane.ai_deploy_compose import (
+        CONTAINER_FILES_DIRECTORY,
+        seccomp_filter_problems,
+        uses_container_files,
+    )
     from control_plane.ai_deploy_profiles import AI_DEPLOY_MARKER_FILENAMES
     from control_plane.deploy_profile_checks import UnreadableProfileError, readable_profile
     from control_plane.tree_digest import tree_digest
@@ -528,7 +532,7 @@ def loaded_profile_from_files(
     except UnreadableProfileError as exc:
         raise DeployProfileError(f"{where} cannot be read: {exc}") from exc
     container_files: dict[str, bytes] = {}
-    if mounts_container_files(readable.compose_profile):
+    if uses_container_files(readable.compose_profile):
         prefix = f"{CONTAINER_FILES_DIRECTORY}/"
         total = 0
         for path, content in sorted(profile_files.items()):
@@ -540,6 +544,8 @@ def loaded_profile_from_files(
             container_files[path] = content
         if total > MAX_PROFILE_CONTAINER_FILES_BYTES:
             raise DeployProfileError(f"{where} cannot be used: {container_files_total_message(total)}")
+    for problem in seccomp_filter_problems(readable.compose_profile, profile_files):
+        raise DeployProfileError(f"{where} cannot be used: {problem}")
     return LoadedAiDeployProfile(
         document=readable.document,
         compose_profile=readable.compose_profile,

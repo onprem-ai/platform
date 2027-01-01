@@ -24,19 +24,25 @@ import (
 // replica's plan is never format 6 or 7: its subset is format 5's. Format 7
 // adds a job's read-only volumes bound to cached file sets (a declared volume
 // whose x-ai-deploy names `cached_file_set_path`), each one the job's start
-// lists in cached_file_set_mounts.
+// lists in cached_file_set_mounts. Format 8 is a replica's plan again: format
+// 5 and, per service, a locked-memory limit (`ulimits.memlock`) and the
+// seccomp filter file that allows the io_uring system calls (`security_opt`).
 
 // FormatVersion is the newest format of a replica's deployment plan. A
 // control plane of this release renders a plan in the oldest format that
 // holds it, so a node that runs only format 4 keeps receiving every deploy
 // it can run.
-const FormatVersion uint32 = 5
+const FormatVersion uint32 = 8
+
+// mountedEnvFilesFormatVersion is the replica plan format that added env
+// files with any filename and mounted env files.
+const mountedEnvFilesFormatVersion uint32 = 5
 
 // JobFormatVersion is the oldest format of a job plan.
 const JobFormatVersion uint32 = 6
 
 // JobMountsFormatVersion is the job plan format that mounts cached file sets,
-// the newest format this node runs.
+// the newest format of a job plan.
 const JobMountsFormatVersion uint32 = 7
 
 // baseFormatVersion is the oldest format of this major, which knows only
@@ -51,7 +57,9 @@ const baseFormatVersion uint32 = 4
 // plan an earlier release of the major wrote. A format joins this list in the
 // release that introduces it and leaves it only in a major release. Release 5
 // starts with format 4.
-var SupportedFormatVersions = []uint32{baseFormatVersion, FormatVersion, JobFormatVersion, JobMountsFormatVersion}
+var SupportedFormatVersions = []uint32{
+	baseFormatVersion, mountedEnvFilesFormatVersion, JobFormatVersion, JobMountsFormatVersion, FormatVersion,
+}
 
 // IsJobFormat reports whether a plan of that format is a job's plan.
 func IsJobFormat(formatVersion uint32) bool {

@@ -21,6 +21,7 @@ import (
 	"github.com/compose-spec/compose-go/v2/template"
 	"github.com/compose-spec/compose-go/v2/types"
 	platformv1 "github.com/onprem-ai/platform/contracts/gen/go/onprem_ai/platform/v1"
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/iouringseccomp"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/containers"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/deploymentplans"
 	"go.yaml.in/yaml/v4"
@@ -180,7 +181,8 @@ var genericFailureLogPhaseMarkers = []logPhaseMarker{
 // holds. The project name is always planComposeProjectName.
 var (
 	planTopLevelKeys          = []string{"name", "services", "volumes"}
-	planServiceKeys           = []string{"image", "entrypoint", "command", "environment", "volumes", "expose", "healthcheck", "shm_size", "deploy", "x-ai-deploy", "env_file"}
+	planServiceKeys           = []string{"image", "entrypoint", "command", "environment", "volumes", "expose", "healthcheck", "shm_size", "security_opt", "ulimits", "deploy", "x-ai-deploy", "env_file"}
+	planUlimitsKeys           = []string{"memlock"}
 	planEnvFileKeys           = []string{"path", "required"}
 	planHealthCheckKeys       = []string{"test", "interval", "timeout", "retries", "start_period"}
 	planDeployKeys            = []string{"resources"}
@@ -622,7 +624,15 @@ func (t planTranslation) container(
 	if err != nil {
 		return nil, err
 	}
+	lockedMemoryLimitBytes, err := t.lockedMemoryLimit(context, service["ulimits"])
+	if err != nil {
+		return nil, err
+	}
 	liveness, err := t.liveness(context, service["x-ai-deploy"])
+	if err != nil {
+		return nil, err
+	}
+	seccompFilterPath, err := t.seccompFilterPath(context, service["security_opt"])
 	if err != nil {
 		return nil, err
 	}
@@ -648,20 +658,22 @@ func (t planTranslation) container(
 		})
 	}
 	return &ContainerSpec{
-		Name:                 name,
-		ModelImageID:         modelImageID,
-		Entrypoint:           entrypoint,
-		Command:              command,
-		Environment:          environment,
-		ModelWeightMounts:    weightMounts,
-		ContainerFilesMounts: containerFilesMounts,
-		EnvFileMounts:        envFileMounts,
-		healthCheck:          health,
-		Liveness:             liveness,
-		Ports:                containerPorts,
-		Resources:            resources,
-		SharedMemoryBytes:    sharedMemoryBytes,
-		LogPhaseMarkers:      markers,
+		Name:                   name,
+		ModelImageID:           modelImageID,
+		Entrypoint:             entrypoint,
+		Command:                command,
+		Environment:            environment,
+		ModelWeightMounts:      weightMounts,
+		ContainerFilesMounts:   containerFilesMounts,
+		EnvFileMounts:          envFileMounts,
+		healthCheck:            health,
+		Liveness:               liveness,
+		Ports:                  containerPorts,
+		Resources:              resources,
+		SharedMemoryBytes:      sharedMemoryBytes,
+		LockedMemoryLimitBytes: lockedMemoryLimitBytes,
+		SeccompFilterPath:      seccompFilterPath,
+		LogPhaseMarkers:        markers,
 	}, nil
 }
 
@@ -1021,6 +1033,119 @@ func (t planTranslation) sharedMemory(context string, value any) (uint64, error)
 			"%s.shm_size is %v, not a memory size such as '8G' or '32gb' of more than 0 and at most %d bytes", context, value, uint64(planMaximumMemoryBytes)))
 	}
 	return bytes, nil
+}
+
+// lockedMemoryLimit is the service's ulimits.memlock in bytes: zero when the
+// service sets none, and then the container engine's default applies. It is
+// the one resource limit of the subset, written as one whole number: -1 for
+// no limit, or a number of bytes above zero. Compose's {soft, hard} form is
+// refused, because a soft limit below the hard one is a limit the engine
+// inside would have to raise itself.
+func (t planTranslation) lockedMemoryLimit(context string, value any) (int64, error) {
+	ulimits, err := t.optionalMapping(context+" ulimits", value)
+	if err != nil || ulimits == nil {
+		return 0, err
+	}
+	if err := t.onlyKeys(context+" ulimits", ulimits, planUlimitsKeys); err != nil {
+		return 0, err
+	}
+	if err := t.needsPermissionsFormat(context + " ulimits"); err != nil {
+		return 0, err
+	}
+	limit, isNumber := planNumber(ulimits["memlock"])
+	_, isText := ulimits["memlock"].(string)
+	wholeNumber := isNumber && !isText && limit == math.Trunc(limit)
+	if !wholeNumber || (limit != float64(containers.UnlimitedLockedMemory) && (limit <= 0 || limit >= planMaximumMemoryBytes)) {
+		return 0, t.refuse(fmt.Sprintf(
+			"%s ulimits.memlock is %v, not %d (no limit) or a whole number of bytes above 0 and below %d",
+			context, ulimits["memlock"], containers.UnlimitedLockedMemory, uint64(planMaximumMemoryBytes)))
+	}
+	return int64(limit), nil
+}
+
+// planSeccompOptionPrefix starts the one security option a plan's compose
+// file may state: a seccomp filter file among the plan's container files,
+// written as Compose writes a path beside the compose file.
+const planSeccompOptionPrefix = "seccomp=" + planContainerFilesMountSource + "/"
+
+// seccompFilterPath is the file the service's security_opt names as its
+// container's seccomp filter, as a path in the plan; empty when the service
+// states none. security_opt is Compose's switch for all of a container's
+// confinement, so one entry of one form is read and every other is refused:
+// "seccomp=unconfined", an apparmor or label option, a second entry, a file
+// outside the plan's container files. Whether the file is a filter a replica
+// may run under is decided when the held plan is read (readSeccompFilters).
+func (t planTranslation) seccompFilterPath(context string, value any) (string, error) {
+	if value == nil {
+		return "", nil
+	}
+	if err := t.needsPermissionsFormat(context + " security_opt"); err != nil {
+		return "", err
+	}
+	options, isList := value.([]any)
+	var option string
+	if isList && len(options) == 1 {
+		option, _ = options[0].(string)
+	}
+	name, isFilterFile := strings.CutPrefix(option, planSeccompOptionPrefix)
+	if !isFilterFile || name == "" || path.Clean(name) != name || name == ".." || strings.HasPrefix(name, "../") {
+		return "", t.refuse(fmt.Sprintf(
+			"%s security_opt is %v; the one security option a plan may state is a seccomp filter file among its container files, "+
+				"written as one entry '%s<file>'", context, value, planSeccompOptionPrefix))
+	}
+	return planContainerFilesDirectory + "/" + name, nil
+}
+
+// readSeccompFilters reads the seccomp filter each container names from the
+// held plan into its spec. A container runs under the file only when it is a
+// filter this node admits, byte for byte (iouringseccomp): the container
+// engine's default with the io_uring system calls allowed beside it. Any
+// other file could open every call the default refuses, so the plan is
+// refused with the file's name.
+func readSeccompFilters(
+	spec *ReplicaSpec, reference deploymentplans.Reference, execution *containerExecution,
+	readFile func(deploymentplans.Reference, string) ([]byte, error),
+) error {
+	for index := range execution.Containers {
+		container := &execution.Containers[index]
+		if container.SeccompFilterPath == "" {
+			continue
+		}
+		refuse := func(reason string) error {
+			return invalid(spec.InferenceServiceReplicaID, fmt.Sprintf(
+				"the deployment plan cannot be run: service %q names the seccomp filter ./%s, %s",
+				container.Name, container.SeccompFilterPath, reason))
+		}
+		listed := slices.ContainsFunc(reference.Files, func(file deploymentplans.File) bool {
+			return file.RelativePath == container.SeccompFilterPath
+		})
+		if !listed {
+			return refuse("which is not among the plan's files")
+		}
+		content, err := readFile(reference, container.SeccompFilterPath)
+		if err != nil {
+			return planStoreError(spec.InferenceServiceReplicaID, reference.Digest, err)
+		}
+		if !iouringseccomp.IsAdmittedFilter(content) {
+			return refuse("which is not a filter this inference node admits. A replica may run under the container " +
+				"engine's default filter, or under that default with the io_uring system calls allowed beside it, " +
+				"copied byte for byte from the deploy profile format's specification; any other filter, and a changed " +
+				"copy, is refused")
+		}
+		container.SeccompFilter = string(content)
+	}
+	return nil
+}
+
+// needsPermissionsFormat refuses a field of format 8 in a plan that states an
+// earlier format: a plan's format says what it may hold.
+func (t planTranslation) needsPermissionsFormat(field string) error {
+	if plan := t.spec.DeploymentPlan; plan != nil && plan.FormatVersion < deploymentplans.FormatVersion {
+		return t.refuse(fmt.Sprintf(
+			"%s is set, which deployment plan format %d adds; this plan states format %d",
+			field, deploymentplans.FormatVersion, plan.FormatVersion))
+	}
+	return nil
 }
 
 // resources is deploy.resources: cpus and memory reservations and limits,
@@ -1438,6 +1563,9 @@ func (r *ReplicaReconciler) resolveDeploymentPlan(
 	}
 	execution, err := containersFromDeploymentPlan(ctx, spec, composeFile, markerFile)
 	if err != nil {
+		return nil, nil, "", err
+	}
+	if err := readSeccompFilters(spec, reference, execution, store.ReadFile); err != nil {
 		return nil, nil, "", err
 	}
 	resolved := *spec

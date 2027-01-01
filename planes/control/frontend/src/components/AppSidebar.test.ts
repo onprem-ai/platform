@@ -57,10 +57,10 @@ function mountSidebar(): VueWrapper {
 }
 
 describe('AppSidebar', () => {
-  it('lists Deployments below Models and Servers immediately before Playground in Platform', () => {
+  it('lists Deployments below Models and Servers last in Platform', () => {
     const platform = mountSidebar().get('[data-sidebar="group"]')
     const items = platform.findAll('[data-sidebar="menu-button"]').map(item => item.text())
-    expect(items).toEqual(['Models', 'Deployments', 'API Access', 'Servers', 'Playground'])
+    expect(items).toEqual(['Models', 'Deployments', 'API Access', 'Playground', 'Servers'])
   })
 
   it('lists User as the last item of Administration, and keeps nothing at the bottom', () => {

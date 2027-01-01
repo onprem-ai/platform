@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { pack, position, scales, type RequestTiming, type TokenExperience } from '@/components/token-experience/measurements'
 import DeploymentPicker from '@/components/token-experience/DeploymentPicker.vue'
 import ExperienceGauge from '@/components/token-experience/ExperienceGauge.vue'
+import ExperienceScatter from '@/components/token-experience/ExperienceScatter.vue'
 import RequestTimeline from '@/components/token-experience/RequestTimeline.vue'
 import TrafficPage from './TrafficPage.vue'
 
@@ -175,6 +176,7 @@ describe('Traffic', () => {
     const page = mount(TrafficPage, { attachTo: document.body })
     const series = (speed: number) => ({
       ...data, request_count: 1, decode_tokens_per_second: { p10: 10, p50: speed, p90: 60 },
+      medians: [{ at: date(390), decode_tokens_per_second: speed, time_to_first_token_seconds: 1 }],
     })
     const sample = {
       ...data,
@@ -199,7 +201,10 @@ describe('Traffic', () => {
       move(service)
       await vi.waitFor(() => expect(speed()).toBe('30'))
       expect(page.getComponent(RequestTimeline).props('focus')).toMatchObject({ service: 'first', replica: null })
-      expect(page.findAll('circle[fill-opacity="0.12"]')).toHaveLength(2)
+      for (const plot of page.findAllComponents(ExperienceScatter)) {
+        expect(plot.props('focus')).toMatchObject({ service: 'first', replica: null })
+        expect(plot.props('medians')).toEqual(sample.by_service.first.medians)
+      }
       service.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }))
       await nextTick()
       move(replica)
@@ -211,7 +216,7 @@ describe('Traffic', () => {
       expect(picker.emitted('update:modelValue')).toBeUndefined()
       replica.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }))
       await vi.waitFor(() => expect(speed()).toBe('20'))
-      expect(page.findAll('circle[fill-opacity="0.12"]')).toHaveLength(0)
+      expect(page.findAllComponents(ExperienceScatter).map(plot => plot.props('focus'))).toEqual([null, null])
 
       move(replica)
       replica.click()
@@ -252,7 +257,10 @@ describe('Traffic', () => {
       await nextTick()
       expect(page.text()).toContain('1 of 2 requests')
       expect(page.getComponent(RequestTimeline).props('focus')).toMatchObject({ service: 'first', replica: 'a' })
-      expect(page.findAll('circle[fill-opacity="0.12"]')).toHaveLength(2)
+      for (const plot of page.findAllComponents(ExperienceScatter)) {
+        expect(plot.props('focus')).toMatchObject({ service: 'first', replica: 'a' })
+        expect(plot.attributes('aria-label')).toContain('2 calls')
+      }
       expect(page.get('strong').text()).toBe('40')
       picker.vm.$emit('update:modelValue', { service: 'idle', replica: null, label: 'Idle' })
       await nextTick()
@@ -261,7 +269,7 @@ describe('Traffic', () => {
       picker.vm.$emit('update:modelValue', null)
       await nextTick()
       expect(page.get('strong').text()).toBe('20')
-      expect(page.findAll('circle[fill-opacity="0.12"]')).toHaveLength(0)
+      expect(page.findAllComponents(ExperienceScatter).map(plot => plot.props('focus'))).toEqual([null, null])
     } finally {
       page.unmount()
       store.apiGatewaySparklines = null
@@ -286,7 +294,15 @@ describe('Traffic', () => {
       expect(gauges).toHaveLength(2)
       expect(gauges.map(gauge => gauge.get('strong').text())).toEqual(['20', '1'])
       expect(gauges.map(gauge => gauge.get('h2').text())).toEqual(['Decode speed', 'Time to first token'])
-      expect(page.findAll('circle.fast, circle.mid, circle.high')).toHaveLength(2)
+      const plots = page.findAllComponents(ExperienceScatter)
+      expect(plots).toHaveLength(2)
+      expect(plots[0].props('window')).toBe(plots[1].props('window'))
+      for (const plot of plots) {
+        expect(plot.attributes('aria-label')).toContain('1 call in 5 minutes')
+        expect(plot.findAll('canvas')).toHaveLength(1)
+        expect(plot.find('svg').exists()).toBe(false)
+      }
+      expect(gauges.every(gauge => gauge.find('svg').exists())).toBe(true)
       expect(page.text()).toContain('1 failed')
       await page.get('[aria-label^="Requests by time"]').trigger('keydown.left')
       expect(page.get('[role="tooltip"]').text()).toContain('stream_cut')

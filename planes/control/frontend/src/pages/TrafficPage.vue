@@ -6,6 +6,7 @@ import { useLiveChartWindow } from '@/composables/useLiveChartWindow'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import DeploymentPicker from '@/components/token-experience/DeploymentPicker.vue'
 import ExperienceGauge from '@/components/token-experience/ExperienceGauge.vue'
+import { scatterWindow } from '@/components/token-experience/experience-scatter'
 import ExperienceScatter from '@/components/token-experience/ExperienceScatter.vue'
 import RequestTimeline from '@/components/token-experience/RequestTimeline.vue'
 import { clock, focusedSeries, type DeploymentFocus, type Metric } from '@/components/token-experience/measurements'
@@ -15,6 +16,7 @@ const metrics: Metric[] = ['decode_tokens_per_second', 'time_to_first_token_seco
 const store = useLiveStream('api_gateway_sparklines')
 const received = shallowRef<ApiGatewaySparklinesSnapshot | null>(null)
 const data = computed(() => received.value?.token_experience)
+const scatter = computed(() => data.value && scatterWindow(data.value))
 const selection = shallowRef<DeploymentFocus | null>(null)
 // null previews all deployments. undefined restores the committed selection.
 const preview = shallowRef<DeploymentFocus | null>()
@@ -97,7 +99,7 @@ const status = computed(() => {
     </header>
     <p v-if="issue" role="alert" class="rounded-md border bg-card p-3 text-sm">{{ issue }}</p>
     <p v-if="data?.truncated" role="status" class="text-sm">Partial window. Some request samples were missing or exceeded the reporting limit.</p>
-    <template v-if="data">
+    <template v-if="data && scatter">
       <RequestTimeline :data="data" :focus="focus" />
       <section class="overflow-hidden rounded-lg border bg-card shadow-card">
         <div class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
@@ -110,7 +112,7 @@ const status = computed(() => {
         </div>
         <div v-for="metric in metrics" :key="metric" class="grid min-w-0 border-b last:border-b-0 lg:grid-cols-[228px_minmax(0,1fr)]">
           <ExperienceGauge :metric="metric" :spread="summary?.[metric] ?? null" class="lg:border-r" />
-          <ExperienceScatter :focus="focus" :metric="metric" :data="data" class="mx-3 my-3" />
+          <ExperienceScatter :focus="focus" :metric="metric" :window="scatter" :medians="summary?.medians" class="mx-3 my-3" />
         </div>
       </section>
     </template>
@@ -121,14 +123,23 @@ const status = computed(() => {
 </template>
 
 <style>
-.experience .slow { color: #b22343; }
-.experience .low { color: #ab4607; }
-.experience .mid { color: #855c02; }
-.experience .high { color: #47721d; }
-.experience .fast { color: #007655; }
-.dark .experience .slow { color: #ff818c; }
-.dark .experience .low { color: #ffac62; }
-.dark .experience .mid { color: #f6cd62; }
-.dark .experience .high { color: #a5e688; }
-.dark .experience .fast { color: #4ad8ad; }
+.experience {
+  --experience-slow: #b22343;
+  --experience-low: #ab4607;
+  --experience-mid: #855c02;
+  --experience-high: #47721d;
+  --experience-fast: #007655;
+}
+.dark .experience {
+  --experience-slow: #ff818c;
+  --experience-low: #ffac62;
+  --experience-mid: #f6cd62;
+  --experience-high: #a5e688;
+  --experience-fast: #4ad8ad;
+}
+.experience .slow { color: var(--experience-slow); }
+.experience .low { color: var(--experience-low); }
+.experience .mid { color: var(--experience-mid); }
+.experience .high { color: var(--experience-high); }
+.experience .fast { color: var(--experience-fast); }
 </style>

@@ -15,7 +15,10 @@ const metrics: Metric[] = ['decode_tokens_per_second', 'time_to_first_token_seco
 const store = useLiveStream('api_gateway_sparklines')
 const received = shallowRef<ApiGatewaySparklinesSnapshot | null>(null)
 const data = computed(() => received.value?.token_experience)
-const focus = ref<DeploymentFocus | null>(null)
+const selection = shallowRef<DeploymentFocus | null>(null)
+// null previews all deployments. undefined restores the committed selection.
+const preview = shallowRef<DeploymentFocus | null>()
+const focus = computed(() => preview.value === undefined ? selection.value : preview.value)
 const summary = computed(() => data.value && focusedSeries(data.value, focus.value))
 const { windowMinutes, windowMinutesChoices, selectWindowMinutes } = useLiveChartWindow(
   'api_gateway_sparklines', () => received.value,
@@ -72,7 +75,7 @@ const status = computed(() => {
           <p>The marker on each gauge shows the median over the selected time window. The bright arc spans the 10th to 90th percentiles. Better results sit on the right.</p>
           <p>Each dot is a successful call. Larger dots mean more output tokens. The line shows a 30-second median when at least three calls qualify.</p>
           <p>The wait ends when the gateway sees the first text, reasoning or tool event. Clients that request one JSON response still wait for the full answer. Speed uses the reported output tokens divided by the remaining time. Both plots require more than 0.2 seconds of generation and a token count.</p>
-          <p>Choose a service or replica to focus the gauges, median lines and counts. Dimmed requests still show the rest of the traffic.</p>
+          <p>Hover over a service or replica, or use the arrow keys, to preview its traffic. Click or press Enter to keep the selection. Other requests stay visible at lower contrast.</p>
           <p>Point to a request or focus a chart and use the arrow keys.</p>
         </PopoverContent>
       </Popover>
@@ -81,7 +84,7 @@ const status = computed(() => {
           <i class="size-2 rounded-full" :class="status === 'Live' ? 'bg-primary' : 'bg-muted-foreground'" />{{ status }}
           <span v-if="data" class="ml-1 font-mono text-foreground/75">{{ clock(Date.parse(data.as_of)) }} UTC</span>
         </span>
-        <DeploymentPicker v-model="focus" :requests="data?.requests ?? []" />
+        <DeploymentPicker v-model="selection" :requests="data?.requests ?? []" @preview="preview = $event" />
         <Tabs v-if="windowMinutes !== null" :model-value="windowMinutes"
           @update:model-value="selectWindowMinutes(Number($event))">
           <TabsList aria-label="Traffic time window">

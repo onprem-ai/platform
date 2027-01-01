@@ -171,6 +171,67 @@ describe('Traffic', () => {
     }
   })
 
+  it('previews hovered menu entries, then restores or commits the selection', async () => {
+    const page = mount(TrafficPage, { attachTo: document.body })
+    const series = (speed: number) => ({
+      ...data, request_count: 1, decode_tokens_per_second: { p10: 10, p50: speed, p90: 60 },
+    })
+    const sample = {
+      ...data,
+      by_service: { first: series(30) },
+      by_replica: { a: series(40) },
+      requests: [
+        { ...row, inference_service_id: 'first', inference_service_replica_id: 'a' },
+        { ...row, request_id: 'b', inference_service_id: 'second', inference_service_replica_id: 'b' },
+      ],
+    }
+    const picker = page.getComponent(DeploymentPicker)
+    const trigger = picker.get('button')
+    const move = (item: HTMLElement) =>
+      item.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', bubbles: true }))
+    const speed = () => page.get('strong').text()
+    try {
+      store.apiGatewaySparklines = { ...defaults, generated_at: sample.as_of, token_experience: sample }
+      await nextTick()
+      await trigger.trigger('click')
+      await vi.waitFor(() => expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(5))
+      const [, service, replica] = document.querySelectorAll<HTMLElement>('[role="menuitem"]')
+      move(service)
+      await vi.waitFor(() => expect(speed()).toBe('30'))
+      expect(page.getComponent(RequestTimeline).props('focus')).toMatchObject({ service: 'first', replica: null })
+      expect(page.findAll('circle[fill-opacity="0.12"]')).toHaveLength(2)
+      service.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }))
+      await nextTick()
+      move(replica)
+      await vi.waitFor(() => expect(speed()).toBe('40'))
+      expect(picker.emitted('preview')?.slice(-2)).toMatchObject([
+        [{ service: 'first', replica: null }], [{ service: 'first', replica: 'a' }],
+      ])
+      expect(trigger.text()).toBe('All deployments')
+      expect(picker.emitted('update:modelValue')).toBeUndefined()
+      replica.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }))
+      await vi.waitFor(() => expect(speed()).toBe('20'))
+      expect(page.findAll('circle[fill-opacity="0.12"]')).toHaveLength(0)
+
+      move(replica)
+      replica.click()
+      await vi.waitFor(() => expect(trigger.attributes('aria-expanded')).toBe('false'))
+      expect(trigger.text()).toContain('Replica')
+      expect(speed()).toBe('40')
+      await trigger.trigger('click')
+      await vi.waitFor(() => expect(document.querySelector('[role="menuitem"]')).not.toBeNull())
+      const all = document.querySelector<HTMLElement>('[role="menuitem"]')!
+      move(all)
+      await vi.waitFor(() => expect(speed()).toBe('20'))
+      expect(trigger.text()).toContain('Replica')
+      await trigger.trigger('click')
+      await vi.waitFor(() => expect(speed()).toBe('40'))
+    } finally {
+      page.unmount()
+      store.apiGatewaySparklines = null
+    }
+  })
+
   it('focuses a replica without dropping other lanes or scatter points, then restores the fleet', async () => {
     const page = mount(TrafficPage)
     const replica = { ...data, request_count: 1, failed_requests: 0,

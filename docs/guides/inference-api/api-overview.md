@@ -18,7 +18,7 @@ For all three ranges, **Uniform** gives each integer the same chance. **Log-unif
 
 You can edit the settings while the generator runs. Increasing parallelism starts more workers immediately. Decreasing it lets active requests finish. Invalid values pause new requests until you correct them. Switching the generator off, leaving it, or changing the model, endpoint or key cancels outstanding requests in the browser. A request error also stops the generator and shows the reason.
 
-**Open Traffic** shows the gateway's live window in another tab. Choose a service or a replica under **All deployments** to see its gauges and median lines. Other traffic stays visible at lower contrast. Clear the selection with **All deployments**.
+**Open Traffic** shows the gateway's live window in another tab. Open **All deployments** and hover over a service or replica, or use the arrow keys, to preview its gauges, median lines and request counts. Other traffic stays visible at lower contrast. Click or press Enter to keep the selection. Move away or press Escape to restore the previous view. Select **All deployments** to clear the selection.
 
 ## Endpoints
 

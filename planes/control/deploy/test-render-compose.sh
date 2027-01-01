@@ -814,7 +814,7 @@ uncapped="$(awk '
   in_services && /^    logging:/ { capped = 1 }
   END { if (service != "" && !capped) print service }
 ' "$rendered")"
-if [[ -z "$uncapped" ]] && grep -q 'max-size: "50m"' "$rendered"; then
+if [[ -z "$uncapped" ]] && grep -qF 'max-size: "${CONTAINER_LOG_MAX_SIZE:-50m}"' "$rendered"; then
   pass "every service's log is capped"
 else
   flunk "every service's log is capped" "uncapped: $uncapped"

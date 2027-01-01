@@ -62,11 +62,30 @@ describe('Traffic', () => {
     expect(gauge.get('.marker').attributes('style')).toMatch(/rotate\(-/)
     expect(gauge.get('.spread').attributes('stroke-dasharray')).toBe('0 100')
     await gauge.setProps({ spread: null })
-    expect(gauge.get('strong').text()).toBe('N/A')
+    expect(gauge.get('strong').text()).toBe('-')
+    expect(gauge.text()).toContain('P10 -')
+    expect(gauge.text()).toContain('P90 -')
+    expect(gauge.text()).not.toContain('N/A')
     expect(gauge.find('.marker').exists()).toBe(false)
     expect(gauge.find('.spread').exists()).toBe(false)
     gauge.unmount()
   })
+
+  it.each(['decode_tokens_per_second', 'time_to_first_token_seconds'] as const)(
+    'formats the median and both percentiles on the %s gauge', async metric => {
+      const gauge = mount(ExperienceGauge, {
+        props: { metric, spread: { p10: 0.432, p50: 4.56, p90: 36.8 } },
+      })
+      expect(gauge.text()).toContain('P10 0.43')
+      expect(gauge.get('strong').text()).toBe('4.6')
+      expect(gauge.text()).toContain('P90 37')
+      await gauge.setProps({ spread: { p10: 0, p50: 10.3, p90: 63.7 } })
+      expect(gauge.text()).toContain('P10 0')
+      expect(gauge.get('strong').text()).toBe('10')
+      expect(gauge.text()).toContain('P90 64')
+      gauge.unmount()
+    },
+  )
 
   it('packs overlapping calls in separate lanes until the first free instant', () => {
     const layout = pack([row, { ...row, ended_at: null, outcome: 'running' },
@@ -176,7 +195,7 @@ describe('Traffic', () => {
       expect(page.get('strong').text()).toBe('40')
       picker.vm.$emit('update:modelValue', { service: 'idle', replica: null, label: 'Idle' })
       await nextTick()
-      expect(page.get('strong').text()).toBe('N/A')
+      expect(page.get('strong').text()).toBe('-')
       expect(page.text()).toContain('0 of 2 requests')
       picker.vm.$emit('update:modelValue', null)
       await nextTick()

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue'
+import { smartRound } from '@/utils/formatTokenCount'
 import { bandFor, format, position, scales, type Metric, type Spread } from './measurements'
 
 const props = defineProps<{ metric: Metric; spread: Spread | null }>()
@@ -49,7 +50,13 @@ const range = computed(() => {
     angle: angle(position(scale.value, props.spread.p50)),
   }
 })
-const value = computed(() => props.spread ? format(props.spread.p50) : 'N/A')
+
+function gaugeValue(value: number | undefined): string {
+  if (value === undefined) return '-'
+  // Preserve hundredths for subsecond waits.
+  return value < 1 ? format(value) : smartRound(value)
+}
+const value = computed(() => gaugeValue(props.spread?.p50))
 </script>
 
 <template>
@@ -90,9 +97,9 @@ const value = computed(() => props.spread ? format(props.spread.p50) : 'N/A')
     </div>
     <div class="text-xs font-semibold" :class="band?.tone">{{ band?.label ?? 'No measured calls' }}</div>
     <div class="flex items-center gap-3 text-xs tabular-nums">
-      <span><span class="mr-1 text-foreground/70">P10</span>{{ format(spread?.p10 ?? null) }}</span>
+      <span><span class="text-foreground/70">P10</span> {{ gaugeValue(spread?.p10) }}</span>
       <span class="h-3 border-l" aria-hidden="true" />
-      <span><span class="mr-1 text-foreground/70">P90</span>{{ format(spread?.p90 ?? null) }}</span>
+      <span><span class="text-foreground/70">P90</span> {{ gaugeValue(spread?.p90) }}</span>
     </div>
   </div>
 </template>

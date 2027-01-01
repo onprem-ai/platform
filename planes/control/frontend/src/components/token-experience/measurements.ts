@@ -116,16 +116,22 @@ export interface LaneItem {
 // share a lane. A request that spans the left edge keeps its real start.
 export function pack(rows: RequestTiming[], from: number, now: number) {
   const ends: number[] = []
+  const byLane: LaneItem[][] = []
   const items: LaneItem[] = []
   for (const row of rows) {
     const start = Date.parse(row.started_at)
     const end = row.ended_at === null ? now : Date.parse(row.ended_at)
     if (end < from || start > now) continue
     let lane = ends.findIndex(last => last <= start)
-    if (lane < 0) lane = ends.length
+    if (lane < 0) {
+      lane = ends.length
+      byLane.push([])
+    }
     ends[lane] = end
     const wait = row.time_to_first_token_seconds
-    items.push({ row, start, end, first: wait === null ? null : start + wait * 1000, lane })
+    const item = { row, start, end, first: wait === null ? null : start + wait * 1000, lane }
+    items.push(item)
+    byLane[lane].push(item)
   }
-  return { items, lanes: ends.length }
+  return { items, lanes: ends.length, byLane }
 }

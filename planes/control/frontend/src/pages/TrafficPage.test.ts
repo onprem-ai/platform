@@ -91,13 +91,17 @@ describe('Traffic', () => {
     const timeline = mount(RequestTimeline, { props: { data: sample(1) } })
     const host = timeline.get('[aria-label^="Requests by time"]')
     try {
-      expect(host.get('g[transform]').attributes('transform')).toBe('translate(0,4)')
+      expect(host.findAll('canvas')).toHaveLength(1)
+      await host.trigger('keydown.left')
+      expect(host.get('.pointer-events-none').attributes('style')).toContain('top: 4px')
       await timeline.setProps({ data: sample(36) })
       expect(host.element.scrollTop).toBe(0)
       host.element.scrollTop += 32
       await host.trigger('scroll')
       await timeline.setProps({ data: sample(44) })
       expect(host.element.scrollTop).toBe(32)
+      expect(host.findAll('canvas')).toHaveLength(1)
+      expect(host.find('svg').exists()).toBe(false)
     } finally {
       timeline.unmount()
     }
@@ -122,7 +126,7 @@ describe('Traffic', () => {
       picker.vm.$emit('update:modelValue', { service: 'first', replica: 'a', label: 'Node A' })
       await nextTick()
       expect(page.text()).toContain('1 of 2 requests')
-      expect(page.findAll('g[transform][opacity]').map(g => g.attributes('opacity'))).toEqual(['1', '0.16'])
+      expect(page.getComponent(RequestTimeline).props('focus')).toMatchObject({ service: 'first', replica: 'a' })
       expect(page.findAll('circle[fill-opacity="0.12"]')).toHaveLength(2)
       expect(page.get('strong').text()).toBe('40')
       picker.vm.$emit('update:modelValue', { service: 'idle', replica: null, label: 'Idle' })

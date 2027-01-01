@@ -1,7 +1,8 @@
+import { watch } from 'vue'
 import { MAX_TOKENS_UPPER_BOUND, streamPlaygroundChatCompletion } from '@/composables/usePlaygroundChat'
 import type { PlaygroundGatewayContext } from './playground-gateway-context'
 
-export interface TokenRange {
+export interface LoadRange {
   from: number
   to: number
   distribution: 'uniform' | 'log-uniform'
@@ -9,21 +10,29 @@ export interface TokenRange {
 
 export interface LoadPlan {
   parallel: number
-  total: number
-  prefill: TokenRange
-  decode: TokenRange
+  delayMs: LoadRange & { enabled: boolean }
+  prefill: LoadRange
+  decode: LoadRange
   ignoreEos: boolean
 }
 
 export const MAX_PARALLEL = 128
-export const MAX_REQUESTS = 10000
+// Browsers clamp larger timer delays to a short timeout.
+export const MAX_DELAY_MS = 2_147_483_647
 
 export function invalidPlan(plan: LoadPlan, contextLength: number | null): string | null {
   if (!Number.isInteger(plan.parallel) || plan.parallel < 1 || plan.parallel > MAX_PARALLEL) {
     return 'Choose between 1 and ' + MAX_PARALLEL + ' parallel requests.'
   }
-  if (!Number.isInteger(plan.total) || plan.total < plan.parallel || plan.total > MAX_REQUESTS) {
-    return 'Total requests must be between ' + plan.parallel + ' and ' + MAX_REQUESTS + '.'
+  const delay = plan.delayMs
+  if (delay.enabled) {
+    if (![delay.from, delay.to].every(n => Number.isInteger(n) && n >= 0 && n <= MAX_DELAY_MS)) {
+      return 'Time between requests must be whole milliseconds between 0 and ' + MAX_DELAY_MS.toLocaleString() + '.'
+    }
+    if (delay.distribution === 'log-uniform' && delay.from === 0) {
+      return 'Time between requests must start at 1 ms or more for a log-uniform distribution.'
+    }
+    if (delay.from > delay.to) return 'Time between requests must start at or below its upper limit.'
   }
   for (const [label, range] of [['Prefill', plan.prefill], ['Decode', plan.decode]] as const) {
     if (![range.from, range.to].every(n => Number.isInteger(n) && n > 0 && n <= MAX_TOKENS_UPPER_BOUND)) {
@@ -37,9 +46,8 @@ export function invalidPlan(plan: LoadPlan, contextLength: number | null): strin
   return null
 }
 
-export function drawTokens(range: TokenRange): number {
+export function sampleRange(range: LoadRange, u = Math.random()): number {
   if (range.from === range.to) return range.from
-  const u = Math.random()
   if (range.distribution === 'uniform') return range.from + Math.floor(u * (range.to - range.from + 1))
   return Math.round(range.from * (range.to / range.from) ** u)
 }
@@ -55,20 +63,11 @@ function prompt(count: number): string {
   return Array.from({ length: count }, () => words[Math.floor(Math.random() * words.length)]).join(' ')
 }
 
-export interface LoadResult {
-  number: number
-  prefill: number
-  decode: number
-  input: number
-  output: number
-  elapsedMs: number
-}
-
 export function initialLoadStats() {
   return {
-    phase: 'Ready' as 'Ready' | 'Calibrating' | 'Running' | 'Stopped' | 'Finished' | 'Failed',
-    completed: 0, inFlight: 0, failed: 0, cancelled: 0,
-    input: 0, output: 0, elapsedMs: 0, recent: [] as LoadResult[], error: '',
+    phase: 'Ready' as 'Ready' | 'Calibrating' | 'Running' | 'Stopped' | 'Failed',
+    completed: 0, inFlight: 0, waiting: 0, failed: 0, cancelled: 0,
+    input: 0, output: 0, elapsedMs: 0, pausedReason: null as string | null, error: '',
   }
 }
 
@@ -98,9 +97,80 @@ async function request(
   return usage
 }
 
+// Each parallel slot is sending, waiting after a response, or free. A single
+// timer wakes the first waiting slot. Editing the range keeps the elapsed
+// time and the random percentile of each wait.
+function runWorkers(
+  plan: LoadPlan, controller: AbortController, stats: LoadStats,
+  validate: () => string | null, send: () => ReturnType<typeof request>,
+) {
+  const { signal } = controller
+  const waits: { since: number; percentile: number }[] = []
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let next = 0
+  let unwatch: () => void
+  return new Promise<void>(resolve => {
+    async function execute(number: number) {
+      stats.inFlight++
+      try {
+        const usage = await send()
+        signal.throwIfAborted()
+        stats.completed++
+        stats.input += usage.prompt_tokens
+        stats.output += usage.completion_tokens
+        if (plan.delayMs.enabled) waits.push({ since: performance.now(), percentile: Math.random() })
+      } catch (error) {
+        if (signal.aborted) stats.cancelled++
+        else {
+          stats.failed++
+          stats.error = 'Request ' + number + ' failed. ' + (error instanceof Error ? error.message : String(error))
+          controller.abort()
+        }
+      } finally {
+        stats.inFlight--
+        refill()
+      }
+    }
+
+    function refill() {
+      clearTimeout(timer)
+      if (signal.aborted) {
+        stats.waiting = 0
+        stats.pausedReason = null
+        if (!stats.inFlight) resolve()
+        return
+      }
+      stats.pausedReason = validate()
+      if (!plan.delayMs.enabled) waits.length = 0
+      if (stats.pausedReason) {
+        stats.waiting = waits.length
+        return
+      }
+
+      // On a decrease, discard idle slots first and drain excess requests.
+      const capacity = Math.max(0, plan.parallel - stats.inFlight)
+      if (waits.length > capacity) waits.length = capacity
+      const now = performance.now()
+      let soonest = Infinity
+      for (let i = waits.length - 1; i >= 0; i--) {
+        const wait = waits[i]!
+        const remaining = sampleRange(plan.delayMs, wait.percentile) - (now - wait.since)
+        if (remaining <= 0) waits.splice(i, 1)
+        else soonest = Math.min(soonest, remaining)
+      }
+      stats.waiting = waits.length
+      if (soonest < Infinity) timer = setTimeout(refill, Math.ceil(soonest))
+      while (!signal.aborted && stats.inFlight + waits.length < plan.parallel) void execute(++next)
+    }
+
+    signal.addEventListener('abort', refill, { once: true })
+    unwatch = watch([() => plan.parallel, () => plan.delayMs, validate], refill, { deep: true, immediate: true })
+  }).finally(() => unwatch())
+}
+
 export async function runLoad(
   plan: LoadPlan, gateway: PlaygroundGatewayContext, model: string,
-  controller: AbortController, stats: LoadStats,
+  controller: AbortController, stats: LoadStats, problem = () => invalidPlan(plan, null),
 ) {
   const signal = controller.signal
   stats.phase = 'Calibrating'
@@ -113,53 +183,30 @@ export async function runLoad(
     const long = await request(gateway, model, signal, 129, 1, plan.ignoreEos)
     const perWord = (long.prompt_tokens - short.prompt_tokens) / 128
     if (perWord <= 0) throw new Error('The longer calibration prompt did not use more tokens. Check the engine’s usage counts.')
-    if (1 + Math.round((plan.prefill.to - short.prompt_tokens) / perWord) > MAX_TOKENS_UPPER_BOUND) {
-      throw new Error('The calibrated prompt is too large. Lower the maximum prefill length.')
-    }
-    if (plan.prefill.from < short.prompt_tokens) {
-      throw new Error('This model used ' + short.prompt_tokens + ' tokens for one word including the chat template. Raise the minimum prefill length.')
+    const wordCount = (tokens: number) => 1 + Math.round((tokens - short.prompt_tokens) / perWord)
+    function validate() {
+      const reason = problem()
+      if (reason) return reason
+      if (wordCount(plan.prefill.to) > MAX_TOKENS_UPPER_BOUND) {
+        return 'The calibrated prompt is too large. Lower the maximum prefill length.'
+      }
+      if (plan.prefill.from < short.prompt_tokens) {
+        return 'This model used ' + short.prompt_tokens + ' tokens for one word including the chat template. Raise the minimum prefill length.'
+      }
+      return null
     }
     signal.throwIfAborted()
     stats.phase = 'Running'
     started = performance.now()
     ticker = setInterval(tick, 250)
-    let next = 0
-    async function worker() {
-      while (!signal.aborted && next < plan.total) {
-        const number = ++next
-        const prefill = drawTokens(plan.prefill)
-        const decode = drawTokens(plan.decode)
-        const count = 1 + Math.round((prefill - short.prompt_tokens) / perWord)
-        const sent = performance.now()
-        stats.inFlight++
-        try {
-          const usage = await request(gateway, model, signal, count, decode, plan.ignoreEos)
-          signal.throwIfAborted()
-          const input = usage.prompt_tokens
-          const output = usage.completion_tokens
-          stats.completed++
-          stats.input += input
-          stats.output += output
-          stats.recent.unshift({ number, prefill, decode, input, output, elapsedMs: performance.now() - sent })
-          if (stats.recent.length > 8) stats.recent.pop()
-        } catch (error) {
-          if (signal.aborted) stats.cancelled++
-          else {
-            stats.failed++
-            stats.error = 'Request ' + number + ' failed. ' + (error instanceof Error ? error.message : String(error))
-            controller.abort()
-          }
-        } finally {
-          stats.inFlight--
-        }
-      }
-    }
-    await Promise.all(Array.from({ length: plan.parallel }, worker))
+    await runWorkers(plan, controller, stats, validate, () => request(
+      gateway, model, signal, wordCount(sampleRange(plan.prefill)), sampleRange(plan.decode), plan.ignoreEos,
+    ))
   } catch (error) {
     if (!signal.aborted) stats.error = 'Calibration failed. ' + (error instanceof Error ? error.message : String(error))
   } finally {
     clearInterval(ticker)
     tick()
-    stats.phase = stats.error ? 'Failed' : signal.aborted ? 'Stopped' : 'Finished'
+    stats.phase = stats.error ? 'Failed' : 'Stopped'
   }
 }

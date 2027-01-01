@@ -8,9 +8,15 @@ Every deployed model is served through the API gateway. You call the gateway, no
 
 ## Generate traffic in Playground
 
-Choose a deployed chat model, gateway endpoint and key in **Playground → Load generator**. Choose the total number of requests and how many to run in parallel. Each request draws its prefill (prompt) and decode (answer) lengths independently. **Uniform** gives each integer in the range the same chance. **Log-uniform** gives equal weight to each doubling of length. Set both bounds to the same number for a fixed target.
+Choose a deployed chat model, gateway endpoint and key in **Playground → Load generator**. Set **Parallel requests** and switch the generator on. This browser tab sends two short requests to estimate the token count of random words. It then sends streaming chat completions directly to the gateway until you switch it off. The live totals exclude the two calibration requests.
 
-**Start load** first sends two short calibration requests to estimate how many prompt tokens the model uses. Those are real requests in addition to the total. The generator sends streaming chat completions and replaces each finished request until it reaches the total. **Request full decode length** asks the engine to ignore its end token. Turn it off if the engine rejects `ignore_eos` or should finish naturally. **Stop** cancels outstanding requests. **Recent requests** keeps the last eight successful results for this run in browser memory and compares the targets with the token counts the engine reported.
+Each request draws its prefill (prompt) and decode (answer) lengths independently. Prefill lengths are approximate. **Request full decode length** asks the engine to ignore its end token. Turn it off if the engine rejects `ignore_eos` or should finish naturally.
+
+With **Time between requests** off, each worker starts a new request as soon as its response ends. Switch it on to set a delay in milliseconds for each worker. For example, **From** 250 **To** 1000 makes each worker wait between a quarter of a second and one second. Workers can still send requests at the same time. Changes to the range apply to current waits and count time already spent waiting. Switching off the delay releases waiting workers immediately.
+
+For all three ranges, **Uniform** gives each integer the same chance. **Log-uniform** gives equal weight to each doubling and requires a positive minimum. Set both bounds to the same number for a fixed value.
+
+You can edit the settings while the generator runs. Increasing parallelism starts more workers immediately. Decreasing it lets active requests finish. Invalid values pause new requests until you correct them. Switching the generator off, leaving it, or changing the model, endpoint or key cancels outstanding requests in the browser. A request error also stops the generator and shows the reason.
 
 **Open Traffic** shows the gateway's live window in another tab. Choose a service or a replica under **All deployments** to see its gauges and median lines. Other traffic stays visible at lower contrast. Clear the selection with **All deployments**.
 

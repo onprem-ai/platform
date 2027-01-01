@@ -24,7 +24,7 @@ export const RouteNames = {
   Status: 'status',
   Alerts: 'alerts',
   Usage: 'usage',
-  TokenExperience: 'token-experience',
+  Traffic: 'traffic',
   Updates: 'updates',
   Docs: 'docs',
   Notifications: 'notifications',

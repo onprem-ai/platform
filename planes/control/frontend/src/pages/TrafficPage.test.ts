@@ -4,16 +4,26 @@ import { describe, expect, it, vi } from 'vitest'
 import { pack, position, scales, type RequestTiming, type TokenExperience } from '@/components/token-experience/measurements'
 import ExperienceGauge from '@/components/token-experience/ExperienceGauge.vue'
 import RequestTimeline from '@/components/token-experience/RequestTimeline.vue'
-import TokenExperiencePage from './TokenExperiencePage.vue'
+import TrafficPage from './TrafficPage.vue'
 
 const store = reactive({
   connected: true,
   error: null,
   subscriptionRefusals: {},
-  apiGatewaySparklines: null as { generated_at: string; token_experience: TokenExperience | null } | null,
+  apiGatewaySparklines: null as {
+    generated_at: string; token_experience: TokenExperience | null
+    window_minutes: number; window_minutes_choices: number[]; default_window_minutes: number
+  } | null,
+  setChartWindowMinutes: vi.fn(),
   setTokenExperience: vi.fn(),
 })
-vi.mock('@/stores/liveStats', () => ({ useLiveStream: () => store }))
+vi.mock('@/stores/liveStats', () => ({ useLiveStream: () => store, useLiveStatsStore: () => store }))
+const replace = vi.fn()
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ name: 'traffic', query: {} }),
+  useRouter: () => ({ replace }),
+}))
+const defaults = { window_minutes_choices: [15, 10, 5], default_window_minutes: 5, window_minutes: 5 }
 
 const date = (seconds: number) => new Date(seconds * 1000).toISOString()
 const row: RequestTiming = {
@@ -22,7 +32,7 @@ const row: RequestTiming = {
   http_status: 200, outcome: 'served', failure: null, progress: [[395000, 60]],
 }
 const data: TokenExperience = {
-  as_of: date(400), summary_seconds: 60, measured_requests: 1, truncated: false,
+  as_of: date(400), summary_seconds: 300, measured_requests: 1, truncated: false,
   running_requests: 0, failed_requests: 1, aborted_requests: 0,
   decode_tokens_per_second: { p10: 20, p50: 20, p90: 20 },
   time_to_first_token_seconds: { p10: 1, p50: 1, p90: 1 },
@@ -30,7 +40,7 @@ const data: TokenExperience = {
   medians: [],
 }
 
-describe('Token experience', () => {
+describe('Traffic', () => {
   it('aligns faster speed with shorter first token wait', () => {
     expect(position(scales.decode_tokens_per_second, 200)).toBe(1)
     expect(position(scales.time_to_first_token_seconds, 0.1)).toBe(1)
@@ -57,7 +67,7 @@ describe('Token experience', () => {
 
   it('packs overlapping calls in separate lanes until the first free instant', () => {
     const layout = pack([row, { ...row, ended_at: null, outcome: 'running' },
-      { ...row, started_at: date(395), ended_at: date(396) }], 392000, 400000, 400000)
+      { ...row, started_at: date(395), ended_at: date(396) }], 392000, 400000)
     expect(layout.lanes).toBe(2)
     expect(layout.items.map(item => item.lane)).toEqual([0, 1, 0])
     expect(layout.items[0].first).toBe(391000)
@@ -66,7 +76,7 @@ describe('Token experience', () => {
 
   it.each([1, 2, 5, 6])('packs %i simultaneous requests from the top down', count => {
     const requests = Array.from({ length: count }, (_, i) => ({ ...row, request_id: String(i) }))
-    const layout = pack(requests, 380000, 400000, 400000)
+    const layout = pack(requests, 380000, 400000)
     expect(layout.lanes).toBe(count)
     expect(layout.items.map(item => item.lane)).toEqual(requests.map((_, i) => i))
   })
@@ -90,16 +100,20 @@ describe('Token experience', () => {
     }
   })
 
-  it('distinguishes missing data, keeps errors in the timeline and resumes at the latest sample', async () => {
-    const page = mount(TokenExperiencePage)
+  it('shows live traffic, inspects errors and switches the entire page to the selected window', async () => {
+    const page = mount(TrafficPage)
     try {
+      expect(page.get('h1').text()).toBe('Traffic')
       expect(store.setTokenExperience).toHaveBeenCalledWith(true)
       expect(page.find('[role="status"]').exists()).toBe(true)
-      store.apiGatewaySparklines = { generated_at: data.as_of, token_experience: null }
+      store.apiGatewaySparklines = { ...defaults, generated_at: data.as_of, token_experience: null }
       await nextTick()
       expect(page.get('[role="alert"]').text()).toContain('No recent')
-      store.apiGatewaySparklines = { generated_at: data.as_of, token_experience: data }
+      store.apiGatewaySparklines = { ...defaults, generated_at: data.as_of, token_experience: data }
       await nextTick()
+      expect(page.findAll('section').map(section => section.get('h2').text())).toEqual([
+        'Request Concurrency', 'User experience',
+      ])
       const gauges = page.findAll('[role="group"][aria-labelledby]')
       expect(gauges).toHaveLength(2)
       expect(gauges.map(gauge => gauge.get('strong').text())).toEqual(['20', '1'])
@@ -109,19 +123,29 @@ describe('Token experience', () => {
       await page.get('[aria-label^="Requests by time"]').trigger('keydown.left')
       expect(page.get('[role="tooltip"]').text()).toContain('stream_cut')
       expect(page.get('[role="tooltip"]').text()).toContain('HTTP 200')
-      await page.get('[aria-label="Zoom in"]').trigger('click')
-      expect(page.get('[aria-label="Reset timeline"]').text()).toBe('150s')
-      const pause = page.get('header button.control')
-      await pause.trigger('click')
-      store.apiGatewaySparklines = { generated_at: date(800), token_experience: {
-        ...data, requests: [], as_of: date(800), measured_requests: 0, failed_requests: 0,
-        decode_tokens_per_second: null, time_to_first_token_seconds: null,
-      } }
+      expect(page.find('[aria-label="Timeline zoom and position"]').exists()).toBe(false)
+      expect(page.text()).not.toContain('Pause')
+      const tabs = page.findAll('[role="tab"]')
+      expect(tabs.map(tab => tab.text())).toEqual(['15 min', '10 min', '5 min'])
+      expect(page.get('[role="tab"][aria-selected="true"]').text()).toBe('5 min')
+      await tabs[0]!.trigger('mousedown', { button: 0 })
+      expect(replace).toHaveBeenCalledWith({ query: { window: '15' } })
+      store.apiGatewaySparklines = {
+        ...defaults, window_minutes: 15, generated_at: date(800), token_experience: {
+          ...data, summary_seconds: 900, requests: [], as_of: date(800), measured_requests: 0,
+          failed_requests: 0, decode_tokens_per_second: null, time_to_first_token_seconds: null,
+        },
+      }
       await nextTick()
-      expect(page.text()).toContain('1 failed')
-      await pause.trigger('click')
+      expect(page.get('[role="tab"][aria-selected="true"]').text()).toBe('15 min')
+      expect(page.text()).toContain('0 requests · 15 min')
+      expect(page.text()).toContain('Gauges · 15 min median')
+      expect(page.text()).toContain('−15m')
+      expect(page.text()).not.toContain('1 failed')
       expect(page.text()).toContain('No requests in this interval')
-      expect(page.text()).toContain('No measured calls in five minutes')
+      expect(page.text()).toContain('No measured calls in 15 minutes')
+      await tabs[2]!.trigger('mousedown', { button: 0 })
+      expect(replace).toHaveBeenLastCalledWith({ query: {} })
     } finally {
       page.unmount()
     }

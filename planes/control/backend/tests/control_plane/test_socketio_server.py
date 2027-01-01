@@ -558,7 +558,7 @@ def test_one_nodes_refused_telemetry_serves_the_node_without_stats_not_a_dead_fl
 
 
 @pytest.mark.asyncio
-async def test_token_experience_subscribes_to_a_separate_five_minute_room(
+async def test_token_experience_switches_rooms_without_subscribing_aggregate_charts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     build = AsyncMock(return_value=None)
@@ -570,6 +570,16 @@ async def test_token_experience_subscribes_to_a_separate_five_minute_room(
     await socketio_module.subscribe("socket-1", channel, {"include_token_experience": True})
     enter_room.assert_awaited_once_with("socket-1", f"{channel}:5:token_experience")
     assert build.await_args.args[0].include_token_experience
+    for minutes, expected in ((15, 15), (10, 10), (3, 5)):
+        previous = build.await_args.args[0].window_minutes
+        leave_room.reset_mock()
+        await socketio_module.subscribe("socket-1", channel, {
+            "include_token_experience": True, "window_minutes": minutes,
+        })
+        leave_room.assert_any_await("socket-1", f"{channel}:{previous}:token_experience")
+        enter_room.assert_awaited_with("socket-1", f"{channel}:{expected}:token_experience")
+        assert build.await_args.args[0].window_minutes == expected
+        assert build.await_args.args[0].include_token_experience
     leave_room.reset_mock()
     await socketio_module.subscribe("socket-1", channel, {"window_minutes": 5})
     leave_room.assert_any_await("socket-1", f"{channel}:5:token_experience")

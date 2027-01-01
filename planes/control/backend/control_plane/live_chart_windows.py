@@ -5,7 +5,8 @@ offers the same four windows, 3, 5, 10 and 15 minutes, with 5 the default. Each 
 draws each window at its own step, because the step is bounded by how often its source
 measures: the API gateway counts in 2-second buckets, an inference node reports every
 3 seconds. A longer window takes a coarser step so a chart stays about 90 to 150 bars
-wide.
+wide. The Traffic page uses separate 5, 10 and 15 minute windows with raw request
+timings at the gateway's native cadence.
 
 The choices and the default live here, on the backend, and travel in every snapshot:
 the page renders the picker from them and never decides which windows exist.
@@ -37,7 +38,7 @@ class LiveChartWindowChoices(BaseModel):
     model_config = _STRICT
 
     windows: tuple[LiveChartWindow, ...]
-    token_experience: LiveChartWindow | None = None
+    token_experience: LiveChartWindowChoices | None = None
     default_window_minutes: int = DEFAULT_WINDOW_MINUTES
 
     @property

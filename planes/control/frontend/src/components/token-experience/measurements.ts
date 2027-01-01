@@ -90,13 +90,13 @@ export interface LaneItem {
 
 // Each bar reuses the first available lane. Two requests touching at an end
 // share a lane. A request that spans the left edge keeps its real start.
-export function pack(rows: RequestTiming[], from: number, to: number, now: number) {
+export function pack(rows: RequestTiming[], from: number, now: number) {
   const ends: number[] = []
   const items: LaneItem[] = []
   for (const row of rows) {
     const start = Date.parse(row.started_at)
     const end = row.ended_at === null ? now : Date.parse(row.ended_at)
-    if (end < from || start > to) continue
+    if (end < from || start > now) continue
     let lane = ends.findIndex(last => last <= start)
     if (lane < 0) lane = ends.length
     ends[lane] = end

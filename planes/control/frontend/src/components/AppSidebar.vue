@@ -198,7 +198,7 @@ const groups: { label: string; items: NavigationItem[] }[] = [
     items: [
       { title: 'Status', routeName: RouteNames.Status, icon: Activity },
       { title: 'Locations', routeName: RouteNames.Locations, icon: MapIcon, featureFlag: 'locations' },
-      { title: 'Experience', routeName: RouteNames.TokenExperience, icon: Gauge },
+      { title: 'Traffic', routeName: RouteNames.Traffic, icon: Gauge },
       { title: 'Usage', routeName: RouteNames.Usage, icon: BarChart3 },
       { title: 'Alerts', routeName: RouteNames.Alerts, icon: Bell },
       { title: 'Audit log', routeName: RouteNames.AuditLog, icon: ScrollText },

@@ -9,12 +9,14 @@ const host = ref<HTMLElement>()
 const { width } = useElementSize(host)
 const scale = computed(() => scales[props.metric])
 const now = computed(() => Date.parse(props.data.as_of))
+const minutes = computed(() => props.data.summary_seconds / 60)
+const ticks = computed(() => Array.from({ length: 6 }, (_, i) => minutes.value * (5 - i) / 5))
 const height = 214
 const top = 10
 const bottom = height - 25
 const left = 42
 const right = computed(() => Math.max(left + 30, width.value - (width.value > 500 ? 136 : 13)))
-const x = (ms: number) => left + (right.value - left) * (1 - (now.value - ms) / 300000)
+const x = (ms: number) => left + (right.value - left) * (1 - (now.value - ms) / (props.data.summary_seconds * 1000))
 const samples = computed(() => props.data.requests.filter(row => row.ended_at !== null &&
   row.decode_tokens_per_second !== null && row.time_to_first_token_seconds !== null)
   .sort((a, b) => Date.parse(a.ended_at!) - Date.parse(b.ended_at!)))
@@ -53,7 +55,7 @@ function move(step: number) {
 
 <template>
   <div ref="host" class="relative min-w-0 self-center focus-visible:outline-2"
-    role="group" tabindex="0" :aria-label="`${scale.heading}, ${points.length} calls in five minutes. Use left and right arrows to inspect.`"
+    role="group" tabindex="0" :aria-label="`${scale.heading}, ${points.length} calls in ${minutes} minutes. Use left and right arrows to inspect.`"
     @keydown.left.prevent="move(-1)" @keydown.right.prevent="move(1)" @keydown.esc="hovered = null"
     @blur="hovered = null" @pointerleave="hovered = null">
     <svg :height="height" width="100%" class="font-mono text-[10px]" aria-hidden="true">
@@ -67,7 +69,7 @@ function move(step: number) {
         <line :x1="left" :x2="right" :y1="y(tick)" :y2="y(tick)" stroke="currentColor" opacity=".13" />
         <text :x="left - 7" :y="y(tick)" text-anchor="end" dy="3" fill="currentColor" opacity=".8">{{ tick }}</text>
       </g>
-      <g v-for="minute in [5,4,3,2,1,0]" :key="minute" :transform="`translate(${x(now - minute * 60000)},0)`">
+      <g v-for="minute in ticks" :key="minute" :transform="`translate(${x(now - minute * 60000)},0)`">
         <line :y1="top" :y2="bottom" stroke="currentColor" stroke-dasharray="2 3" opacity=".18" />
         <text :y="height - 6" fill="currentColor" opacity=".8" text-anchor="middle">{{ minute ? '−' + minute + 'm' : 'now' }}</text>
       </g>
@@ -79,7 +81,7 @@ function move(step: number) {
         <path :d="median" fill="none" stroke="var(--card)" stroke-width="4" />
         <path :d="median" fill="none" stroke="currentColor" stroke-width="1.8" />
         <circle v-if="active" :cx="active.x" :cy="active.y" :r="active.radius + 2" fill="none" stroke="currentColor" stroke-width="2" />
-        <text v-if="!points.length" :x="(left + right) / 2" :y="height / 2" text-anchor="middle" class="fill-current font-sans text-xs">No measured calls in five minutes</text>
+        <text v-if="!points.length" :x="(left + right) / 2" :y="height / 2" text-anchor="middle" class="fill-current font-sans text-xs">No measured calls in {{ minutes }} minutes</text>
       </g>
     </svg>
     <div aria-live="polite">

@@ -112,7 +112,7 @@ class SnapshotChannel:
             return [(self.name, None)]
         windows = self.window_choices.windows
         if self.window_choices.token_experience is not None:
-            windows = (*windows, self.window_choices.token_experience)
+            windows = (*windows, *self.window_choices.token_experience.windows)
         return [(self.room_of(window), window) for window in windows]
 
     def room_of(self, window: LiveChartWindow | None) -> str:

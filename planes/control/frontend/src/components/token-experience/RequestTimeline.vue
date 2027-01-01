@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useElementSize } from '@vueuse/core'
-import { ChevronLeft, ChevronRight, Minus, Plus, RotateCcw } from 'lucide-vue-next'
 import { clock, pack, type LaneItem, type TokenExperience } from './measurements'
 import RequestDetails from './RequestDetails.vue'
 
@@ -9,11 +8,9 @@ const props = defineProps<{ data: TokenExperience }>()
 const host = ref<HTMLElement>()
 const { width, height: viewport } = useElementSize(host)
 const now = computed(() => Date.parse(props.data.as_of))
-const span = ref(300000)
-const offset = ref(0)
-const to = computed(() => now.value - offset.value)
-const from = computed(() => to.value - span.value)
-const layout = computed(() => pack(props.data.requests, from.value, to.value, now.value))
+const span = computed(() => props.data.summary_seconds * 1000)
+const from = computed(() => now.value - span.value)
+const layout = computed(() => pack(props.data.requests, from.value, now.value))
 const left = 36
 const rowHeight = 16
 const height = computed(() => Math.max(96, layout.value.lanes * rowHeight + 4))
@@ -26,20 +23,6 @@ const ticks = computed(() => {
 const selected = ref<string | null>(null)
 const active = computed(() => layout.value.items.find(item => item.row.request_id === selected.value))
 
-function pan(delta: number) {
-  offset.value = Math.max(0, Math.min(300000 - span.value, offset.value + delta))
-}
-function zoom(factor: number, anchor = 1) {
-  const before = span.value
-  span.value = Math.max(5000, Math.min(300000, before * factor))
-  pan((before - span.value) * (1 - anchor))
-}
-function wheel(event: WheelEvent) {
-  if (!event.ctrlKey && !event.metaKey) return
-  event.preventDefault()
-  const mouse = event.clientX - host.value!.getBoundingClientRect().left
-  zoom(event.deltaY > 0 ? 1.25 : 0.8, Math.max(0, Math.min(1, (mouse - left) / plot.value)))
-}
 function leave(event: PointerEvent) {
   if (event.pointerType === 'mouse') selected.value = null
 }
@@ -65,7 +48,7 @@ const phases = [
 function segments({ row, start, end, first }: LaneItem) {
   const bars: { x: number; width: number; tone: string; opacity: number }[] = []
   function add(a: number, b: number, tone: string, opacity = 1) {
-    if (a > to.value || b < from.value || b < a) return
+    if (a > now.value || b < from.value || b < a) return
     bars.push({ x: x(a), width: Math.max(1.5, x(b) - x(a)), tone, opacity })
   }
   if (first === null) {
@@ -107,22 +90,13 @@ const bars = computed(() => layout.value.items
 <template>
   <section class="rounded-lg border bg-card shadow-card">
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-4">
-      <h2 class="font-semibold">Concurrent requests</h2>
+      <h2 class="font-semibold">Request Concurrency</h2>
       <div class="flex flex-wrap gap-x-3 text-xs tabular-nums">
-        <span>{{ data.requests.length }} requests · 5 min</span>
+        <span>{{ data.requests.length }} requests · {{ data.summary_seconds / 60 }} min</span>
         <span>{{ layout.lanes }} lanes in view</span>
         <span>{{ data.running_requests }} running</span>
         <span>{{ data.failed_requests }} failed</span>
         <span>{{ data.aborted_requests }} aborted</span>
-      </div>
-      <div class="control-group ml-auto text-xs" aria-label="Timeline zoom and position" role="group">
-        <button class="control-group-item" aria-label="Earlier" title="Earlier" :disabled="offset + span >= 300000" @click="pan(span / 2)"><ChevronLeft /></button>
-        <button class="control-group-item" aria-label="Zoom out" title="Zoom out" :disabled="span >= 300000" @click="zoom(2)"><Minus /></button>
-        <button class="control-group-item reset gap-1 font-mono" title="Show all five minutes" aria-label="Reset timeline" @click="zoom(60)">
-          <RotateCcw />{{ span % 60000 === 0 ? span / 60000 + 'm' : Math.round(span / 1000) + 's' }}
-        </button>
-        <button class="control-group-item" aria-label="Zoom in" title="Zoom in" :disabled="span <= 5000" @click="zoom(.5)"><Plus /></button>
-        <button class="control-group-item" aria-label="Later" title="Later" :disabled="offset <= 0" @click="pan(-span / 2)"><ChevronRight /></button>
       </div>
     </div>
     <div class="flex flex-wrap gap-x-4 gap-y-1 px-4 py-3 text-xs text-foreground/80">
@@ -140,7 +114,7 @@ const bars = computed(() => layout.value.items
       <div ref="host" tabindex="0" role="group" aria-label="Requests by time. Use left and right arrows to inspect."
         class="max-h-96 overflow-y-auto rounded focus-visible:outline-2"
         @keydown.left.prevent="move(-1)" @keydown.right.prevent="move(1)" @keydown.esc="selected = null"
-        @scroll.passive="trackScroll" @wheel="wheel" @pointerleave="selected = null" @blur="selected = null">
+        @scroll.passive="trackScroll" @pointerleave="selected = null" @blur="selected = null">
         <svg width="100%" :height="height" class="block font-mono text-[10px]" aria-hidden="true">
           <rect :x="left" :width="plot" :height="height" fill="var(--muted)" rx="3" />
           <line v-for="(tick, i) in ticks" :key="i" :x1="x(tick)" :x2="x(tick)" :y2="height" stroke="currentColor" opacity=".12" />
@@ -155,7 +129,7 @@ const bars = computed(() => layout.value.items
               :opacity="part.opacity" :x="part.x" :width="part.width" height="12" />
             <rect :x="x(bar.start)" :width="Math.max(2, x(bar.end) - x(bar.start))" height="12"
               fill="transparent" :stroke="selected === bar.row.request_id ? 'currentColor' : 'none'" />
-            <path v-if="bar.end <= to && ['failed','aborted'].includes(bar.row.outcome)" class="unanswered"
+            <path v-if="bar.end <= now && ['failed','aborted'].includes(bar.row.outcome)" class="unanswered"
               stroke="currentColor" stroke-width="2" :d="`M${x(bar.end)} 0v12`" />
           </g>
           <text v-if="!layout.items.length" x="50%" y="54" text-anchor="middle" class="fill-current font-sans text-xs">No requests in this interval</text>
@@ -163,17 +137,13 @@ const bars = computed(() => layout.value.items
       </div>
       <div aria-live="polite">
         <RequestDetails v-if="active" :row="active.row" :now="now" class="bottom-3"
-          :class="(active.start + active.end) / 2 < (from + to) / 2 ? 'right-0' : 'left-0'" />
+          :class="(active.start + active.end) / 2 < (from + now) / 2 ? 'right-0' : 'left-0'" />
       </div>
     </div>
   </section>
 </template>
 
 <style scoped>
-.control-group-item { display: inline-flex; align-items: center; justify-content: center; min-width: 2rem; }
-.control-group-item.reset { min-width: 4.5rem; }
-.control-group-item:disabled { opacity: .45; cursor: default; }
-.control-group-item svg { width: 14px; height: 14px; }
 .waiting { color: #dda215; }
 .generating { color: #7947d5; }
 .unanswered { color: #de3978; }

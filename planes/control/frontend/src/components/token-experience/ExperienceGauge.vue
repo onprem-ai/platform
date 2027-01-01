@@ -82,7 +82,7 @@ const value = computed(() => props.spread ? format(props.spread.p50) : 'N/A')
         </g>
       </svg>
       <div class="absolute inset-x-0 top-[45%] flex flex-col items-center gap-1 leading-none">
-        <span class="sr-only">One-minute median</span>
+        <span class="sr-only">Median over the selected time window</span>
         <strong class="font-semibold leading-9 tracking-tight tabular-nums"
           :class="value.length > 5 ? 'text-2xl' : 'text-[36px]'">{{ value }}</strong>
         <span class="text-xs font-medium text-foreground/75">{{ scale.unit }}</span>

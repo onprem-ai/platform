@@ -870,20 +870,25 @@ def test_live_traffic_averages_the_charts_over_the_whole_window() -> None:
     assert len(traffic.model_dump_json()) <= MAXIMUM_DEFAULT_ANSWER_CHARACTERS
 
 
-async def test_live_traffic_opts_in_to_the_five_minute_token_experience_window(
+async def test_live_traffic_opts_in_to_the_selected_token_experience_window(
     usage_api, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, _, _ = usage_api
     build = AsyncMock(return_value=None)
     monkeypatch.setattr(socketio_server, "_build_api_gateway_sparklines", build)
     url = "/api/v1/usage/live-traffic"
-    rejected = await client.get(url, params={"include_token_experience": True, "window_minutes": 15})
+    rejected = await client.get(url, params={"include_token_experience": True, "window_minutes": 3})
     assert rejected.status_code == 422 and "window_minutes" in rejected.json()["detail"]
     build.assert_not_awaited()
     unavailable = await client.get(url, params={"include_token_experience": True})
     assert unavailable.status_code == 503
     window = build.await_args.args[0]
     assert window.window_minutes == 5 and window.include_token_experience
+    for minutes in (10, 15):
+        response = await client.get(url, params={"include_token_experience": True, "window_minutes": minutes})
+        assert response.status_code == 503
+        selected = build.await_args.args[0]
+        assert selected.window_minutes == minutes and selected.include_token_experience
     now = datetime.now(UTC)
     build.return_value = _snapshot_of([], window, now, *window_extent(now, window))
     normal = await client.get(url)

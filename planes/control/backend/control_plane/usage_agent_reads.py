@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from control_plane.agent_reads import agents_only
 from control_plane.api_gateway_sparklines import (
     API_GATEWAY_CHART_WINDOWS,
-    TOKEN_EXPERIENCE_WINDOW,
+    TOKEN_EXPERIENCE_WINDOWS,
     ApiGatewaySparklinesSnapshot,
     MultiSeriesResponse,
 )
@@ -413,26 +413,20 @@ async def get_live_traffic(
     include_token_experience: Annotated[
         bool,
         Query(
-            description="Five-minute window only. Add per-request speed and first-token wait "
-            "over the last minute, plus ten recent calls. Sampled every two seconds."
+            description="For 5, 10 or 15 minutes, add per-request speed and first-token wait "
+            "over the selected window, plus ten recent calls. Sampled every two seconds."
         ),
     ] = False,
 ) -> LiveTrafficResponse:
     """Which models clients use right now: requests per minute and tokens per second, over
     the last minutes. Longer ago, or per API gateway key: overview."""
-    window = API_GATEWAY_CHART_WINDOWS.find(window_minutes)
+    choices = TOKEN_EXPERIENCE_WINDOWS if include_token_experience else API_GATEWAY_CHART_WINDOWS
+    window = choices.find(window_minutes)
     if window is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=API_GATEWAY_CHART_WINDOWS.refusal(window_minutes),
+            detail=f"window_minutes: {choices.refusal(window_minutes)}",
         )
-    if include_token_experience:
-        if window != API_GATEWAY_CHART_WINDOWS.default():
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="For Token experience set window_minutes to 5.",
-            )
-        window = TOKEN_EXPERIENCE_WINDOW
     snapshot = await SNAPSHOT_CHANNELS[API_GATEWAY_SPARKLINES_CHANNEL].snapshot(window)
     if snapshot is None:
         raise HTTPException(

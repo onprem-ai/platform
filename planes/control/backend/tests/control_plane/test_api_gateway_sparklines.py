@@ -18,7 +18,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from control_plane.api_gateway_sparklines import (
     API_GATEWAY_BUCKET_SECONDS,
     API_GATEWAY_CHART_WINDOWS,
-    TOKEN_EXPERIENCE_WINDOW,
+    TOKEN_EXPERIENCE_WINDOWS,
     ApiGatewaySparklineReader,
     window_extent,
 )
@@ -353,10 +353,10 @@ async def test_token_experience_counts_a_stream_once_and_only_measures_successfu
     }))
     ordinary = await reader.read_snapshot(FIVE_MINUTES, NOW)
     assert ordinary and ordinary.token_experience is None
-    snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOW, NOW)
+    snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOWS.default(), NOW)
     assert snapshot and snapshot.token_experience
     data = snapshot.token_experience
-    assert data.measured_requests == 3
+    assert data.measured_requests == 4
     assert data.decode_tokens_per_second
     assert data.decode_tokens_per_second.model_dump() == {"p10": 10, "p50": 20, "p90": 30}
     assert data.time_to_first_token_seconds and data.time_to_first_token_seconds.p50 == 1
@@ -370,9 +370,31 @@ async def test_token_experience_counts_a_stream_once_and_only_measures_successfu
     assert rows[6].decode_tokens_per_second == 20
 
 
+@pytest.mark.parametrize("minutes", [5, 10, 15])
+async def test_traffic_window_covers_the_same_calls_in_charts_and_summary(minutes: int) -> None:
+    entries = []
+    for age in (720, 420, 120):
+        at = END - age
+        entries.append(measured(at, *(
+            observation(age + i, started_at_ms=(at - 6) * 1000) for i in range(3)
+        )))
+    # A late report for a request outside the window must not reappear.
+    entries.append(measured(END, observation(1, started_at_ms=(END - 950) * 1000)))
+    window = TOKEN_EXPERIENCE_WINDOWS.find(minutes)
+    assert window
+    snapshot = await reader_of(_FakeRedis({"gateway": entries})).read_snapshot(window, NOW)
+    assert snapshot and snapshot.token_experience
+    assert snapshot.window_minutes_choices == [15, 10, 5]
+    assert snapshot.default_window_minutes == 5 and snapshot.window_minutes == minutes
+    data = snapshot.token_experience
+    assert data.summary_seconds == minutes * 60
+    assert data.measured_requests == len(data.requests) == 3 * (minutes // 5)
+    assert min(point.at.timestamp() for point in data.medians) == END - (minutes * 60 - 180)
+
+
 async def test_agent_summary_limits_detail_and_omits_event_history() -> None:
     reader = reader_of(_FakeRedis({"gateway": [measured(END, *map(observation, range(12)))]}))
-    snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOW, NOW)
+    snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOWS.default(), NOW)
     assert snapshot
     summary = live_traffic(snapshot).token_experience
     assert summary and summary.measured_requests == 12 and len(summary.recent_requests) == 10
@@ -382,14 +404,14 @@ async def test_agent_summary_limits_detail_and_omits_event_history() -> None:
 async def test_unmeasured_is_distinct_from_quiet_and_stale_calls_do_not_stay_open() -> None:
     old = entry(END - 4, bucket())
     reader = reader_of(_FakeRedis({"gateway": [old]}))
-    snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOW, NOW)
+    snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOWS.default(), NOW)
     assert snapshot and snapshot.token_experience is None
     old[1][b"generations"] = b"invalid"
     reader = reader_of(_FakeRedis({
         "gateway": [old, measured(END)],
         "stale": [measured(END - 8, observation(1, outcome="running", duration_ms=None))],
     }))
-    snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOW, NOW)
+    snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOWS.default(), NOW)
     assert snapshot and snapshot.token_experience
     data = snapshot.token_experience
     assert data.truncated and data.requests == [] and data.decode_tokens_per_second is None
@@ -406,7 +428,7 @@ async def test_token_experience_limit_keeps_newer_calls_across_gateways(
         ],
         "gateway-b": [measured(END, observation(3))],
     }))
-    snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOW, NOW)
+    snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOWS.default(), NOW)
     assert snapshot and snapshot.token_experience
     assert snapshot.token_experience.truncated
     assert [int(row.request_id, 16) for row in snapshot.token_experience.requests] == [2, 3]

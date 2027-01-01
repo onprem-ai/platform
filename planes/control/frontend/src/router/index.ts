@@ -281,9 +281,13 @@ const router = createRouter({
     },
     {
       path: '/token-experience',
-      name: RouteNames.TokenExperience,
-      component: () => import('@/pages/TokenExperiencePage.vue'),
-      meta: { title: 'Token experience' }
+      redirect: { name: RouteNames.Traffic }
+    },
+    {
+      path: '/traffic',
+      name: RouteNames.Traffic,
+      component: () => import('@/pages/TrafficPage.vue'),
+      meta: { title: 'Traffic' }
     },
     {
       path: '/usage',

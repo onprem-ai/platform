@@ -556,7 +556,7 @@ def _chart_window_from_parameters(
         raise RuntimeError(f"The channel {entry.name!r} is not a live chart channel")
     if (isinstance(parameters, dict) and parameters.get("include_token_experience") is True
             and choices.token_experience is not None):
-        return choices.token_experience
+        choices = choices.token_experience
     if not isinstance(parameters, dict) or parameters.get("window_minutes") is None:
         return choices.default()
     requested = parameters["window_minutes"]

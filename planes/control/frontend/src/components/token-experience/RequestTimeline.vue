@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useElementSize } from '@vueuse/core'
 import { ChevronLeft, ChevronRight, Minus, Plus, RotateCcw } from 'lucide-vue-next'
 import { clock, pack, type LaneItem, type TokenExperience } from './measurements'
@@ -16,7 +16,10 @@ const from = computed(() => to.value - span.value)
 const layout = computed(() => pack(props.data.requests, from.value, to.value, now.value))
 const left = 36
 const rowHeight = 16
-const height = computed(() => Math.max(96, layout.value.lanes * rowHeight + 4))
+// Reserve equal space either side of the first lane even with an even lane
+// count or when a single request occupies the minimum-height chart.
+const height = computed(() => Math.max(96, (layout.value.middle * 2 + 1) * rowHeight + 4))
+const laneCenter = (lane: number) => height.value / 2 + (lane - layout.value.middle) * rowHeight
 const plot = computed(() => Math.max(1, width.value - left - 12))
 const x = (at: number) => left + plot.value * Math.min(1, Math.max(0, (at - from.value) / span.value))
 const ticks = computed(() => {
@@ -48,7 +51,12 @@ function move(direction: number) {
   const index = active.value ? all.indexOf(active.value) : all.length
   const next = all[Math.max(0, Math.min(all.length - 1, index + direction))]
   selected.value = next?.row.request_id ?? null
-  if (next && host.value) host.value.scrollTop = Math.max(0, next.lane * rowHeight - 80)
+  if (next && host.value) {
+    const y = laneCenter(next.lane)
+    if (y - rowHeight / 2 < scrollTop.value || y + rowHeight / 2 > scrollTop.value + viewport.value) {
+      host.value.scrollTop = y - viewport.value / 2
+    }
+  }
 }
 
 const phases = [
@@ -88,9 +96,24 @@ const scrollTop = ref(0)
 function trackScroll() {
   scrollTop.value = host.value?.scrollTop ?? 0
 }
-const firstLane = computed(() => Math.max(0, Math.floor(scrollTop.value / rowHeight) - 3))
+// Start at the middle of a long chart. Preserve a user's distance from that
+// point when new observations change the peak concurrency.
+let previousOverflow = 0
+watch([height, viewport], () => {
+  const el = host.value
+  if (!el) return
+  // Read both dimensions together. ResizeObserver can still have the old
+  // viewport height when the chart first crosses the scrolling threshold.
+  const overflow = el.scrollHeight - el.clientHeight
+  if (overflow === previousOverflow) return
+  el.scrollTop = scrollTop.value + (overflow - previousOverflow) / 2
+  previousOverflow = overflow
+  trackScroll()
+}, { flush: 'post' })
+const laneOffset = computed(() => scrollTop.value - (laneCenter(0) - rowHeight / 2))
+const firstLane = computed(() => Math.max(0, Math.floor(laneOffset.value / rowHeight) - 3))
 const afterLane = computed(() => Math.min(layout.value.lanes,
-  Math.ceil((scrollTop.value + viewport.value) / rowHeight) + 3))
+  Math.ceil((laneOffset.value + viewport.value) / rowHeight) + 3))
 const visibleLanes = computed(() => Array.from(
   { length: Math.max(0, afterLane.value - firstLane.value) }, (_, i) => firstLane.value + i + 1,
 ))
@@ -140,10 +163,10 @@ const bars = computed(() => layout.value.items
           <rect :x="left" :width="plot" :height="height" fill="var(--muted)" rx="3" />
           <line v-for="(tick, i) in ticks" :key="i" :x1="x(tick)" :x2="x(tick)" :y2="height" stroke="currentColor" opacity=".12" />
           <g v-for="n in visibleLanes" :key="n">
-            <text x="25" :y="n * rowHeight - 3" text-anchor="end" fill="currentColor" opacity=".7">{{ n }}</text>
-            <line :x1="left" :x2="left + plot" :y1="n * rowHeight + 2" :y2="n * rowHeight + 2" stroke="var(--card)" />
+            <text x="25" :y="laneCenter(n - 1) + 3" text-anchor="end" fill="currentColor" opacity=".7">{{ n }}</text>
+            <line :x1="left" :x2="left + plot" :y1="laneCenter(n - 1) + rowHeight / 2" :y2="laneCenter(n - 1) + rowHeight / 2" stroke="var(--card)" />
           </g>
-          <g v-for="bar in bars" :key="bar.row.request_id" :transform="`translate(0,${bar.lane * rowHeight + 4})`"
+          <g v-for="bar in bars" :key="bar.row.request_id" :transform="`translate(0,${laneCenter(bar.lane) - 6})`"
             @pointerenter="selected = bar.row.request_id" @click="selected = bar.row.request_id"
             @pointerleave="leave">
             <rect v-for="(part, i) in bar.parts" :key="i" :class="part.tone" fill="currentColor"
@@ -170,7 +193,7 @@ const bars = computed(() => layout.value.items
 .control-group-item:disabled { opacity: .45; cursor: default; }
 .control-group-item svg { width: 14px; height: 14px; }
 .waiting { color: #dda215; }
-.generating { color: color-mix(in srgb, var(--foreground) 75%, var(--card)); }
+.generating { color: #7947d5; }
 .unanswered { color: #de3978; }
 .unmeasured { color: #728ba3; }
 :global(.dark .experience .waiting) { color: #ffd23f; }

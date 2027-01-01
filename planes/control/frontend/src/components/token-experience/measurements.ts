@@ -103,5 +103,12 @@ export function pack(rows: RequestTiming[], from: number, to: number, now: numbe
     const wait = row.time_to_first_token_seconds
     items.push({ row, start, end, first: wait === null ? null : start + wait * 1000, lane })
   }
-  return { items, lanes: ends.length }
+  // Place the first available lane at the center, then alternate
+  // above and below. Keep screen indexes top to bottom for virtual scrolling.
+  const middle = Math.floor(ends.length / 2)
+  for (const item of items) {
+    const distance = Math.ceil(item.lane / 2)
+    item.lane = middle + (item.lane % 2 === 0 ? distance : -distance)
+  }
+  return { items, lanes: ends.length, middle }
 }

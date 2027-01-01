@@ -3,6 +3,7 @@ import { nextTick, reactive } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { pack, position, scales, type RequestTiming, type TokenExperience } from '@/components/token-experience/measurements'
 import ExperienceGauge from '@/components/token-experience/ExperienceGauge.vue'
+import RequestTimeline from '@/components/token-experience/RequestTimeline.vue'
 import TokenExperiencePage from './TokenExperiencePage.vue'
 
 const store = reactive({
@@ -58,9 +59,47 @@ describe('Token experience', () => {
     const layout = pack([row, { ...row, ended_at: null, outcome: 'running' },
       { ...row, started_at: date(395), ended_at: date(396) }], 392000, 400000, 400000)
     expect(layout.lanes).toBe(2)
-    expect(layout.items.map(item => item.lane)).toEqual([0, 1, 0])
+    expect(layout.items.map(item => item.lane)).toEqual([1, 0, 1])
     expect(layout.items[0].first).toBe(391000)
     expect(layout.items[1].end).toBe(400000)
+  })
+
+  it.each([
+    [1, [0]],
+    [2, [1, 0]],
+    [5, [2, 1, 3, 0, 4]],
+    [6, [3, 2, 4, 1, 5, 0]],
+  ] as const)('places %i simultaneous requests from the middle outward', (count, expected) => {
+    const requests = Array.from({ length: count }, (_, i) => ({ ...row, request_id: String(i) }))
+    const layout = pack(requests, 380000, 400000, 400000)
+    expect(layout.lanes).toBe(count)
+    expect(layout.items.map(item => item.lane)).toEqual(expected)
+    expect(layout.items[0].lane).toBe(layout.middle)
+  })
+
+  it('centers a lone request and preserves manual scrolling as concurrency changes', async () => {
+    const sample = (count: number): TokenExperience => ({
+      ...data, requests: Array.from({ length: count }, (_, i) => ({ ...row, request_id: String(i) })),
+    })
+    const timeline = mount(RequestTimeline, { props: { data: sample(1) } })
+    const host = timeline.get('[aria-label^="Requests by time"]')
+    const chartHeight = () => Number(host.get('svg').attributes('height'))
+    // jsdom does not lay out the scrolling container.
+    Object.defineProperties(host.element, {
+      clientHeight: { get: () => Math.min(384, chartHeight()) },
+      scrollHeight: { get: chartHeight },
+    })
+    try {
+      expect(host.get('g[transform]').attributes('transform')).toBe('translate(0,42)')
+      await timeline.setProps({ data: sample(36) })
+      expect(host.element.scrollTop).toBe((chartHeight() - 384) / 2)
+      host.element.scrollTop += 32
+      await host.trigger('scroll')
+      await timeline.setProps({ data: sample(44) })
+      expect(host.element.scrollTop).toBe((chartHeight() - 384) / 2 + 32)
+    } finally {
+      timeline.unmount()
+    }
   })
 
   it('distinguishes missing data, keeps errors in the timeline and resumes at the latest sample', async () => {

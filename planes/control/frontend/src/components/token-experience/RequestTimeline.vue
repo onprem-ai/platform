@@ -124,7 +124,7 @@ const bars = computed(() => layout.value.items
       <span v-for="phase in phases" :key="phase.tone" class="flex items-center gap-1.5">
         <i :class="phase.tone" class="h-2.5 w-3 rounded-sm bg-current" />{{ phase.label }}
       </span>
-      <span>Brighter bars show more output events</span>
+      <span>Stronger contrast shows more output events</span>
       <span class="ml-auto">UTC</span>
     </div>
     <div class="relative mx-4 mb-3">
@@ -170,11 +170,10 @@ const bars = computed(() => layout.value.items
 .control-group-item:disabled { opacity: .45; cursor: default; }
 .control-group-item svg { width: 14px; height: 14px; }
 .waiting { color: #dda215; }
-.generating { color: #8253de; }
+.generating { color: color-mix(in srgb, var(--foreground) 75%, var(--card)); }
 .unanswered { color: #de3978; }
 .unmeasured { color: #728ba3; }
 :global(.dark .experience .waiting) { color: #ffd23f; }
-:global(.dark .experience .generating) { color: #b49bff; }
 :global(.dark .experience .unanswered) { color: #ff5fa2; }
 :global(.dark .experience .unmeasured) { color: #8fa6bd; }
 </style>

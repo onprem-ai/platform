@@ -77,7 +77,7 @@ const value = computed(() => props.spread ? format(props.spread.p50) : 'N/A')
           class="fill-current font-sans text-[11px] font-medium tabular-nums" opacity=".8"
           text-anchor="middle" :dx="(tick.fraction - 0.5) * 12" dy="3.5">{{ tick.value }}</text>
         <g v-if="range" class="marker" :style="{ transform: 'rotate(' + range.angle + 'deg)' }">
-          <rect x="105.5" y="15" width="5" height="18" rx="2" fill="white"
+          <rect x="105.5" y="15" width="5" height="24" rx="2" fill="white"
             stroke="var(--foreground)" class="dark:stroke-card" stroke-width="3" paint-order="stroke" />
         </g>
       </svg>

@@ -818,6 +818,20 @@ jobs:
       - name: Open a release and cut its candidates in a scratch repository
         run: release/test-release.sh
 
+  # The compose file a release publishes, rendered and checked as the publish
+  # workflow does before it builds a candidate. It runs for every change, because
+  # it also reads files of the control plane's program and of the images.
+  control-plane-compose:
+    name: Control plane compose file
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Render the compose file and check it
+        run: planes/control/deploy/test-render-compose.sh
+
   cross-component-integration:
     name: Cross-component integration
     needs: [changes]
@@ -908,6 +922,7 @@ jobs:
       - directory-preparation
       - deploy-profile-spec
       - release-script
+      - control-plane-compose
       - cross-component-integration
     if: always()
     runs-on: ubuntu-latest

@@ -5,6 +5,7 @@ forwarded are the client's own, and every refusal arrives in the shape the clien
 path parses with the reason the registry actually gave.
 """
 
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -13,7 +14,9 @@ import pytest
 from registry_support import FakeSelection
 
 from api_gateway import main
+from api_gateway.api_translation import buffered
 from api_gateway.gateway_metrics import GatewayMetrics
+from api_gateway.token_experience import GenerationBatch, GenerationRecorder
 from api_gateway.tunnel import GatewayRoute, GatewayUpstream, TunnelHttpResponseHead
 
 REPLICA_JSON = b'{"choices": [{"text": "hi"}]}'
@@ -30,6 +33,9 @@ class _FakeRegistry(FakeSelection):
         self.forwarded: list[dict[str, Any]] = []
         self.failure: Exception | None = None
         self.metrics = GatewayMetrics()
+        self.reply = REPLICA_JSON
+        self.content_type = b"application/json"
+        self.status = 200
 
     def advertised_routing_model_ids(self) -> tuple[str, ...]:
         return tuple(sorted(self.routable_models))
@@ -79,12 +85,13 @@ class _FakeRegistry(FakeSelection):
             raise self.failure
 
         async def replica_body() -> AsyncIterator[bytes]:
-            yield REPLICA_JSON
+            yield self.reply[:9]
+            yield self.reply[9:]
 
         return (
             TunnelHttpResponseHead(
-                status_code=200,
-                headers=(("content-type", b"application/json"), ("x-replica", b"ready")),
+                status_code=self.status,
+                headers=(("content-type", self.content_type), ("x-replica", b"ready")),
             ),
             replica_body(),
         )
@@ -407,3 +414,165 @@ async def test_a_request_answered_at_once_names_one_attempt(client) -> None:
     http_client, _registry = client
     response = await http_client.post("/v1/chat/completions", json={"model": "llama-3.1-8b"})
     assert response.headers[main.ATTEMPTS_RESPONSE_HEADER] == "replica-for-llama-3.1-8b=answered"
+
+
+def sse(*events):
+    return b"".join(
+        b"data: " + (json.dumps(event).encode() if isinstance(event, dict) else event) + b"\n\n"
+        for event in events
+    )
+
+
+@pytest.fixture
+def internal_stream(client, monkeypatch):
+    http, registry = client
+    monkeypatch.setattr(main.gateway_settings, "stream_from_engine_return_json", True)
+    registry.metrics.sparklines.generations = GenerationRecorder()
+    registry.content_type = b"text/event-stream; charset=utf-8"
+    registry.reply = sse(
+        {"id": "a", "created": 1234, "model": "llama-3.1-8b", "object": "chat.completion.chunk",
+         "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]},
+        {"choices": [{"index": 0, "delta": {"content": "hello "}}]},
+        {"choices": [{"index": 0, "delta": {"content": "world"}, "finish_reason": "stop"}]},
+        {"choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}},
+        b"[DONE]",
+    )
+    return http, registry
+
+
+@pytest.mark.parametrize("options", [{}, {"stream": False, "stream_options": {"extra": True}}])
+async def test_internal_stream_is_measured_but_delivers_one_json_answer(internal_stream, options):
+    http, registry = internal_stream
+    result = await http.post(
+        "/v1/chat/completions", json={"model": "llama-3.1-8b", "messages": [], **options}
+    )
+    assert result.status_code == 200, result.text
+    assert result.headers["content-type"] == "application/json"
+    assert result.headers["x-replica"] == "ready"
+    assert "answered" in result.headers[main.ATTEMPTS_RESPONSE_HEADER]
+    sent, = registry.forwarded
+    assert json.loads(sent["body"]) == {
+        "model": "llama-3.1-8b", "messages": [], "stream": True,
+        "stream_options": {**options.get("stream_options", {}), "include_usage": True},
+    }
+    assert dict(sent["headers"])["accept-encoding"] == b"identity"
+    answer = result.json()
+    assert answer["object"] == "chat.completion"
+    assert answer["choices"] == [{
+        "index": 0, "message": {"role": "assistant", "content": "hello world"},
+        "finish_reason": "stop",
+    }]
+    assert answer["usage"]["completion_tokens"] == 2
+    raw = await registry.metrics.sparklines.generations.take()
+    assert "hello" not in raw
+    row, = GenerationBatch.model_validate_json(raw).requests
+    assert row.outcome == "served" and row.first_token_ms is not None
+    assert row.output_events == 2 and row.output_tokens == 2
+
+
+async def test_internal_stream_combines_tool_arguments_and_choices(internal_stream):
+    http, registry = internal_stream
+    first = {"index": 0, "id": "call", "type": "function",
+             "function": {"name": "lookup", "arguments": '{"q":'}}
+    last = {"index": 0, "function": {"arguments": '"x"}'}}
+    registry.reply = sse(
+        {"choices": [{"index": 1, "delta": {"reasoning_content": "why", "content": "A"}},
+                     {"index": 0, "delta": {"tool_calls": [first]}}]},
+        {"choices": [{"index": 0, "delta": {"tool_calls": [last]}, "finish_reason": "tool_calls"},
+                     {"index": 1, "delta": {"content": "B"}, "finish_reason": "stop"}]},
+        b"[DONE]",
+    )
+    result = await http.post("/v1/chat/completions", json={"model": "llama-3.1-8b", "n": 2})
+    one, two = result.json()["choices"]
+    assert one["message"]["tool_calls"] == [
+        {"id": "call", "type": "function", "function": {"name": "lookup", "arguments": '{"q":"x"}'}}
+    ]
+    assert two["message"]["content"] == "AB" and two["message"]["reasoning_content"] == "why"
+
+
+async def test_text_completion_and_logprobs(internal_stream):
+    http, registry = internal_stream
+    registry.reply = sse(
+        {"choices": [{"text": "lo", "logprobs": {"tokens": ["lo"]}}]},
+        {"choices": [{"text": "ok", "logprobs": {"tokens": ["ok"]}, "finish_reason": "stop"}]},
+        b"[DONE]",
+    )
+    result = await http.post("/v1/completions", json={"model": "llama-3.1-8b"})
+    choice, = result.json()["choices"]
+    assert choice["text"] == "look" and choice["logprobs"]["tokens"] == ["lo", "ok"]
+
+
+async def test_native_messages_stream_preserves_tool_input_and_usage(internal_stream):
+    http, registry = internal_stream
+    registry.reply = sse(
+        {"type": "message_start", "message": {"id": "m", "content": [], "usage": {"input_tokens": 3}}},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "hey"}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "input": {}}},
+        {"type": "content_block_delta", "index": 1,
+         "delta": {"type": "input_json_delta", "partial_json": '{"a":3}'}},
+        {"type": "content_block_stop", "index": 1},
+        {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 7}},
+        {"type": "message_stop"},
+    )
+    result = await http.post("/v1/messages", json={"model": "llama-3.1-8b", "messages": [], "max_tokens": 9})
+    assert result.status_code == 200, result.text
+    assert result.json()["content"] == [{"type": "text", "text": "hey"}, {"type": "tool_use", "input": {"a": 3}}]
+    assert result.json()["usage"] == {"input_tokens": 3, "output_tokens": 7}
+    sent = json.loads(registry.forwarded[0]["body"])
+    assert sent["stream"] and "stream_options" not in sent
+
+
+async def test_translated_messages_still_return_a_single_message(internal_stream, monkeypatch):
+    http, registry = internal_stream
+    monkeypatch.setenv("ANTHROPIC_REQUEST_TRANSLATION", "always")
+    result = await http.post("/v1/messages", json={"model": "llama-3.1-8b", "max_tokens": 32, "messages": []})
+    assert result.status_code == 200, result.text
+    assert registry.forwarded[0]["path"] == "/v1/chat/completions"
+    assert json.loads(registry.forwarded[0]["body"])["stream"] is True
+    assert result.json()["content"] == [{"type": "text", "text": "hello world"}]
+    assert result.json()["usage"]["output_tokens"] == 2
+
+
+@pytest.mark.parametrize("event", [b"not json", {"error": {"message": "busy"}}, None])
+async def test_bad_stream_never_returns_partial_json_or_replays(internal_stream, event):
+    http, registry = internal_stream
+    registry.reply = sse({"choices": [{"delta": {"content": "partial"}}]})
+    if event is not None:
+        registry.reply += sse(event, b"[DONE]")
+    result = await http.post("/v1/chat/completions", json={"model": "llama-3.1-8b"})
+    assert result.status_code == 502 and "error" in result.json()
+    assert "partial" not in result.text and len(registry.forwarded) == 1
+    row, = GenerationBatch.model_validate_json(await registry.metrics.sparklines.generations.take()).requests
+    assert row.outcome == "failed"
+
+
+async def test_internal_stream_enforces_buffer_limit(internal_stream, monkeypatch):
+    http, _registry = internal_stream
+    monkeypatch.setattr(buffered, "MAX_TRANSLATED_RESPONSE_BYTES", 10)
+    result = await http.post("/v1/chat/completions", json={"model": "llama-3.1-8b"})
+    assert result.status_code == 502 and "10-byte" in result.text
+
+
+async def test_client_stream_and_other_operations_are_unchanged(internal_stream):
+    http, registry = internal_stream
+    result = await http.post("/v1/chat/completions", json={"model": "llama-3.1-8b", "stream": True})
+    assert result.content == registry.reply
+    assert result.headers["content-type"].startswith("text/event-stream")
+    registry.content_type = b"application/json"
+    registry.reply = REPLICA_JSON
+    for path in ("/v1/embeddings", "/v1/chat/completions"):
+        result = await http.post(path, json={"model": "llama-3.1-8b"})
+        assert result.content == REPLICA_JSON
+    assert "stream" not in json.loads(registry.forwarded[1]["body"])
+
+
+async def test_engine_rejection_passes_through_without_replay(internal_stream):
+    http, registry = internal_stream
+    registry.status = 429
+    registry.content_type = b"application/json"
+    registry.reply = b'{"error":{"message":"busy"}}'
+    result = await http.post("/v1/chat/completions", json={"model": "llama-3.1-8b"})
+    assert result.status_code == 429 and result.content == registry.reply
+    assert len(registry.forwarded) == 1

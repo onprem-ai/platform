@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict
 from redis.exceptions import ResponseError
 
 from api_gateway.error_reports import FailureStreak
+from api_gateway.token_experience import GenerationRecorder
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -54,8 +55,9 @@ PUBLISH_DELAY_AFTER_BOUNDARY_SECONDS = 0.2
 
 WINDOW_KEY_PREFIX = "onprem_ai:api_gateway_sparklines"
 
-#: The one stream entry field, a JSON document of the bucket's counts.
+#: The aggregate stream entry field, a JSON document of the bucket's counts.
 BUCKET_FIELD = "bucket"
+GENERATION_FIELD = "generations"
 
 _STRICT = ConfigDict(extra="forbid", strict=True)
 
@@ -95,6 +97,7 @@ class SparklineRecorder:
         self._bucket_seconds = bucket_seconds
         self._clock = clock
         self._buckets: dict[int, GatewayBucket] = {}
+        self.generations: GenerationRecorder | None = None
 
     @property
     def bucket_seconds(self) -> int:
@@ -187,6 +190,11 @@ class SparklinePublisher:
         self._instance_id = instance_id or f"gateway-{uuid.uuid4()}"
         self._owns_client = redis_client is None
         self._redis_client = redis_client or aioredis.from_url(redis_url)
+        self._generations = GenerationRecorder()
+        recorder.generations = self._generations
+        self._generation_failures = FailureStreak(
+            domain="traffic-window", operation="encode the token experience measurements"
+        )
         #: The next bucket index to append; None until this process appended one.
         self._next_index: int | None = None
         self._publish_failures = 0
@@ -206,13 +214,29 @@ class SparklinePublisher:
             return True
         bucket_milliseconds = self._recorder.bucket_seconds * 1000
         newest_index = buckets[-1][0]
+        # Keep request detail separate so the aggregate reader need not parse it.
+        # Sample once even after an outage, never backfill lost observations.
+        try:
+            generations = await self._generations.take()
+        except Exception as error:  # noqa: BLE001 -- report the cause and preserve aggregate counts
+            self._generation_failures.failed(
+                f"Encoding token experience measurements failed ({type(error).__name__}): "
+                f"{error}. Publishing aggregate counts only for this interval.",
+                error,
+            )
+            generations = None
+        else:
+            self._generation_failures.succeeded()
         minimum_id = str(newest_index * bucket_milliseconds - WINDOW_SECONDS * 1000)
         try:
             async with self._redis_client.pipeline(transaction=True) as pipeline:
                 for index, bucket in buckets:
+                    fields = {BUCKET_FIELD: bucket.model_dump_json()}
+                    if index == newest_index and generations is not None:
+                        fields[GENERATION_FIELD] = generations
                     pipeline.xadd(
                         self.window_key,
-                        {BUCKET_FIELD: bucket.model_dump_json()},
+                        fields,
                         id=f"{index * bucket_milliseconds}-0",
                         minid=minimum_id,
                     )
@@ -259,6 +283,8 @@ class SparklinePublisher:
             await self.publish_once()
 
     async def aclose(self) -> None:
+        if self._recorder.generations is self._generations:
+            self._recorder.generations = None
         if self._owns_client:
             await self._redis_client.aclose()
 

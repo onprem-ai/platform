@@ -13956,10 +13956,12 @@ func (x *ChangeCachedFileSetDirectoryResult) GetPreviousDirectoryRemovalError() 
 
 // Ask an inference node to delete one directory of its cached fileset directory that it
 // does not track: a ModelWeightDirectory it reports with an empty resource_id (files
-// copied in by hand, or kept from an earlier installation). The node refuses one it
-// tracks by the time the request arrives and one a download writes to; a directory that
-// is already gone counts as removed. On success the node sends a fresh snapshot, then
-// the result.
+// copied in by hand, or kept from an earlier installation). Deleted for good: nothing
+// records where its files came from. Under the lock every reconcile takes, the node
+// refuses one it tracks by then, one a running replica mounts and one a download writes
+// to, and moves it to a hidden name before deleting it, so no new use can start on it.
+// A directory that is already gone counts as removed. On success the node sends a
+// fresh snapshot, then the result.
 type RemoveUntrackedCachedFilesetDirectoryRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -14028,10 +14030,12 @@ type RemoveUntrackedCachedFilesetDirectoryResult struct {
 	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Set when the node refused or failed. Codes:
 	//   untracked-directory-invalid          provider or directory_name is not one
-	//                                        visible path component, or the provider
-	//                                        is not one the node knows
+	//                                        visible path component, the provider is
+	//                                        not one the node knows, or it names the
+	//                                        filesystem's own lost+found
 	//   untracked-directory-tracked          the node tracks the directory: it is a
 	//                                        cached fileset of its desired state now
+	//   untracked-directory-in-use           a replica running on the node mounts it
 	//   untracked-directory-download-active  a download is queued or running into it
 	//   untracked-directory-removal-failed   the node could not delete it; the message
 	//                                        carries the reason

@@ -511,6 +511,10 @@ class ControlPlaneSettingsRow(Base):
     automatic_disk_cleanup_untracked_cached_fileset_directories: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
+    # Request a stream from the engine and assemble one JSON response for the client.
+    api_gateway_stream_from_engine_return_json: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     # Whether the API gateway sends a request again to another replica of the same model
     # when the first replica provably never took it, set with PUT
     # /api/config/api-gateway-retries and read by the API gateway in its 1-second

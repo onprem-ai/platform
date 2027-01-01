@@ -35,6 +35,7 @@ from redis.exceptions import RedisError
 from control_plane.config import settings
 from control_plane.live_chart_windows import LiveChartWindow, LiveChartWindowChoices
 from control_plane.log_expectations import log_expected_exception
+from control_plane.token_experience import ExperienceWindow, TokenExperience
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -45,7 +46,11 @@ _BUCKET_FIELD = "bucket"
 
 #: The gateway counts in 2-second buckets; every step is a whole multiple of it.
 API_GATEWAY_BUCKET_SECONDS = 2
+TOKEN_EXPERIENCE_WINDOW = LiveChartWindow(
+    window_minutes=5, step_seconds=API_GATEWAY_BUCKET_SECONDS, include_token_experience=True
+)
 API_GATEWAY_CHART_WINDOWS = LiveChartWindowChoices(
+    token_experience=TOKEN_EXPERIENCE_WINDOW,
     windows=(
         LiveChartWindow(window_minutes=3, step_seconds=2),
         LiveChartWindow(window_minutes=5, step_seconds=2),
@@ -108,6 +113,7 @@ class ApiGatewaySparklinesSnapshot(BaseModel):
     model_requests: MultiSeriesResponse
     model_data_rate: MultiSeriesResponse
     gateway_data_rate: MultiSeriesResponse
+    token_experience: TokenExperience | None = None
 
 
 class _StepTotals(BaseModel):
@@ -145,6 +151,7 @@ class ApiGatewaySparklineReader:
         """
         generated_at = now or datetime.now(UTC)
         window_start, window_end = window_extent(generated_at, window)
+        experience = ExperienceWindow() if window.include_token_experience else None
         try:
             # scan_iter is an async generator in redis-py, not a coroutine that
             # resolves to a list; it is iterated, not awaited.
@@ -162,6 +169,8 @@ class ApiGatewaySparklineReader:
                 # A stream that exists is a gateway that appended within its TTL: it
                 # is live, even if nothing of it falls in the window yet.
                 publishing = True
+                if experience is not None:
+                    experience.add_gateway(entries)
                 for entry in entries:
                     bucket = _decode_entry(key, entry)
                     if bucket is not None:
@@ -177,7 +186,10 @@ class ApiGatewaySparklineReader:
 
         if not publishing:
             return None
-        return _snapshot_of(buckets, window, generated_at, window_start, window_end)
+        snapshot = _snapshot_of(buckets, window, generated_at, window_start, window_end)
+        if experience is not None:
+            snapshot.token_experience = experience.build()
+        return snapshot
 
 
 def _decode_entry(key: bytes | str, entry: tuple) -> tuple[int, dict[str, Any]] | None:

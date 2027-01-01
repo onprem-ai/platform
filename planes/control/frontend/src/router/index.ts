@@ -280,6 +280,12 @@ const router = createRouter({
       redirect: '/notifications'
     },
     {
+      path: '/token-experience',
+      name: RouteNames.TokenExperience,
+      component: () => import('@/pages/TokenExperiencePage.vue'),
+      meta: { title: 'Token experience' }
+    },
+    {
       path: '/usage',
       name: RouteNames.Usage,
       component: UsagePage,

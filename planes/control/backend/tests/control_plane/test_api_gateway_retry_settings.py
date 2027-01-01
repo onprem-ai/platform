@@ -114,4 +114,25 @@ def test_the_api_gateway_role_may_read_exactly_these_settings() -> None:
         "api_gateway_retries_enabled",
         "api_gateway_retry_max_attempts",
         "api_gateway_retry_backoff_milliseconds",
+        "api_gateway_stream_from_engine_return_json",
     )
+
+
+@pytest.mark.asyncio
+async def test_engine_streaming_is_explicit_persistent_and_audited(retries_api) -> None:
+    path = "/api/config/api-gateway-streaming"
+    field = "api_gateway_stream_from_engine_return_json"
+    client = retries_api.client
+    assert (await client.get(path)).json() == {field: False}
+    for invalid in ({}, {field: None}, {field: "true"}, {field: True, "extra": 1}):
+        assert (await client.put(path, json=invalid)).status_code == 422
+    for value in (True, False):
+        assert (await client.put(path, json={field: value})).json() == {field: value}
+        assert (await client.get(path)).json() == {field: value}
+    async with retries_api.sessions() as session:
+        writes = await session.scalars(
+            select(ControlPlaneAuditLogRow).where(
+                ControlPlaneAuditLogRow.action == "settings.api-gateway-streaming.update"
+            )
+        )
+        assert len(writes.all()) == 2

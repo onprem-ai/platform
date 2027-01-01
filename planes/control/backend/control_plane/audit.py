@@ -115,6 +115,7 @@ AUDIT_ACTIONS = frozenset({
     "settings.replica-removal.update",
     "settings.automatic-disk-cleanup.update",
     "settings.api-gateway-retries.update",
+    "settings.api-gateway-streaming.update",
     "settings.single-sign-on.update",
     "settings.error-trace-policy.update",
     "alerts.acknowledge",

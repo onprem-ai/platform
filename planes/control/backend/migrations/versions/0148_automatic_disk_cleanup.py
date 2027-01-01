@@ -6,8 +6,8 @@ prunes an inference node whose filesystem of cached filesets reached
 first (control_plane.disk_usage_prune); the directories the node does not track only
 with ``untracked_cached_fileset_directories``. Off by default.
 
-Revision ID: 0146_automatic_disk_cleanup
-Revises: 0145_download_paused_at
+Revision ID: 0148_automatic_disk_cleanup
+Revises: 0147_stream_from_engine_json
 """
 
 from __future__ import annotations
@@ -15,8 +15,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0146_automatic_disk_cleanup"
-down_revision = "0145_download_paused_at"
+revision = "0148_automatic_disk_cleanup"
+down_revision = "0147_stream_from_engine_json"
 branch_labels = None
 depends_on = None
 

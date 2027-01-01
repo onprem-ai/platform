@@ -18,10 +18,12 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from control_plane.api_gateway_sparklines import (
     API_GATEWAY_BUCKET_SECONDS,
     API_GATEWAY_CHART_WINDOWS,
+    TOKEN_EXPERIENCE_WINDOW,
     ApiGatewaySparklineReader,
     window_extent,
 )
 from control_plane.live_chart_windows import LiveChartWindow
+from control_plane.usage_agent_reads import live_traffic
 
 # A step boundary for every step the windows use (2, 4 and 6 seconds).
 NOW = datetime.fromtimestamp(1_790_755_200, tz=UTC)
@@ -315,3 +317,96 @@ async def test_an_unreadable_bucket_is_skipped_with_its_reason_logged(
     assert "gateway-a" in caplog.text
     (requests,) = snapshot.model_requests.series
     assert [p.timestamp - END for p in requests.points] == [-2]
+
+
+def observation(number: int, **changes: Any) -> dict[str, Any]:
+    return {
+        "request_id": f"{number:032x}", "routing_model_id": "___probe___model",
+        "started_at_ms": END * 1000 - 5500, "first_token_ms": 1000,
+        "duration_ms": 5000, "output_events": 10, "output_tokens": 80,
+        "outcome": "served", "http_status": 200, **changes,
+    }
+
+
+def measured(at: int, *requests: dict[str, Any]) -> tuple[bytes, dict[bytes, bytes]]:
+    item = entry(at - 2, bucket())
+    item[1][b"generations"] = json.dumps({
+        "observed_at_ms": at * 1000, "requests": requests, "truncated": False,
+    }).encode()
+    return item
+
+
+async def test_token_experience_counts_a_stream_once_and_only_measures_successful_decode() -> None:
+    open_call = {"outcome": "running", "duration_ms": None, "output_tokens": None}
+    reader = reader_of(_FakeRedis({
+        "gateway-a": [
+            measured(END - 2, observation(1, output_events=4, **open_call), observation(2, **open_call)),
+            measured(END, observation(1), observation(3, duration_ms=1200),
+                     observation(4, outcome="failed", failure="stream_error"),
+                     observation(5, **open_call)),
+        ],
+        "gateway-b": [
+            measured(END - 70, observation(6, started_at_ms=(END - 76) * 1000)),
+            measured(END, observation(7, output_tokens=40), observation(8, output_tokens=120),
+                     observation(9, first_token_ms=None), observation(10, outcome="aborted")),
+        ],
+    }))
+    ordinary = await reader.read_snapshot(FIVE_MINUTES, NOW)
+    assert ordinary and ordinary.token_experience is None
+    snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOW, NOW)
+    assert snapshot and snapshot.token_experience
+    data = snapshot.token_experience
+    assert data.measured_requests == 3
+    assert data.decode_tokens_per_second
+    assert data.decode_tokens_per_second.model_dump() == {"p10": 10, "p50": 20, "p90": 30}
+    assert data.time_to_first_token_seconds and data.time_to_first_token_seconds.p50 == 1
+    assert len(data.medians) == 1 and data.medians[0].decode_tokens_per_second == 20
+    assert data.running_requests == data.failed_requests == data.aborted_requests == 1
+    rows = {int(row.request_id, 16): row for row in data.requests}
+    assert len(rows) == 9 and 2 not in rows
+    assert rows[1].progress == [(END * 1000, 6)]
+    assert rows[4].http_status == 200 and rows[4].failure == "stream_error"
+    assert all(rows[n].decode_tokens_per_second is None for n in [3, 4, 5, 9, 10])
+    assert rows[6].decode_tokens_per_second == 20
+
+
+async def test_agent_summary_limits_detail_and_omits_event_history() -> None:
+    reader = reader_of(_FakeRedis({"gateway": [measured(END, *map(observation, range(12)))]}))
+    snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOW, NOW)
+    assert snapshot
+    summary = live_traffic(snapshot).token_experience
+    assert summary and summary.measured_requests == 12 and len(summary.recent_requests) == 10
+    assert "progress" not in summary.model_dump_json() and "medians" not in summary.model_dump_json()
+
+
+async def test_unmeasured_is_distinct_from_quiet_and_stale_calls_do_not_stay_open() -> None:
+    old = entry(END - 4, bucket())
+    reader = reader_of(_FakeRedis({"gateway": [old]}))
+    snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOW, NOW)
+    assert snapshot and snapshot.token_experience is None
+    old[1][b"generations"] = b"invalid"
+    reader = reader_of(_FakeRedis({
+        "gateway": [old, measured(END)],
+        "stale": [measured(END - 8, observation(1, outcome="running", duration_ms=None))],
+    }))
+    snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOW, NOW)
+    assert snapshot and snapshot.token_experience
+    data = snapshot.token_experience
+    assert data.truncated and data.requests == [] and data.decode_tokens_per_second is None
+
+
+async def test_token_experience_limit_keeps_newer_calls_across_gateways(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("control_plane.token_experience.MAX_REQUESTS", 2)
+    reader = reader_of(_FakeRedis({
+        "gateway-a": [
+            measured(END - 2, observation(1, started_at_ms=END * 1000 - 8000)),
+            measured(END, observation(2)),
+        ],
+        "gateway-b": [measured(END, observation(3))],
+    }))
+    snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOW, NOW)
+    assert snapshot and snapshot.token_experience
+    assert snapshot.token_experience.truncated
+    assert [int(row.request_id, 16) for row in snapshot.token_experience.requests] == [2, 3]

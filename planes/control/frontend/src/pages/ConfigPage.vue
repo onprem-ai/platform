@@ -176,6 +176,7 @@
             <OutboundProxyCard />
             <ReplicaRemovalSettingsCard />
             <ApiGatewayRetrySettingsCard />
+            <ApiGatewayStreamingSettingsCard />
           </div>
         </div>
       </TabsContent>
@@ -255,6 +256,7 @@ import InferenceNodeEndpointsCard from '@/components/InferenceNodeEndpointsCard.
 import NetworkSettingsCard from '@/components/NetworkSettingsCard.vue'
 import OutboundProxyCard from '@/components/OutboundProxyCard.vue'
 import ReplicaRemovalSettingsCard from '@/components/ReplicaRemovalSettingsCard.vue'
+import ApiGatewayStreamingSettingsCard from '@/components/ApiGatewayStreamingSettingsCard.vue'
 import ApiGatewayRetrySettingsCard from '@/components/ApiGatewayRetrySettingsCard.vue'
 import TestRequestFailureSettingsCard from '@/components/TestRequestFailureSettingsCard.vue'
 import UsersCard from '@/components/UsersCard.vue'

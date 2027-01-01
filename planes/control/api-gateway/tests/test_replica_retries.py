@@ -1,15 +1,18 @@
 """A request a replica provably never took goes to another replica of the same model;
 nothing else is retried, and the administrator's setting bounds it."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 from tunnel_support import TunnelNode, TunnelReply, openai_upstreams
 
 from api_gateway.gateway_metrics import GatewayMetrics
+from api_gateway.inference_node_authentication import PostgresInferenceApiTunnelSecurity
 from api_gateway.replica_retries import (
     MAXIMUM_BACKOFF_MILLISECONDS,
     MAXIMUM_MAX_ATTEMPTS,
+    GatewaySettings,
     ReplicaRetrySettings,
-    ReplicaRetrySettingsSource,
 )
 from api_gateway.tunnel import (
     ConnectedInferenceNode,
@@ -24,10 +27,10 @@ REPLICAS = ("replica-a", "replica-b", "replica-c")
 async def _registry_with_replicas(
     node: TunnelNode, settings: ReplicaRetrySettings, replicas: tuple[str, ...] = REPLICAS[:2]
 ) -> tuple[InferenceTunnelRegistry, ConnectedInferenceNode, GatewayMetrics]:
-    source = ReplicaRetrySettingsSource()
-    source.replace(settings)
+    source = GatewaySettings()
+    source.retries = settings
     metrics = GatewayMetrics()
-    registry = InferenceTunnelRegistry(metrics=metrics, retry_settings=source)
+    registry = InferenceTunnelRegistry(metrics=metrics, gateway_settings=source)
     connection = node.connection()
     await registry.register(connection)
     await registry.replace_routes(
@@ -218,14 +221,14 @@ async def test_the_backoff_is_waited_before_each_further_attempt() -> None:
         await reply.respond_end()
 
     node.script = script
-    source = ReplicaRetrySettingsSource()
-    source.replace(ReplicaRetrySettings(backoff_milliseconds=250))
+    source = GatewaySettings()
+    source.retries = ReplicaRetrySettings(backoff_milliseconds=250)
     waits: list[float] = []
 
     async def record_wait(seconds: float) -> None:
         waits.append(seconds)
 
-    registry = InferenceTunnelRegistry(retry_settings=source, retry_wait=record_wait)
+    registry = InferenceTunnelRegistry(gateway_settings=source, retry_wait=record_wait)
     connection = node.connection()
     await registry.register(connection)
     await registry.replace_routes(
@@ -249,3 +252,26 @@ async def test_the_backoff_is_waited_before_each_further_attempt() -> None:
     finally:
         await node.aclose()
         await registry.aclose()
+
+
+async def test_engine_streaming_uses_the_gateway_refresh_and_keeps_the_last_success():
+    settings = GatewaySettings()
+    membership = PostgresInferenceApiTunnelSecurity(database_url="unused", gateway_settings=settings)
+    pool = AsyncMock()
+    assert not settings.stream_from_engine_return_json
+    pool.fetchrow.return_value = {
+        "api_gateway_retries_enabled": False,
+        "api_gateway_retry_max_attempts": 3,
+        "api_gateway_retry_backoff_milliseconds": 10,
+        "api_gateway_stream_from_engine_return_json": True,
+    }
+    await membership._refresh_gateway_settings(pool)
+    assert settings.stream_from_engine_return_json
+    assert not settings.retries.enabled
+    pool.fetchrow.side_effect = RuntimeError("___probe___database unavailable")
+    await membership._refresh_gateway_settings(pool)
+    assert settings.stream_from_engine_return_json and not settings.retries.enabled
+    pool.fetchrow.side_effect = None
+    pool.fetchrow.return_value = None
+    await membership._refresh_gateway_settings(pool)
+    assert not settings.stream_from_engine_return_json and settings.retries.enabled

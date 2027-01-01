@@ -28,6 +28,7 @@ class LiveChartWindow(BaseModel):
 
     window_minutes: int
     step_seconds: int
+    include_token_experience: bool = False
 
 
 class LiveChartWindowChoices(BaseModel):
@@ -36,6 +37,7 @@ class LiveChartWindowChoices(BaseModel):
     model_config = _STRICT
 
     windows: tuple[LiveChartWindow, ...]
+    token_experience: LiveChartWindow | None = None
     default_window_minutes: int = DEFAULT_WINDOW_MINUTES
 
     @property

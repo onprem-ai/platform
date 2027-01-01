@@ -1516,6 +1516,65 @@ async def update_automatic_disk_cleanup_settings(
     return AutomaticDiskCleanupSettings.of(row)
 
 
+class ApiGatewayStreamingSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    api_gateway_stream_from_engine_return_json: bool = Field(
+        description=(
+            "For new non-streaming Chat Completions, Completions and Messages calls, "
+            "ask the engine to stream and return one JSON response to the client. "
+            "Existing streaming requests are unaffected. Off by default. All API gateways "
+            "read this saved setting about once a second. Requires streaming support. "
+            "A broken stream or one exceeding 32 MiB including framing fails without a retry."
+        )
+    )
+
+
+@config_router.get("/api-gateway-streaming", **admin_ui(shared_with_agents()))
+async def get_api_gateway_streaming_settings(
+    _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> ApiGatewayStreamingSettings:
+    """Read whether the API gateway asks engines to stream for non-streaming clients."""
+    row = await _read_settings(session)
+    return ApiGatewayStreamingSettings(
+        api_gateway_stream_from_engine_return_json=(
+            row.api_gateway_stream_from_engine_return_json if row is not None else False
+        )
+    )
+
+
+@config_router.put("/api-gateway-streaming", **admin_ui(audited("settings.api-gateway-streaming.update")))
+async def update_api_gateway_streaming_settings(
+    body: ApiGatewayStreamingSettings,
+    _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_WRITE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> ApiGatewayStreamingSettings:
+    """Choose whether to stream from the engine and return JSON to non-streaming clients."""
+    await record_audit(
+        session,
+        action="settings.api-gateway-streaming.update",
+        trigger=AuditTrigger(
+            kind="api",
+            context={"method": "PUT", "route": "/api/config/api-gateway-streaming", "request_id": str(uuid.uuid4())},
+        ),
+        actor=UserActor.of(_user),
+        parameters=body.model_dump(),
+        outcome="succeeded",
+    )
+    try:
+        row = await _get_or_create_settings(session)
+        row.api_gateway_stream_from_engine_return_json = body.api_gateway_stream_from_engine_return_json
+        await session.commit()
+    except Exception as exc:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to store the API gateway setting for non-streaming clients ({type(exc).__name__}): {exc}",
+        ) from exc
+    return body
+
+
 #: The API gateway's own defaults and bounds (api_gateway/replica_retries.py), shown to
 #: the operator; the gateway applies the same when a column is NULL.
 DEFAULT_API_GATEWAY_RETRIES_ENABLED = True

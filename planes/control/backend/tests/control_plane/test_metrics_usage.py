@@ -12,12 +12,14 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane import socketio_server
 from control_plane.auth import require_user
 from control_plane.database import get_session
 from control_plane.metrics_unsuccessful_requests import router as metrics_unsuccessful_requests_router
@@ -866,3 +868,24 @@ def test_live_traffic_averages_the_charts_over_the_whole_window() -> None:
     assert busiest.requests_per_minute == pytest.approx(6 / window.window_minutes, abs=0.01)
     assert traffic.gateway_bytes_per_second == pytest.approx(1200 / seconds, abs=0.1)
     assert len(traffic.model_dump_json()) <= MAXIMUM_DEFAULT_ANSWER_CHARACTERS
+
+
+async def test_live_traffic_opts_in_to_the_five_minute_token_experience_window(
+    usage_api, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _, _ = usage_api
+    build = AsyncMock(return_value=None)
+    monkeypatch.setattr(socketio_server, "_build_api_gateway_sparklines", build)
+    url = "/api/v1/usage/live-traffic"
+    rejected = await client.get(url, params={"include_token_experience": True, "window_minutes": 15})
+    assert rejected.status_code == 422 and "window_minutes" in rejected.json()["detail"]
+    build.assert_not_awaited()
+    unavailable = await client.get(url, params={"include_token_experience": True})
+    assert unavailable.status_code == 503
+    window = build.await_args.args[0]
+    assert window.window_minutes == 5 and window.include_token_experience
+    now = datetime.now(UTC)
+    build.return_value = _snapshot_of([], window, now, *window_extent(now, window))
+    normal = await client.get(url)
+    assert normal.status_code == 200 and normal.json().get("token_experience") is None
+    assert not build.await_args.args[0].include_token_experience

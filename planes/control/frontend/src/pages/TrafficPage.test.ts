@@ -84,6 +84,27 @@ describe('Traffic', () => {
     expect(layout.items.map(item => item.lane)).toEqual(requests.map((_, i) => i))
   })
 
+  it('shows the request colors and contrast explanation only in the legend dialog', async () => {
+    const timeline = mount(RequestTimeline, { props: { data }, attachTo: document.body })
+    try {
+      const trigger = timeline.get('button[aria-label="Show Request Concurrency legend"]')
+      expect(timeline.text()).toContain('UTC')
+      expect(timeline.text()).not.toContain('First token wait')
+      expect(timeline.text()).not.toContain('Stronger contrast')
+      await trigger.trigger('click')
+      await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull())
+      const dialog = document.querySelector('[role="dialog"]')!
+      expect(Array.from(dialog.querySelectorAll('li'), item => item.textContent?.trim())).toEqual([
+        'First token wait', 'Generating', 'Timing unavailable', 'No answer',
+      ])
+      expect(dialog.textContent).toContain('Stronger contrast shows more output events')
+      dialog.querySelector<HTMLButtonElement>('button[aria-label="Close legend"]')!.click()
+      await vi.waitFor(() => expect(trigger.attributes('aria-expanded')).toBe('false'))
+    } finally {
+      timeline.unmount()
+    }
+  })
+
   it('compresses lanes before growing the chart and keeps selection aligned without an internal scroll area', async () => {
     const sample = (count: number): TokenExperience => ({
       ...data, requests: Array.from({ length: count }, (_, i) => ({ ...row, request_id: String(i) })),

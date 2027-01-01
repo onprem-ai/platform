@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useDevicePixelRatio, useElementSize, useEventListener } from '@vueuse/core'
+import { X } from 'lucide-vue-next'
+import { DialogClose } from 'reka-ui'
+import InfoHint from '@/components/InfoHint.vue'
 import { useTheme } from '@/composables/useTheme'
 import { clock, focusedSeries, inFocus, pack, type DeploymentFocus, type LaneItem, type TokenExperience } from './measurements'
 import { drawTimeline, requestAt, timelineAxis, timelineColors } from './request-timeline'
@@ -105,8 +108,30 @@ async function move(direction: number) {
 
 <template>
   <section class="rounded-lg border bg-card shadow-card">
-    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-4">
-      <h2 class="font-semibold">Request Concurrency</h2>
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-4 pb-3">
+      <div class="flex items-center gap-1">
+        <h2 class="font-semibold">Request Concurrency</h2>
+        <InfoHint title="Request legend" text="Colors and contrast in the request timeline."
+          label="Show Request Concurrency legend" class="size-7 items-center justify-center rounded">
+          <DialogClose aria-label="Close legend"
+            class="absolute right-4 top-5 inline-flex size-8 items-center justify-center rounded text-muted-foreground hover:text-foreground">
+            <X class="size-4" />
+          </DialogClose>
+          <ul class="grid gap-3 sm:grid-cols-2">
+            <li v-for="phase in phases" :key="phase.tone" class="flex items-center gap-2">
+              <i aria-hidden="true" :style="{ backgroundColor: colors[phase.tone] }" class="h-3 w-5 rounded-sm" />
+              {{ phase.label }}
+            </li>
+          </ul>
+          <p class="mt-4 flex items-center gap-3 border-t pt-4">
+            <span aria-hidden="true" class="flex shrink-0 overflow-hidden rounded-sm">
+              <i v-for="opacity in [0.32, 0.55, 0.78, 1]" :key="opacity"
+                class="size-3" :style="{ backgroundColor: colors.generating, opacity }" />
+            </span>
+            Stronger contrast shows more output events
+          </p>
+        </InfoHint>
+      </div>
       <div class="flex flex-wrap gap-x-3 text-xs tabular-nums">
         <span><template v-if="focus">{{ summary?.request_count ?? 0 }} of </template>{{ data.requests.length }} requests · {{ data.summary_seconds / 60 }} min</span>
         <span>{{ layout.lanes }} lanes in view</span>
@@ -115,15 +140,9 @@ async function move(direction: number) {
         <span>{{ summary?.aborted_requests ?? 0 }} aborted</span>
       </div>
     </div>
-    <div class="flex flex-wrap gap-x-4 gap-y-1 px-4 py-3 text-xs text-foreground/80">
-      <span v-for="phase in phases" :key="phase.tone" class="flex items-center gap-1.5">
-        <i :style="{ backgroundColor: colors[phase.tone] }" class="h-2.5 w-3 rounded-sm" />{{ phase.label }}
-      </span>
-      <span>Stronger contrast shows more output events</span>
-      <span class="ml-auto">UTC</span>
-    </div>
     <div class="relative mx-4 mb-3">
       <div class="relative h-[22px] font-mono text-[10px] opacity-80" aria-hidden="true">
+        <span class="absolute left-0 w-[25px] text-right">UTC</span>
         <span v-for="(tick, i) in axis.ticks" :key="i" class="absolute"
           :class="i === 0 ? '' : i === axis.ticks.length - 1 ? '-translate-x-full' : '-translate-x-1/2'"
           :style="{ left: axis.x(tick) + 'px' }">

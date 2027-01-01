@@ -201,8 +201,8 @@ second. Saving a change affects new requests only. Read or update the Boolean fi
 This applies to POST requests to `/v1/chat/completions`, `/v1/completions` and
 `/v1/messages`, including paths under a model prefix. The gateway leaves explicit
 client streams and requests with `best_of` greater than one alone. The JSON client
-still waits for the whole answer. Experience measures the first output seen at the
-gateway. OpenAI streams must end in `[DONE]` and native Messages in `message_stop`.
+still waits for the whole answer. The Traffic page shows when the gateway received
+the first output. OpenAI streams must end in `[DONE]` and native Messages in `message_stop`.
 
 Enable this only for engines that support streaming. The gateway assembles the
 response in memory, limits each engine stream to 32 MiB including event framing

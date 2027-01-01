@@ -609,6 +609,8 @@ class RequestAccounting:
         self._routing_model_id = routing_model_id
         if self._generation is not None:
             self._generation.routing_model_id = routing_model_id or None
+            self._generation.inference_service_id = inference_service_id
+            self._generation.inference_service_replica_id = inference_service_replica_id
         self._replica_selection = replica_selection.value
         self._record_request_bytes()
 

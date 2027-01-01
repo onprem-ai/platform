@@ -57,7 +57,7 @@ async function save() {
         Stream from engine, return JSON
       </CardTitle>
       <p class="text-sm text-muted-foreground">
-        The gateway receives a stream so Experience can measure time to first token
+        The gateway receives a stream so the Traffic page can show time to first token
         and decode speed. The client still gets one complete JSON response.
       </p>
     </CardHeader>

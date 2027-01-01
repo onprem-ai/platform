@@ -99,6 +99,28 @@ describe('the playground page', () => {
     expect(select?.textContent).toContain('https://192.168.0.240:8443 (LAN address)')
   })
 
+  it('offers the load generator for chat and requires a gateway key before starting', async () => {
+    playgroundModelsState.playgroundModels.value = [{ aiModelId: 'model-a', playgroundType: 'chat' }]
+    wrapper = mount(PlaygroundPage, {
+      global: {
+        plugins: [createPinia()],
+        stubs: { ...SELECTION_STUBS, PlaygroundLlmPanel: true },
+      },
+    })
+    const load = wrapper.findAll('button').find(button => button.text() === 'Load generator')!
+    await load.trigger('click')
+    expect(wrapper.find('input[aria-label="Prefill from"]').exists()).toBe(true)
+    expect(wrapper.find('input[aria-label="Decode to"]').exists()).toBe(true)
+    expect(wrapper.get('#load-enabled').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).not.toContain('Total requests')
+    expect(wrapper.find('table').exists()).toBe(false)
+    const delay = wrapper.get('fieldset[aria-label="Time between requests"]')
+    expect(delay.attributes('disabled')).toBeDefined()
+    await wrapper.get('#delay-enabled').trigger('click')
+    expect(delay.attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).toContain('Choose a gateway endpoint and API gateway key')
+  })
+
   it('selects the first model it can open once the list has loaded', async () => {
     wrapper = mount(PlaygroundPage, {
       attachTo: document.body,

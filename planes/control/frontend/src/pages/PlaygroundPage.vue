@@ -22,9 +22,9 @@
       :configuration-error="gatewayConfigurationError"
     />
 
-    <div class="flex items-start gap-6">
+    <div class="flex flex-col items-start gap-6 lg:flex-row">
       <!-- Left rail: deployed models -->
-      <div class="w-72 flex-shrink-0">
+      <div class="w-full flex-shrink-0 lg:w-72">
         <PlaygroundModelRail
           :models="playgroundModels"
           :selected-model-id="selectedModelId"
@@ -36,7 +36,7 @@
 
       <!-- Panel matching the selected model's playground type. Keyed by model
            id so switching models starts from a clean single-shot form. -->
-      <div class="min-w-0 flex-1">
+      <div class="w-full min-w-0 lg:flex-1">
         <div
           v-if="!selectedModel"
           class="flex h-64 items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground"
@@ -45,8 +45,6 @@
         </div>
 
         <template v-else-if="selectedModel.playgroundType === 'chat'">
-          <!-- Chat and decisions: a model that answers both gets a switch; the
-               switch is always drawn and disabled with its reason otherwise. -->
           <div class="mb-3 inline-flex rounded-md border p-0.5 text-xs">
             <button
               type="button"
@@ -66,9 +64,23 @@
             >
               Decisions
             </button>
+            <button
+              type="button"
+              class="rounded px-3 py-1"
+              :class="chatPlaygroundMode === 'load' ? 'bg-accent font-medium' : 'text-muted-foreground'"
+              @click="chatPlaygroundMode = 'load'"
+            >
+              Load generator
+            </button>
           </div>
+          <PlaygroundLoadPanel
+            v-if="chatPlaygroundMode === 'load'"
+            :key="selectedModel.aiModelId"
+            :model="selectedModel"
+            :gateway-context="gatewayContext"
+          />
           <PlaygroundDecisionPanel
-            v-if="chatPlaygroundMode === 'decisions' && selectedModel.decisions"
+            v-else-if="chatPlaygroundMode === 'decisions' && selectedModel.decisions"
             :key="`${selectedModel.aiModelId}-decisions`"
             :model="selectedModel"
             :gateway-context="gatewayContext"
@@ -138,6 +150,7 @@ import { toast } from 'vue-sonner'
 import { FlaskConical, Network } from 'lucide-vue-next'
 import { RouteNames } from '@/router/route-names'
 import PlaygroundModelRail from '@/components/playground/PlaygroundModelRail.vue'
+import PlaygroundLoadPanel from '@/components/playground/PlaygroundLoadPanel.vue'
 import PlaygroundLlmPanel from '@/components/playground/PlaygroundLlmPanel.vue'
 import PlaygroundDecisionPanel from '@/components/playground/PlaygroundDecisionPanel.vue'
 import PlaygroundPassthroughJsonPanel from '@/components/playground/PlaygroundPassthroughJsonPanel.vue'
@@ -171,8 +184,7 @@ const {
 } = usePlaygroundModels()
 
 const selectedModelId = ref<string | null>(null)
-/** Which panel a chat model shows: chat, or typed decisions for a model that answers them. */
-const chatPlaygroundMode = ref<'chat' | 'decisions'>('chat')
+const chatPlaygroundMode = ref<'chat' | 'decisions' | 'load'>('chat')
 watch(selectedModelId, () => {
   chatPlaygroundMode.value = 'chat'
 })

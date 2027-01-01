@@ -1,4 +1,4 @@
-"""Measurements for the Token experience page, from the live API gateway traffic window.
+"""Measurements for the Traffic page, from the live API gateway traffic window.
 
 Only the last observation of an open request at each gateway proves it is still running.
 The earlier observations give the change in output activity over time. They are never
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import heapq
 import logging
+from bisect import bisect_right
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Literal, TypeAlias
@@ -16,7 +17,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 logger = logging.getLogger("uvicorn.error")
 _STRICT = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
-SUMMARY_SECONDS = 60
 MAX_REQUESTS = 5000
 _MINIMUM_DECODE_MS = 200
 
@@ -28,6 +28,8 @@ class _Observation(BaseModel):
     model_config = _STRICT
     request_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     routing_model_id: str | None = None
+    inference_service_id: str | None = None
+    inference_service_replica_id: str | None = None
     started_at_ms: int = Field(ge=0, le=32_503_680_000_000)
     first_token_ms: int | None = Field(default=None, ge=0)
     duration_ms: int | None = Field(default=None, ge=0, le=86_400_000_000)
@@ -57,6 +59,8 @@ class RequestTiming(BaseModel):
     model_config = _STRICT
     request_id: str
     routing_model_id: str | None
+    inference_service_id: str | None
+    inference_service_replica_id: str | None
     started_at: datetime
     ended_at: datetime | None
     time_to_first_token_seconds: float | None
@@ -73,12 +77,12 @@ class RequestTrace(RequestTiming):
 
 
 class ExperienceSummary(BaseModel):
-    """Successful calls ending in the last minute with reported output and >200 ms
-    of decode after the first text, reasoning or tool delta. Failures and aborts
-    span the whole five minutes. Running is the latest observation per live gateway."""
+    """Successful calls ending in the selected window with reported output and >200 ms
+    of decode after the first text, reasoning or tool delta. Running is the latest
+    observation per live gateway."""
     model_config = _STRICT
     as_of: datetime
-    summary_seconds: int = SUMMARY_SECONDS
+    summary_seconds: int
     measured_requests: int
     decode_tokens_per_second: Percentiles | None
     time_to_first_token_seconds: Percentiles | None
@@ -95,26 +99,38 @@ class RollingMedian(BaseModel):
     time_to_first_token_seconds: float
 
 
-class TokenExperience(ExperienceSummary):
-    requests: list[RequestTrace]
+class ExperienceSeries(ExperienceSummary):
+    request_count: int
     medians: list[RollingMedian]
 
 
-def _medians(rows: list[RequestTrace], as_of: datetime) -> list[RollingMedian]:
+class TokenExperience(ExperienceSeries):
+    requests: list[RequestTrace]
+    by_service: dict[str, ExperienceSeries]
+    by_replica: dict[str, ExperienceSeries]
+
+
+def _medians(rows: list[RequestTrace], as_of: datetime, seconds: int) -> list[RollingMedian]:
     """Median of at least three observations in the 30 seconds before each step."""
     points = []
-    samples = [(row.ended_at, row.decode_tokens_per_second, row.time_to_first_token_seconds)
-               for row in rows if row.ended_at is not None
-               and row.decode_tokens_per_second is not None and row.time_to_first_token_seconds is not None]
-    for ago in range(300, -1, -5):
+    # Index by completion time once instead of scanning the fleet for every five-second step.
+    samples = sorted(
+        (row.ended_at, row.decode_tokens_per_second, row.time_to_first_token_seconds)
+        for row in rows if row.ended_at is not None
+        and row.decode_tokens_per_second is not None and row.time_to_first_token_seconds is not None
+    )
+    if len(samples) < 3:
+        return []
+    ends = [end for end, _, _ in samples]
+    for ago in range(seconds, -1, -5):
         at = as_of - timedelta(seconds=ago)
         start = at - timedelta(seconds=30)
-        values = [(speed, wait) for end, speed, wait in samples if start < end <= at]
+        values = samples[bisect_right(ends, start):bisect_right(ends, at)]
         if len(values) >= 3:
             mid = len(values) // 2
             points.append(RollingMedian(
-                at=at, decode_tokens_per_second=sorted(speed for speed, _ in values)[mid],
-                time_to_first_token_seconds=sorted(wait for _, wait in values)[mid],
+                at=at, decode_tokens_per_second=sorted(speed for _, speed, _ in values)[mid],
+                time_to_first_token_seconds=sorted(wait for _, _, wait in values)[mid],
             ))
     return points
 
@@ -136,6 +152,8 @@ def _trace(row: _Observation, progress: list[tuple[int, int]]) -> RequestTrace:
         rate = row.output_tokens * 1000 / (duration - first)
     return RequestTrace(
         request_id=row.request_id, routing_model_id=row.routing_model_id, started_at=started,
+        inference_service_id=row.inference_service_id,
+        inference_service_replica_id=row.inference_service_replica_id,
         ended_at=started + timedelta(milliseconds=duration) if duration is not None else None,
         time_to_first_token_seconds=first / 1000 if first is not None else None,
         output_tokens=row.output_tokens, decode_tokens_per_second=rate,
@@ -143,8 +161,8 @@ def _trace(row: _Observation, progress: list[tuple[int, int]]) -> RequestTrace:
     )
 
 
-def _summarize(rows: list[RequestTrace], as_of: datetime, truncated: bool) -> TokenExperience:
-    cutoff = as_of - timedelta(seconds=SUMMARY_SECONDS)
+def _series(rows: list[RequestTrace], as_of: datetime, truncated: bool, seconds: int) -> ExperienceSeries:
+    cutoff = as_of - timedelta(seconds=seconds)
     speeds, waits = [], []
     for row in rows:
         if (row.ended_at and cutoff < row.ended_at <= as_of
@@ -152,20 +170,42 @@ def _summarize(rows: list[RequestTrace], as_of: datetime, truncated: bool) -> To
                 and row.time_to_first_token_seconds is not None):
             speeds.append(row.decode_tokens_per_second)
             waits.append(row.time_to_first_token_seconds)
-    return TokenExperience(
-        as_of=as_of, measured_requests=len(speeds), decode_tokens_per_second=_spread(speeds),
+    return ExperienceSeries(
+        as_of=as_of, summary_seconds=seconds, measured_requests=len(speeds),
+        decode_tokens_per_second=_spread(speeds),
         time_to_first_token_seconds=_spread(waits),
         running_requests=sum(r.outcome == "running" for r in rows),
         failed_requests=sum(r.outcome == "failed" for r in rows),
         aborted_requests=sum(r.outcome == "aborted" for r in rows),
-        truncated=truncated, requests=rows, medians=_medians(rows, as_of),
+        truncated=truncated, request_count=len(rows), medians=_medians(rows, as_of, seconds),
+    )
+
+
+def _summarize(rows: list[RequestTrace], as_of: datetime, truncated: bool, seconds: int) -> TokenExperience:
+    # One fleet snapshot serves all viewers. Never attribute an unrouted call by model
+    # name: several services may serve that name, and a retry can change the replica.
+    services: dict[str, list[RequestTrace]] = {}
+    replicas: dict[str, list[RequestTrace]] = {}
+    for row in rows:
+        if row.inference_service_id:
+            services.setdefault(row.inference_service_id, []).append(row)
+        if row.inference_service_replica_id:
+            replicas.setdefault(row.inference_service_replica_id, []).append(row)
+
+    def series_for(groups: dict[str, list[RequestTrace]]) -> dict[str, ExperienceSeries]:
+        return {key: _series(group, as_of, truncated, seconds) for key, group in groups.items()}
+
+    return TokenExperience(
+        **dict(_series(rows, as_of, truncated, seconds)), requests=rows,
+        by_service=series_for(services), by_replica=series_for(replicas),
     )
 
 
 class ExperienceWindow:
     """One read. Resolve observations newest first so the fleet limit keeps recent calls."""
 
-    def __init__(self) -> None:
+    def __init__(self, window_minutes: int) -> None:
+        self._seconds = window_minutes * 60
         self._gateways: list[Iterator[tuple[_Batch, bool]]] = []
         self._partial = False
 
@@ -205,7 +245,7 @@ class ExperienceWindow:
                 if key not in rows:
                     if row.duration_ms is None and (not latest or last - at > 6000):
                         continue
-                    if row.duration_ms is not None and row.started_at_ms + row.duration_ms < last - 300_000:
+                    if row.duration_ms is not None and row.started_at_ms + row.duration_ms <= last - self._seconds * 1000:
                         continue
                     if len(rows) >= MAX_REQUESTS:
                         self._partial = True
@@ -224,5 +264,5 @@ class ExperienceWindow:
             trace.progress.reverse()
         return _summarize(
             sorted(rows.values(), key=lambda row: (row.started_at, row.request_id)),
-            datetime.fromtimestamp(last / 1000, UTC), self._partial,
+            datetime.fromtimestamp(last / 1000, UTC), self._partial, self._seconds,
         )

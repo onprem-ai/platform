@@ -1217,7 +1217,11 @@ export const useLiveStatsStore = defineStore('liveStats', () => {
   function emitSubscribe(channel: LiveStreamChannel): void {
     clearRefusal(channel)
     if (channel === 'api_gateway_sparklines' && tokenExperience) {
-      socket.emit('subscribe', channel, { include_token_experience: true })
+      const minutes = chartWindowMinutes[channel]
+      socket.emit('subscribe', channel, {
+        include_token_experience: true,
+        ...(minutes === null ? {} : { window_minutes: minutes }),
+      })
     } else if (isLiveChartChannel(channel) && chartWindowMinutes[channel] !== null) {
       socket.emit('subscribe', channel, { window_minutes: chartWindowMinutes[channel] })
     } else {

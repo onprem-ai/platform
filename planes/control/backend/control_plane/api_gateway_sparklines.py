@@ -46,11 +46,15 @@ _BUCKET_FIELD = "bucket"
 
 #: The gateway counts in 2-second buckets; every step is a whole multiple of it.
 API_GATEWAY_BUCKET_SECONDS = 2
-TOKEN_EXPERIENCE_WINDOW = LiveChartWindow(
-    window_minutes=5, step_seconds=API_GATEWAY_BUCKET_SECONDS, include_token_experience=True
+TOKEN_EXPERIENCE_WINDOWS = LiveChartWindowChoices(
+    windows=tuple(
+        LiveChartWindow(window_minutes=minutes, step_seconds=API_GATEWAY_BUCKET_SECONDS,
+                        include_token_experience=True)
+        for minutes in (15, 10, 5)
+    )
 )
 API_GATEWAY_CHART_WINDOWS = LiveChartWindowChoices(
-    token_experience=TOKEN_EXPERIENCE_WINDOW,
+    token_experience=TOKEN_EXPERIENCE_WINDOWS,
     windows=(
         LiveChartWindow(window_minutes=3, step_seconds=2),
         LiveChartWindow(window_minutes=5, step_seconds=2),
@@ -151,7 +155,7 @@ class ApiGatewaySparklineReader:
         """
         generated_at = now or datetime.now(UTC)
         window_start, window_end = window_extent(generated_at, window)
-        experience = ExperienceWindow() if window.include_token_experience else None
+        experience = ExperienceWindow(window.window_minutes) if window.include_token_experience else None
         try:
             # scan_iter is an async generator in redis-py, not a coroutine that
             # resolves to a list; it is iterated, not awaited.
@@ -276,11 +280,12 @@ def _snapshot_of(
             ]
         )
 
+    choices = TOKEN_EXPERIENCE_WINDOWS if window.include_token_experience else API_GATEWAY_CHART_WINDOWS
     return ApiGatewaySparklinesSnapshot(
         generated_at=generated_at,
         window_minutes=window.window_minutes,
-        window_minutes_choices=API_GATEWAY_CHART_WINDOWS.window_minutes_choices,
-        default_window_minutes=API_GATEWAY_CHART_WINDOWS.default_window_minutes,
+        window_minutes_choices=choices.window_minutes_choices,
+        default_window_minutes=choices.default_window_minutes,
         window_start_timestamp=window_start,
         window_end_timestamp=window_end,
         bucket_seconds=step,

@@ -1,184 +1,172 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useElementSize } from '@vueuse/core'
-import { ChevronLeft, ChevronRight, Minus, Plus, RotateCcw } from 'lucide-vue-next'
-import { clock, pack, type LaneItem, type TokenExperience } from './measurements'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { useDevicePixelRatio, useElementSize, useEventListener } from '@vueuse/core'
+import { X } from 'lucide-vue-next'
+import { DialogClose } from 'reka-ui'
+import InfoHint from '@/components/InfoHint.vue'
+import { useTheme } from '@/composables/useTheme'
+import { clock, focusedSeries, inFocus, pack, type DeploymentFocus, type LaneItem, type TokenExperience } from './measurements'
+import { drawTimeline, requestAt, timelineAxis, timelineColors } from './request-timeline'
 import RequestDetails from './RequestDetails.vue'
 
-const props = defineProps<{ data: TokenExperience }>()
+const props = defineProps<{ data: TokenExperience; focus?: DeploymentFocus | null }>()
+const summary = computed(() => focusedSeries(props.data, props.focus))
 const host = ref<HTMLElement>()
-const { width, height: viewport } = useElementSize(host)
+const canvas = ref<HTMLCanvasElement>()
+const outline = ref<HTMLElement>()
+const { width } = useElementSize(host)
+const { pixelRatio } = useDevicePixelRatio()
+const { isDark } = useTheme()
+const colors = computed(() => timelineColors(isDark.value))
 const now = computed(() => Date.parse(props.data.as_of))
-const span = ref(300000)
-const offset = ref(0)
-const to = computed(() => now.value - offset.value)
-const from = computed(() => to.value - span.value)
-const layout = computed(() => pack(props.data.requests, from.value, to.value, now.value))
-const left = 36
-const rowHeight = 16
-const height = computed(() => Math.max(96, layout.value.lanes * rowHeight + 4))
-const plot = computed(() => Math.max(1, width.value - left - 12))
-const x = (at: number) => left + plot.value * Math.min(1, Math.max(0, (at - from.value) / span.value))
-const ticks = computed(() => {
-  const count = Math.max(2, Math.min(10, Math.floor(plot.value / 88)))
-  return Array.from({ length: count + 1 }, (_, i) => from.value + i / count * span.value)
+const from = computed(() => now.value - props.data.summary_seconds * 1000)
+const layout = computed<ReturnType<typeof pack>>(previous =>
+  pack(props.data.requests, from.value, now.value, previous?.laneById),
+)
+const axis = computed(() => timelineAxis(width.value, from.value, now.value, layout.value.lanes))
+const active = shallowRef<LaneItem | null>(null)
+const selectedBar = computed(() => active.value ? axis.value.bar(active.value.lane) : null)
+let pointerSelection = false
+watch(layout, next => {
+  const id = active.value?.row.request_id
+  if (id) active.value = next.items.find(item => item.row.request_id === id) ?? null
 })
-const selected = ref<string | null>(null)
-const active = computed(() => layout.value.items.find(item => item.row.request_id === selected.value))
-
-function pan(delta: number) {
-  offset.value = Math.max(0, Math.min(300000 - span.value, offset.value + delta))
-}
-function zoom(factor: number, anchor = 1) {
-  const before = span.value
-  span.value = Math.max(5000, Math.min(300000, before * factor))
-  pan((before - span.value) * (1 - anchor))
-}
-function wheel(event: WheelEvent) {
-  if (!event.ctrlKey && !event.metaKey) return
-  event.preventDefault()
-  const mouse = event.clientX - host.value!.getBoundingClientRect().left
-  zoom(event.deltaY > 0 ? 1.25 : 0.8, Math.max(0, Math.min(1, (mouse - left) / plot.value)))
-}
-function leave(event: PointerEvent) {
-  if (event.pointerType === 'mouse') selected.value = null
-}
-function move(direction: number) {
-  const all = layout.value.items
-  const index = active.value ? all.indexOf(active.value) : all.length
-  const next = all[Math.max(0, Math.min(all.length - 1, index + direction))]
-  selected.value = next?.row.request_id ?? null
-  if (next && host.value) {
-    const y = (next.lane + 0.5) * rowHeight + 2
-    if (y - rowHeight / 2 < scrollTop.value || y + rowHeight / 2 > scrollTop.value + viewport.value) {
-      host.value.scrollTop = y - viewport.value / 2
-    }
-  }
-}
-
+// Moving between full-contrast requests only moves the HTML outline and tooltip.
+const highlight = computed(() => active.value && !inFocus(active.value.row, props.focus) ? active.value : null)
 const phases = [
   { tone: 'waiting', label: 'First token wait' },
   { tone: 'generating', label: 'Generating' },
   { tone: 'unmeasured', label: 'Timing unavailable' },
   { tone: 'unanswered', label: 'No answer' },
-]
-function segments({ row, start, end, first }: LaneItem) {
-  const bars: { x: number; width: number; tone: string; opacity: number }[] = []
-  function add(a: number, b: number, tone: string, opacity = 1) {
-    if (a > to.value || b < from.value || b < a) return
-    bars.push({ x: x(a), width: Math.max(1.5, x(b) - x(a)), tone, opacity })
-  }
-  if (first === null) {
-    const unknown = row.outcome === 'served' && row.output_tokens !== 0
-    const tone = row.outcome === 'running' ? 'waiting' : unknown ? 'unmeasured' : 'unanswered'
-    add(start, end, tone)
-    return bars
-  }
-  if (first > start) add(start, first, 'waiting')
-  let cursor = first
-  for (const [observed, count] of row.progress) {
-    if (observed <= cursor) continue
-    const until = Math.min(end, observed)
-    const rate = count * 1000 / Math.max(200, until - cursor)
-    add(cursor, until, 'generating', 0.32 + 0.68 * Math.min(1, rate / 40))
-    cursor = until
-    if (cursor >= end) break
-  }
-  if (cursor < end || first === end) add(cursor, end, 'generating', .55)
-  return bars
+] as const
+
+// Very tall timelines use the page viewport plus a margin. A 5,000-lane
+// window must not allocate a 15,000 px bitmap at full device resolution.
+const margin = 256
+let top = 0
+let bottom = 0
+let frame: number | null = null
+function paint() {
+  frame = null
+  const el = canvas.value
+  if (!el || !host.value || !width.value) return
+  const ctx = el.getContext('2d')
+  if (!ctx) return
+  const offset = -host.value.getBoundingClientRect().top
+  top = Math.max(0, Math.floor(offset) - margin)
+  bottom = Math.min(axis.value.height, Math.ceil(offset + window.innerHeight) + margin)
+  if (bottom <= top) return
+  const ratio = pixelRatio.value
+  const w = Math.round(width.value * ratio)
+  const h = Math.round((bottom - top) * ratio)
+  if (el.width !== w) el.width = w
+  if (el.height !== h) el.height = h
+  el.style.top = top + 'px'
+  el.style.height = bottom - top + 'px'
+  ctx.setTransform(ratio, 0, 0, ratio, 0, -top * ratio)
+  drawTimeline(ctx, layout.value.byLane, axis.value, colors.value, {
+    top, bottom, focus: props.focus, highlight: highlight.value,
+  })
 }
-// Draw only visible lanes and a small margin. Keep the whole layout for
-// keyboard navigation, even when thousands of requests overlap.
-const scrollTop = ref(0)
-function trackScroll() {
-  scrollTop.value = host.value?.scrollTop ?? 0
+function queuePaint() {
+  if (frame === null) frame = requestAnimationFrame(paint)
 }
-const firstLane = computed(() => Math.max(0, Math.floor(scrollTop.value / rowHeight) - 3))
-const afterLane = computed(() => Math.min(layout.value.lanes,
-  Math.ceil((scrollTop.value + viewport.value) / rowHeight) + 3))
-const visibleLanes = computed(() => Array.from(
-  { length: Math.max(0, afterLane.value - firstLane.value) }, (_, i) => firstLane.value + i + 1,
-))
-const bars = computed(() => layout.value.items
-  .filter(item => item.lane >= firstLane.value && item.lane < afterLane.value)
-  .map(item => ({ ...item, parts: segments(item) })))
+useEventListener('scroll', () => {
+  if (pointerSelection) active.value = null
+  if (!host.value || (top === 0 && bottom === axis.value.height)) return
+  const offset = -host.value.getBoundingClientRect().top
+  if (offset > axis.value.height || offset + window.innerHeight < 0) return
+  if ((top > 0 && offset < top + margin / 2) ||
+      (bottom < axis.value.height && offset + window.innerHeight > bottom - margin / 2)) queuePaint()
+}, { passive: true })
+useEventListener('resize', queuePaint)
+watch([layout, axis, pixelRatio, colors, () => props.focus, highlight], queuePaint, { flush: 'post' })
+onBeforeUnmount(() => {
+  if (frame !== null) cancelAnimationFrame(frame)
+})
+
+function point(event: MouseEvent) {
+  const el = host.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  pointerSelection = true
+  active.value = requestAt(layout.value.byLane, axis.value, event.clientX - rect.left, event.clientY - rect.top)
+}
+async function move(direction: number) {
+  pointerSelection = false
+  const all = layout.value.items
+  const index = active.value ? all.indexOf(active.value) : all.length
+  const next = all[Math.max(0, Math.min(all.length - 1, index + direction))]
+  active.value = next ?? null
+  await nextTick()
+  const rect = outline.value?.getBoundingClientRect()
+  if (rect && (rect.top < 0 || rect.bottom > window.innerHeight)) {
+    outline.value?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  }
+}
 </script>
 
 <template>
   <section class="rounded-lg border bg-card shadow-card">
-    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-4">
-      <h2 class="font-semibold">Concurrent requests</h2>
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-4 pb-3">
+      <div class="flex items-center gap-1">
+        <h2 class="font-semibold">Request Concurrency</h2>
+        <InfoHint title="Request legend" text="Colors and contrast in the request timeline."
+          label="Show Request Concurrency legend" class="size-7 items-center justify-center rounded">
+          <DialogClose aria-label="Close legend"
+            class="absolute right-4 top-5 inline-flex size-8 items-center justify-center rounded text-muted-foreground hover:text-foreground">
+            <X class="size-4" />
+          </DialogClose>
+          <ul class="grid gap-3 sm:grid-cols-2">
+            <li v-for="phase in phases" :key="phase.tone" class="flex items-center gap-2">
+              <i aria-hidden="true" :style="{ backgroundColor: colors[phase.tone] }" class="h-3 w-5 rounded-sm" />
+              {{ phase.label }}
+            </li>
+          </ul>
+          <p class="mt-4 flex items-center gap-3 border-t pt-4">
+            <span aria-hidden="true" class="flex shrink-0 overflow-hidden rounded-sm">
+              <i v-for="opacity in [0.32, 0.55, 0.78, 1]" :key="opacity"
+                class="size-3" :style="{ backgroundColor: colors.generating, opacity }" />
+            </span>
+            Stronger contrast shows more output events
+          </p>
+        </InfoHint>
+      </div>
       <div class="flex flex-wrap gap-x-3 text-xs tabular-nums">
-        <span>{{ data.requests.length }} requests · 5 min</span>
+        <span><template v-if="focus">{{ summary?.request_count ?? 0 }} of </template>{{ data.requests.length }} requests · {{ data.summary_seconds / 60 }} min</span>
         <span>{{ layout.lanes }} lanes in view</span>
-        <span>{{ data.running_requests }} running</span>
-        <span>{{ data.failed_requests }} failed</span>
-        <span>{{ data.aborted_requests }} aborted</span>
+        <span>{{ summary?.running_requests ?? 0 }} running</span>
+        <span>{{ summary?.failed_requests ?? 0 }} failed</span>
+        <span>{{ summary?.aborted_requests ?? 0 }} aborted</span>
       </div>
-      <div class="control-group ml-auto text-xs" aria-label="Timeline zoom and position" role="group">
-        <button class="control-group-item" aria-label="Earlier" title="Earlier" :disabled="offset + span >= 300000" @click="pan(span / 2)"><ChevronLeft /></button>
-        <button class="control-group-item" aria-label="Zoom out" title="Zoom out" :disabled="span >= 300000" @click="zoom(2)"><Minus /></button>
-        <button class="control-group-item reset gap-1 font-mono" title="Show all five minutes" aria-label="Reset timeline" @click="zoom(60)">
-          <RotateCcw />{{ span % 60000 === 0 ? span / 60000 + 'm' : Math.round(span / 1000) + 's' }}
-        </button>
-        <button class="control-group-item" aria-label="Zoom in" title="Zoom in" :disabled="span <= 5000" @click="zoom(.5)"><Plus /></button>
-        <button class="control-group-item" aria-label="Later" title="Later" :disabled="offset <= 0" @click="pan(-span / 2)"><ChevronRight /></button>
-      </div>
-    </div>
-    <div class="flex flex-wrap gap-x-4 gap-y-1 px-4 py-3 text-xs text-foreground/80">
-      <span v-for="phase in phases" :key="phase.tone" class="flex items-center gap-1.5">
-        <i :class="phase.tone" class="h-2.5 w-3 rounded-sm bg-current" />{{ phase.label }}
-      </span>
-      <span>Stronger contrast shows more output events</span>
-      <span class="ml-auto">UTC</span>
     </div>
     <div class="relative mx-4 mb-3">
-      <svg width="100%" height="22" class="font-mono text-[10px] opacity-80" aria-hidden="true">
-        <text v-for="(tick, index) in ticks" :key="index" :x="x(tick)" y="13" fill="currentColor"
-          :text-anchor="index === 0 ? 'start' : index === ticks.length - 1 ? 'end' : 'middle'">{{ clock(tick) }}</text>
-      </svg>
+      <div class="relative h-[22px] font-mono text-[10px] opacity-80" aria-hidden="true">
+        <span class="absolute left-0 w-[25px] text-right">UTC</span>
+        <span v-for="(tick, i) in axis.ticks" :key="i" class="absolute"
+          :class="i === 0 ? '' : i === axis.ticks.length - 1 ? '-translate-x-full' : '-translate-x-1/2'"
+          :style="{ left: axis.x(tick) + 'px' }">
+          {{ clock(tick) }}
+        </span>
+      </div>
       <div ref="host" tabindex="0" role="group" aria-label="Requests by time. Use left and right arrows to inspect."
-        class="max-h-96 overflow-y-auto rounded focus-visible:outline-2"
-        @keydown.left.prevent="move(-1)" @keydown.right.prevent="move(1)" @keydown.esc="selected = null"
-        @scroll.passive="trackScroll" @wheel="wheel" @pointerleave="selected = null" @blur="selected = null">
-        <svg width="100%" :height="height" class="block font-mono text-[10px]" aria-hidden="true">
-          <rect :x="left" :width="plot" :height="height" fill="var(--muted)" rx="3" />
-          <line v-for="(tick, i) in ticks" :key="i" :x1="x(tick)" :x2="x(tick)" :y2="height" stroke="currentColor" opacity=".12" />
-          <g v-for="n in visibleLanes" :key="n">
-            <text x="25" :y="n * rowHeight - 3" text-anchor="end" fill="currentColor" opacity=".7">{{ n }}</text>
-            <line :x1="left" :x2="left + plot" :y1="n * rowHeight + 2" :y2="n * rowHeight + 2" stroke="var(--card)" />
-          </g>
-          <g v-for="bar in bars" :key="bar.row.request_id" :transform="`translate(0,${bar.lane * rowHeight + 4})`"
-            @pointerenter="selected = bar.row.request_id" @click="selected = bar.row.request_id"
-            @pointerleave="leave">
-            <rect v-for="(part, i) in bar.parts" :key="i" :class="part.tone" fill="currentColor"
-              :opacity="part.opacity" :x="part.x" :width="part.width" height="12" />
-            <rect :x="x(bar.start)" :width="Math.max(2, x(bar.end) - x(bar.start))" height="12"
-              fill="transparent" :stroke="selected === bar.row.request_id ? 'currentColor' : 'none'" />
-            <path v-if="bar.end <= to && ['failed','aborted'].includes(bar.row.outcome)" class="unanswered"
-              stroke="currentColor" stroke-width="2" :d="`M${x(bar.end)} 0v12`" />
-          </g>
-          <text v-if="!layout.items.length" x="50%" y="54" text-anchor="middle" class="fill-current font-sans text-xs">No requests in this interval</text>
-        </svg>
+        class="relative overflow-clip rounded focus-visible:outline-2" :style="{ height: axis.height + 'px' }"
+        @keydown.left.prevent="move(-1)" @keydown.right.prevent="move(1)" @keydown.esc="active = null"
+        @pointermove="point" @click="point" @pointerleave="active = null" @blur="active = null">
+        <div aria-hidden="true">
+          <canvas ref="canvas" class="absolute left-0 w-full font-mono" />
+          <div v-if="active && selectedBar" ref="outline" class="pointer-events-none absolute outline outline-1" :style="{
+            left: axis.x(active.start) + 'px', top: selectedBar.top + 'px',
+            width: Math.max(2, axis.x(active.end) - axis.x(active.start)) + 'px', height: selectedBar.height + 'px',
+          }" />
+          <div v-if="!layout.items.length" class="absolute inset-0 grid place-items-center text-xs">No requests in this interval</div>
+        </div>
       </div>
       <div aria-live="polite">
-        <RequestDetails v-if="active" :row="active.row" :now="now" class="bottom-3"
-          :class="(active.start + active.end) / 2 < (from + to) / 2 ? 'right-0' : 'left-0'" />
+        <RequestDetails v-if="active && selectedBar" :row="active.row" :now="now"
+          :style="{ bottom: Math.max(12, axis.height - selectedBar.top - 100) + 'px' }"
+          :class="(active.start + active.end) / 2 < (from + now) / 2 ? 'right-0' : 'left-0'" />
       </div>
     </div>
   </section>
 </template>
-
-<style scoped>
-.control-group-item { display: inline-flex; align-items: center; justify-content: center; min-width: 2rem; }
-.control-group-item.reset { min-width: 4.5rem; }
-.control-group-item:disabled { opacity: .45; cursor: default; }
-.control-group-item svg { width: 14px; height: 14px; }
-.waiting { color: #dda215; }
-.generating { color: #7947d5; }
-.unanswered { color: #de3978; }
-.unmeasured { color: #728ba3; }
-:global(.dark .experience .waiting) { color: #ffd23f; }
-:global(.dark .experience .unanswered) { color: #ff5fa2; }
-:global(.dark .experience .unmeasured) { color: #8fa6bd; }
-</style>

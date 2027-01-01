@@ -57,11 +57,18 @@ function mountSidebar(): VueWrapper {
 }
 
 describe('AppSidebar', () => {
+  it('lists Deployments below Models and Servers last in Platform', () => {
+    const platform = mountSidebar().get('[data-sidebar="group"]')
+    const items = platform.findAll('[data-sidebar="menu-button"]').map(item => item.text())
+    expect(items).toEqual(['Models', 'Deployments', 'API Access', 'Playground', 'Servers'])
+  })
+
   it('lists User as the last item of Administration, and keeps nothing at the bottom', () => {
     const sidebar = mountSidebar()
     const groups = sidebar.findAll('[data-sidebar="group"]')
     const administration = groups.find((group) => group.text().startsWith('Administration'))!
     const items = administration.findAll('[data-sidebar="menu-button"]').map((item) => item.text())
+    expect(items[0]).toBe('MCP')
     expect(items.at(-1)).toBe('User')
     expect(sidebar.find('[data-sidebar="footer"]').exists()).toBe(false)
     expect(sidebar.text()).not.toContain('Dark mode')

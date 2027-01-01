@@ -414,15 +414,18 @@ describe('the live chart channels', () => {
     expect(emitted).toHaveLength(2)
   })
 
-  it('keeps request detail opt-in and restores the APIs window afterwards', async () => {
+  it('keeps request detail opt-in when switching time windows', async () => {
     const store = await freshStore()
     const channel = 'api_gateway_sparklines'
-    store.setChartWindowMinutes(channel, 10)
     store.setTokenExperience(true)
     store.subscribe(channel)
     expect(emitted).toEqual([{ event: 'subscribe', channel, parameters: { include_token_experience: true } }])
+    store.setChartWindowMinutes(channel, 10)
+    expect(emitted[1]).toEqual({
+      event: 'subscribe', channel, parameters: { include_token_experience: true, window_minutes: 10 },
+    })
     store.setTokenExperience(false)
-    expect(emitted[1]).toEqual({ event: 'subscribe', channel, parameters: { window_minutes: 10 } })
+    expect(emitted[2]).toEqual({ event: 'subscribe', channel, parameters: { window_minutes: 10 } })
   })
 
   it('keeps each page\'s window apart', async () => {

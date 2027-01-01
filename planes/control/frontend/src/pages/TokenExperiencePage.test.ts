@@ -1,0 +1,81 @@
+import { mount } from '@vue/test-utils'
+import { nextTick, reactive } from 'vue'
+import { describe, expect, it, vi } from 'vitest'
+import { pack, position, scales, type RequestTiming, type TokenExperience } from '@/components/token-experience/measurements'
+import TokenExperiencePage from './TokenExperiencePage.vue'
+
+const store = reactive({
+  connected: true,
+  error: null,
+  subscriptionRefusals: {},
+  apiGatewaySparklines: null as { generated_at: string; token_experience: TokenExperience | null } | null,
+  setTokenExperience: vi.fn(),
+})
+vi.mock('@/stores/liveStats', () => ({ useLiveStream: () => store }))
+
+const date = (seconds: number) => new Date(seconds * 1000).toISOString()
+const row: RequestTiming = {
+  request_id: 'a', started_at: date(390), ended_at: date(395), routing_model_id: '___probe___',
+  time_to_first_token_seconds: 1, decode_tokens_per_second: 20, output_tokens: 80,
+  http_status: 200, outcome: 'served', failure: null, progress: [[395000, 60]],
+}
+const data: TokenExperience = {
+  as_of: date(400), summary_seconds: 60, measured_requests: 1, truncated: false,
+  running_requests: 0, failed_requests: 1, aborted_requests: 0,
+  decode_tokens_per_second: { p10: 20, p50: 20, p90: 20 },
+  time_to_first_token_seconds: { p10: 1, p50: 1, p90: 1 },
+  requests: [row, { ...row, request_id: 'b', outcome: 'failed', failure: 'stream_cut', decode_tokens_per_second: null }],
+  medians: [],
+}
+
+describe('Token experience', () => {
+  it('aligns faster speed with shorter first token wait', () => {
+    expect(position(scales.decode_tokens_per_second, 200)).toBe(1)
+    expect(position(scales.time_to_first_token_seconds, 0.1)).toBe(1)
+    expect(position(scales.time_to_first_token_seconds, 60)).toBe(0)
+  })
+
+  it('packs overlapping calls in separate lanes until the first free instant', () => {
+    const layout = pack([row, { ...row, ended_at: null, outcome: 'running' },
+      { ...row, started_at: date(395), ended_at: date(396) }], 392000, 400000, 400000)
+    expect(layout.lanes).toBe(2)
+    expect(layout.items.map(item => item.lane)).toEqual([0, 1, 0])
+    expect(layout.items[0].first).toBe(391000)
+    expect(layout.items[1].end).toBe(400000)
+  })
+
+  it('distinguishes missing data, keeps errors in the timeline and resumes at the latest sample', async () => {
+    const page = mount(TokenExperiencePage)
+    try {
+      expect(store.setTokenExperience).toHaveBeenCalledWith(true)
+      expect(page.find('[role="status"]').exists()).toBe(true)
+      store.apiGatewaySparklines = { generated_at: data.as_of, token_experience: null }
+      await nextTick()
+      expect(page.get('[role="alert"]').text()).toContain('No recent')
+      store.apiGatewaySparklines = { generated_at: data.as_of, token_experience: data }
+      await nextTick()
+      expect(page.findAll('svg[viewBox="0 0 210 110"]')).toHaveLength(2)
+      expect(page.findAll('circle.fast, circle.mid, circle.high')).toHaveLength(2)
+      expect(page.text()).toContain('1 failed')
+      await page.get('[aria-label^="Requests by time"]').trigger('keydown.left')
+      expect(page.get('[role="tooltip"]').text()).toContain('stream_cut')
+      expect(page.get('[role="tooltip"]').text()).toContain('HTTP 200')
+      await page.get('[aria-label="Zoom in"]').trigger('click')
+      expect(page.get('[aria-label="Reset timeline"]').text()).toBe('150s')
+      const pause = page.get('header button.control')
+      await pause.trigger('click')
+      store.apiGatewaySparklines = { generated_at: date(800), token_experience: {
+        ...data, requests: [], as_of: date(800), measured_requests: 0, failed_requests: 0,
+        decode_tokens_per_second: null, time_to_first_token_seconds: null,
+      } }
+      await nextTick()
+      expect(page.text()).toContain('1 failed')
+      await pause.trigger('click')
+      expect(page.text()).toContain('No requests in this interval')
+      expect(page.text()).toContain('No measured calls in five minutes')
+    } finally {
+      page.unmount()
+    }
+    expect(store.setTokenExperience).toHaveBeenLastCalledWith(false)
+  })
+})

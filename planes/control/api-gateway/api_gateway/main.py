@@ -1896,15 +1896,6 @@ async def route_by_model_path_prefix(
             api_gateway_key_name=api_gateway_key_name,
         )
         return _refusal(path, 413, str(error), RejectionReason.REQUEST_TOO_LARGE)
-    accounting = RequestAccounting(
-        metrics=gateway_metrics,
-        operation=operation,
-        api="generic",
-        request_bytes=len(body),
-        started_at=started_at,
-        api_gateway_key_name=api_gateway_key_name,
-    )
-    accounting.record_routing_model(model_label)
     # The prefix is stripped and the remainder is the engine's path: "/{prefix}" alone
     # forwards "/", and "/{prefix}/v1/audio" forwards "/v1/audio". A remainder the
     # endpoint picker reads (an OpenAI completions path) is routed by it like the same
@@ -1912,6 +1903,16 @@ async def route_by_model_path_prefix(
     engine_path = (declared[1].engine_path if declared is not None else f"/{passthrough_path}") + (
         f"?{request.url.query}" if request.url.query else ""
     )
+    accounting = RequestAccounting(
+        metrics=gateway_metrics,
+        operation=operation,
+        engine_operation=operation_label(engine_path),
+        api="generic",
+        request_bytes=len(body),
+        started_at=started_at,
+        api_gateway_key_name=api_gateway_key_name,
+    )
+    accounting.record_routing_model(model_label)
     matched_prefix = declared[1].path_prefix if declared is not None else None
 
     def upstream_of(route: GatewayRoute) -> GatewayUpstream | None:

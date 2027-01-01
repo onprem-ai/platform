@@ -328,6 +328,10 @@ class TestSparklinePublisher:
         # Trimmed by the newest bucket's time minus the window, in the same command.
         assert first[2]["minid"] == str(int((T0 + 2) * 1000) - 900_000)
         assert expire[1] == (key, 30)
+        # The latest bucket alone carries the current observation. Earlier
+        # buckets can be retries and cannot reconstruct the calls in flight.
+        assert "generations" not in first[1][1]
+        assert json.loads(second[1][1]["generations"])["requests"] == []
         document = json.loads(first[1][1]["bucket"])
         assert document == {
             "bucket_seconds": 2,

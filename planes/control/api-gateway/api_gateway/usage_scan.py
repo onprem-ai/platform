@@ -122,6 +122,7 @@ class ResponseUsageScan:
         self._output_tokens = 0
         self._cached_input_tokens: int | None = None
         self._seen_any = False
+        self.response_error = False
 
     @staticmethod
     def for_content_type(content_type: str | None) -> ResponseUsageScan | None:
@@ -167,23 +168,55 @@ class ResponseUsageScan:
             )
 
 
+def _has_output(payload: dict[str, Any]) -> bool:
+    """A real text, reasoning or tool event, never a role, ping or usage report."""
+    if payload.get("type") in ("content_block_start", "content_block_delta"):
+        block = payload.get("content_block") or payload.get("delta")
+        return isinstance(block, dict) and (
+            block.get("type") == "tool_use"
+            or any(block.get(k) for k in ("text", "thinking", "partial_json"))
+        )
+    choices = payload.get("choices")
+    if not isinstance(choices, list):
+        return False
+    for choice in choices:
+        if not isinstance(choice, dict):
+            continue
+        delta = choice.get("delta")
+        if choice.get("text") or (isinstance(delta, dict) and any(
+            delta.get(k) for k in ("content", "reasoning", "reasoning_content", "refusal",
+                                    "tool_calls", "function_call")
+        )):
+            return True
+    return False
+
+
 class StreamingResponseUsageScan(ResponseUsageScan):
     """Usage out of an SSE stream, event by event, in either API family's events."""
 
     def __init__(self) -> None:
         super().__init__()
         self._parser = SseParser()
+        self.output_events = 0
+        self.completed = False
 
     def feed(self, chunk: bytes) -> None:
         for event in self._parser.feed(chunk):
+            if event.event == "error":
+                self.response_error = True
             self._absorb_payload(event.data)
 
     def finish(self) -> ReportedUsage | None:
         for event in self._parser.finish():
+            if event.event == "error":
+                self.response_error = True
             self._absorb_payload(event.data)
         return super().finish()
 
     def _absorb_payload(self, data: str) -> None:
+        if data.strip() == "[DONE]":
+            self.completed = True
+            return
         try:
             payload = parse_outside_json(data)
         except InvalidJson:
@@ -192,6 +225,19 @@ class StreamingResponseUsageScan(ResponseUsageScan):
             return
         if isinstance(payload, dict):
             self._absorb(usage_from_payload(payload))
+            if payload.get("error") is not None or payload.get("type") == "error":
+                self.response_error = True
+            if _has_output(payload):
+                self.output_events += 1
+            choices = payload.get("choices")
+            if payload.get("type") == "message_stop":
+                self.completed = True
+            if isinstance(choices, list):
+                for choice in choices:
+                    if isinstance(choice, dict) and choice.get("finish_reason"):
+                        self.completed = True
+                        if choice["finish_reason"] == "error":
+                            self.response_error = True
 
 
 class JsonBufferingUsageScan(ResponseUsageScan):
@@ -220,5 +266,6 @@ class JsonBufferingUsageScan(ResponseUsageScan):
         self._buffer.clear()
         if not isinstance(payload, dict):
             return None
+        self.response_error = payload.get("error") is not None or payload.get("type") == "error"
         self._absorb(usage_from_payload(payload))
         return super().finish()

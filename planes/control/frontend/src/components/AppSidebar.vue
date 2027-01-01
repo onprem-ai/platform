@@ -133,7 +133,7 @@ import type { Component } from 'vue'
 import { computed, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
-  Activity, BarChart3, Bell, BookOpen, Bot, Box, Bug, FlaskConical, Info,
+  Activity, BarChart3, Bell, BookOpen, Bot, Box, Bug, FlaskConical, Gauge, Info,
   KeyRound, LockKeyhole, LogOut, Map as MapIcon, Network, RefreshCw, Rocket, ScrollText, Server, Settings, User, UserCog,
 } from 'lucide-vue-next'
 import {
@@ -198,6 +198,7 @@ const groups: { label: string; items: NavigationItem[] }[] = [
     items: [
       { title: 'Status', routeName: RouteNames.Status, icon: Activity },
       { title: 'Locations', routeName: RouteNames.Locations, icon: MapIcon, featureFlag: 'locations' },
+      { title: 'Token experience', routeName: RouteNames.TokenExperience, icon: Gauge },
       { title: 'Usage', routeName: RouteNames.Usage, icon: BarChart3 },
       { title: 'Alerts', routeName: RouteNames.Alerts, icon: Bell },
       { title: 'Audit log', routeName: RouteNames.AuditLog, icon: ScrollText },

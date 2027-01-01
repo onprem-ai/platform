@@ -42,6 +42,7 @@ from prometheus_client.registry import Collector
 from api_gateway.error_reports import FailureStreak
 from api_gateway.outbound_http import AsyncHttpClient, internal_service_http_client
 from api_gateway.sparklines import SparklineRecorder
+from api_gateway.usage_scan import ResponseUsageScan, StreamingResponseUsageScan
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -544,6 +545,7 @@ class RequestAccounting:
         request_bytes: int,
         started_at: float,
         api_gateway_key_name: str = "",
+        engine_operation: str | None = None,
     ) -> None:
         self._metrics = metrics
         self.operation = operation
@@ -563,6 +565,11 @@ class RequestAccounting:
         self._outcome = "served"
         self._refused_in_stream = False
         self._engine_status_code: int | None = None
+        self._generation = (
+            metrics.sparklines.generations.start(started_at)
+            if (engine_operation or operation) in ("chat_completions", "completions", "messages")
+            else None
+        )
         metrics.in_flight_requests.labels(operation).inc()
 
     def record_routing_model(self, routing_model_id: str) -> None:
@@ -574,6 +581,8 @@ class RequestAccounting:
         client input and never a label.
         """
         self._routing_model_id = routing_model_id
+        if self._generation is not None:
+            self._generation.routing_model_id = routing_model_id or None
 
     def record_replica(
         self,
@@ -592,6 +601,8 @@ class RequestAccounting:
         self._inference_service_id = inference_service_id
         self._inference_service_replica_id = inference_service_replica_id
         self._routing_model_id = routing_model_id
+        if self._generation is not None:
+            self._generation.routing_model_id = routing_model_id or None
         self._replica_selection = replica_selection.value
         self._record_request_bytes()
 
@@ -617,6 +628,8 @@ class RequestAccounting:
         ``record_replica`` are the only writers of ``_routing_model_id``). A name nobody
         deployed keeps the empty label, because it is client input and never a label.
         """
+        if self._generation is not None:
+            self._generation.failure = reason.metrics_label
         self._metrics.rejection(
             reason=reason,
             operation=self.operation,
@@ -633,6 +646,8 @@ class RequestAccounting:
         """No replica answered, and the stream was already committed: counted as a refusal
         now, and not as an answered request when the stream ends."""
         self._refused_in_stream = True
+        if self._generation is not None:
+            self._generation.failure = reason.metrics_label
         self._metrics.rejection(
             reason=reason,
             operation=self.operation,
@@ -649,6 +664,10 @@ class RequestAccounting:
         """A replica's answer ended before it was complete. ``error`` is what ended it;
         None for an engine that fell silent or said itself that it failed."""
         self._outcome = "failed"
+        if self._generation is not None and not self._generation.failure:
+            self._generation.failure = (
+                "response_limit" if isinstance(error, ResponseLimitExceeded) else "stream_cut"
+            )
         if isinstance(error, ResponseLimitExceeded):
             self._metrics.response_limit_trips_total.labels(
                 self._routing_model_id, self._api_gateway_key_name
@@ -662,6 +681,10 @@ class RequestAccounting:
     async def _observed(self, response_body, status_code: int, usage_scan=None):  # type: ignore[no-untyped-def]
         first_chunk = True
         delivered = 0
+        sample = self._generation
+        if sample is not None:
+            sample.http_status = status_code
+        stream = usage_scan if isinstance(usage_scan, StreamingResponseUsageScan) else None
         try:
             async for chunk in response_body:
                 if first_chunk:
@@ -672,6 +695,10 @@ class RequestAccounting:
                 delivered += len(chunk)
                 if usage_scan is not None:
                     usage_scan.feed(chunk)
+                if sample is not None and stream is not None and stream.output_events:
+                    if sample.first_token_ms is None:
+                        sample.first_token_ms = round((time.perf_counter() - self._started_at) * 1000)
+                    sample.output_events = stream.output_events
                 yield chunk
         except (GeneratorExit, asyncio.CancelledError):
             # The client stopped reading, or this response's task is being torn down.
@@ -688,6 +715,11 @@ class RequestAccounting:
         finally:
             if usage_scan is not None:
                 self._record_reported_usage(usage_scan.finish())
+            if sample is not None and not sample.failure and status_code < 400:
+                if isinstance(usage_scan, ResponseUsageScan) and usage_scan.response_error:
+                    sample.failure = "stream_error" if stream is not None else "response_error"
+                elif stream is not None and not stream.completed and self._outcome == "served":
+                    sample.failure = "stream_cut"
             self._metrics.response_bytes_total.labels(
                 self.operation, self._routing_model_id, self._api_gateway_key_name
             ).inc(delivered)
@@ -725,6 +757,8 @@ class RequestAccounting:
         """The engine's own token counts for this response, as it reported them."""
         if usage is None:
             return
+        if self._generation is not None:
+            self._generation.output_tokens = usage.output_tokens
         self._metrics.tokens_total.labels(
             self.operation,
             self._api,
@@ -765,6 +799,18 @@ class RequestAccounting:
         if self._closed:
             return
         self._closed = True
+        sample = self._generation
+        if sample is not None:
+            sample.duration_ms = round((time.perf_counter() - self._started_at) * 1000)
+            if self._engine_status_code:
+                sample.failure = f"engine_http_{self._engine_status_code}"
+            if self._outcome in ("aborted", "client_disconnected"):
+                sample.outcome = "aborted"
+            elif sample.failure or self._outcome == "failed" or (sample.http_status or 0) >= 400:
+                sample.outcome = "failed"
+            else:
+                sample.outcome = "served"
+            self._metrics.sparklines.generations.finish(sample)
         # A request refused before a replica was chosen still counts its bytes, under
         # the labels known by then; an empty one means "unattributed".
         self._record_request_bytes()

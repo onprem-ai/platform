@@ -61,6 +61,7 @@
  *     disconnects when the session is lost, reconnects after the next login.
  *   - The REST authentication flow does not depend on this connection.
  */
+import type { TokenExperience } from '@/components/token-experience/measurements'
 import { defineStore } from 'pinia'
 import {
   computed,
@@ -245,6 +246,7 @@ export interface ApiGatewaySparklinesSnapshot {
   model_requests: ApiGatewayMultiSeriesResponse
   model_data_rate: ApiGatewayMultiSeriesResponse
   gateway_data_rate: ApiGatewayMultiSeriesResponse
+  token_experience?: TokenExperience | null
 }
 
 /** The navigation bar's live alert count, pushed by the `alerts_summary`
@@ -1203,9 +1205,20 @@ export const useLiveStatsStore = defineStore('liveStats', () => {
     api_gateway_sparklines: null,
   }
 
+  // Request detail is opt-in. APIs keeps its light aggregate subscription.
+  let tokenExperience = false
+  function setTokenExperience(enabled: boolean): void {
+    if (tokenExperience === enabled) return
+    tokenExperience = enabled
+    if (!enabled && apiGatewaySparklines.value?.token_experience) apiGatewaySparklines.value = null
+    if (subscribers.api_gateway_sparklines > 0) emitSubscribe('api_gateway_sparklines')
+  }
+
   function emitSubscribe(channel: LiveStreamChannel): void {
     clearRefusal(channel)
-    if (isLiveChartChannel(channel) && chartWindowMinutes[channel] !== null) {
+    if (channel === 'api_gateway_sparklines' && tokenExperience) {
+      socket.emit('subscribe', channel, { include_token_experience: true })
+    } else if (isLiveChartChannel(channel) && chartWindowMinutes[channel] !== null) {
       socket.emit('subscribe', channel, { window_minutes: chartWindowMinutes[channel] })
     } else {
       socket.emit('subscribe', channel)
@@ -1376,6 +1389,11 @@ export const useLiveStatsStore = defineStore('liveStats', () => {
   })
 
   socket.on('api_gateway_sparklines', (payload: ApiGatewaySparklinesSnapshot) => {
+    // Each push replaces the full window. Avoid a reactive proxy per request and event.
+    if (payload.token_experience) {
+      if (!tokenExperience) return
+      markRaw(payload.token_experience)
+    }
     apiGatewaySparklines.value = payload
   })
 
@@ -1544,6 +1562,7 @@ export const useLiveStatsStore = defineStore('liveStats', () => {
     subscribe,
     unsubscribe,
     setChartWindowMinutes,
+    setTokenExperience,
     subscribeConsoleLogStream,
     unsubscribeConsoleLogStream,
     emitDevopsAgentCommand,

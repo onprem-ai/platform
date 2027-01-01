@@ -43,6 +43,7 @@ func handledInOrder(message *platformv1.ControlPlaneMessage) bool {
 		*platformv1.ControlPlaneMessage_ConsoleLogFollowRequest,
 		*platformv1.ControlPlaneMessage_ConsoleLogFollowStop,
 		*platformv1.ControlPlaneMessage_ChangeCachedFileSetDirectoryRequest,
+		*platformv1.ControlPlaneMessage_RemoveUntrackedCachedFilesetDirectoryRequest,
 		*platformv1.ControlPlaneMessage_RestartLifecycleManagerRequest,
 		*platformv1.ControlPlaneMessage_ContainerInspectRequest,
 		*platformv1.ControlPlaneMessage_HostLogReadRequest,

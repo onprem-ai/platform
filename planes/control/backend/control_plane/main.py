@@ -34,6 +34,9 @@ from control_plane.alert_notifications_api import router as alert_notifications_
 from control_plane.audit_agent_reads import router as audit_agent_reads_router
 from control_plane.audit_routes import router as audit_log_router
 from control_plane.disk_usage_reads import router as disk_usage_router
+from control_plane.disk_usage_prune import AutomaticDiskCleanup
+from control_plane.untracked_cached_fileset_directories import UntrackedCachedFilesetDirectoryBroker
+from control_plane.disk_usage_prune import router as disk_usage_prune_router
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.auth import router as auth_router
@@ -520,6 +523,7 @@ async def lifespan(application: FastAPI):
     console_log_archive_coordinator: ConsoleLogArchiveCoordinator | None = None
     compute_device_process_broker: ComputeDeviceProcessBroker | None = None
     cached_file_set_directory_broker: CachedFileSetDirectoryBroker | None = None
+    untracked_cached_fileset_directory_broker: UntrackedCachedFilesetDirectoryBroker | None = None
     inference_node_restart_broker: InferenceNodeRestartBroker | None = None
     inference_node_maintenance_broker: InferenceNodeMaintenanceBroker | None = None
     container_inspect_broker: ContainerInspectBroker | None = None
@@ -783,6 +787,10 @@ async def lifespan(application: FastAPI):
         application.state.compute_device_process_broker = compute_device_process_broker
         cached_file_set_directory_broker = CachedFileSetDirectoryBroker()
         application.state.cached_file_set_directory_broker = cached_file_set_directory_broker
+        untracked_cached_fileset_directory_broker = UntrackedCachedFilesetDirectoryBroker()
+        application.state.untracked_cached_fileset_directory_broker = (
+            untracked_cached_fileset_directory_broker
+        )
         inference_node_restart_broker = InferenceNodeRestartBroker()
         application.state.inference_node_restart_broker = inference_node_restart_broker
         inference_node_maintenance_broker = InferenceNodeMaintenanceBroker()
@@ -818,6 +826,7 @@ async def lifespan(application: FastAPI):
             file_transfer_coordinator=file_transfer_coordinator,
             compute_device_process_broker=compute_device_process_broker,
             cached_file_set_directory_broker=cached_file_set_directory_broker,
+            untracked_cached_fileset_directory_broker=untracked_cached_fileset_directory_broker,
             inference_node_restart_broker=inference_node_restart_broker,
             inference_node_maintenance_broker=inference_node_maintenance_broker,
             container_inspect_broker=container_inspect_broker,
@@ -836,6 +845,7 @@ async def lifespan(application: FastAPI):
             console_log_archive_coordinator=console_log_archive_coordinator,
             live_console_log_follows_reader=_live_console_log_follows,
             inference_node_membership=inference_node_membership,
+            automatic_disk_cleanup=AutomaticDiskCleanup(session_factory),
         )
         application.state.inference_management_service = inference_management_service
 
@@ -1158,6 +1168,11 @@ async def lifespan(application: FastAPI):
                     type(broker_error).__name__,
                     broker_error,
                 )
+        if untracked_cached_fileset_directory_broker is not None:
+            await _shutdown_step(
+                "close the untracked directory removal broker",
+                untracked_cached_fileset_directory_broker.aclose,
+            )
         if cached_file_set_directory_broker is not None:
             try:
                 await cached_file_set_directory_broker.aclose()
@@ -1348,6 +1363,7 @@ register_exception_handlers(fastapi_app, api_access_ring)
 fastapi_app.include_router(audit_log_router)
 fastapi_app.include_router(audit_agent_reads_router)
 fastapi_app.include_router(disk_usage_router)
+fastapi_app.include_router(disk_usage_prune_router)
 fastapi_app.include_router(catalog_git_server_router)
 fastapi_app.include_router(model_weight_providers_router)
 fastapi_app.include_router(auth_router)

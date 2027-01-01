@@ -121,6 +121,12 @@ type NodeData interface {
 // implementation the node's CLI runs.
 type CachedFileSetDirectoryChanger func(ctx context.Context, requestedDirectory string) *platformv1.ChangeCachedFileSetDirectoryResult
 
+// UntrackedCachedFilesetDirectoryRemover deletes one directory of the cached
+// file set directory the node does not track; nil when it was removed or is
+// gone already, else the refusal or failure with its contract code. The
+// composition root binds it to modelweights' RemoveUntrackedDirectory.
+type UntrackedCachedFilesetDirectoryRemover func(ctx context.Context, provider, directoryName string) *platformv1.ErrorDetail
+
 // ObservedPublicAddressSource answers the latest address the license server
 // saw for this node's egress, or nil when there is none yet. The composition
 // root binds it to the publicaddress observer.
@@ -318,6 +324,7 @@ type Client struct {
 	computeDeviceProcessHandler   ComputeDeviceProcessHandler
 	consoleLogFollowHandler       ConsoleLogFollowHandler
 	cachedFileSetDirectoryChanger CachedFileSetDirectoryChanger
+	untrackedDirectoryRemover     UntrackedCachedFilesetDirectoryRemover
 	lifecycleManagerRestarter     LifecycleManagerRestarter
 	containerInspector            ContainerInspector
 	hostLogReader                 HostLogReader
@@ -540,6 +547,14 @@ func (c *Client) SetCachedFileSetDirectoryChanger(changer CachedFileSetDirectory
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.cachedFileSetDirectoryChanger = changer
+}
+
+// SetUntrackedCachedFilesetDirectoryRemover attaches the removal of untracked
+// directories; without it the request is answered with a failure naming why.
+func (c *Client) SetUntrackedCachedFilesetDirectoryRemover(remover UntrackedCachedFilesetDirectoryRemover) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.untrackedDirectoryRemover = remover
 }
 
 // SetObservedPublicAddressSource attaches the observed public address every
@@ -996,6 +1011,8 @@ func outboundPayloadName(message *platformv1.InferenceNodeMessage) string {
 		return "terminate_compute_device_process_result"
 	case *platformv1.InferenceNodeMessage_ChangeCachedFileSetDirectoryResult:
 		return "change_cached_file_set_directory_result"
+	case *platformv1.InferenceNodeMessage_RemoveUntrackedCachedFilesetDirectoryResult:
+		return "remove_untracked_cached_fileset_directory_result"
 	case *platformv1.InferenceNodeMessage_RestartLifecycleManagerResult:
 		return "restart_lifecycle_manager_result"
 	case *platformv1.InferenceNodeMessage_ContainerInspectResult:
@@ -2551,6 +2568,7 @@ func (c *Client) handleControlPlaneMessage(
 	computeDeviceProcessHandler := c.computeDeviceProcessHandler
 	consoleLogFollowHandler := c.consoleLogFollowHandler
 	cachedFileSetDirectoryChanger := c.cachedFileSetDirectoryChanger
+	untrackedDirectoryRemover := c.untrackedDirectoryRemover
 	lifecycleManagerRestarter := c.lifecycleManagerRestarter
 	containerInspector := c.containerInspector
 	hostLogReader := c.hostLogReader
@@ -2690,6 +2708,10 @@ func (c *Client) handleControlPlaneMessage(
 	case *platformv1.ControlPlaneMessage_ChangeCachedFileSetDirectoryRequest:
 		c.countMessage(func(status *Status) { status.ReceivedOtherMessages++ })
 		c.handleChangeCachedFileSetDirectory(ctx, which.ChangeCachedFileSetDirectoryRequest, cachedFileSetDirectoryChanger, perConnection)
+		return nil
+	case *platformv1.ControlPlaneMessage_RemoveUntrackedCachedFilesetDirectoryRequest:
+		c.countMessage(func(status *Status) { status.ReceivedOtherMessages++ })
+		c.handleRemoveUntrackedCachedFilesetDirectory(ctx, which.RemoveUntrackedCachedFilesetDirectoryRequest, untrackedDirectoryRemover, perConnection)
 		return nil
 	case *platformv1.ControlPlaneMessage_RestartLifecycleManagerRequest:
 		c.countMessage(func(status *Status) { status.ReceivedOtherMessages++ })
@@ -3240,6 +3262,8 @@ func payloadName(message *platformv1.ControlPlaneMessage) string {
 		return "adopt_identity"
 	case *platformv1.ControlPlaneMessage_ChangeCachedFileSetDirectoryRequest:
 		return "change_cached_file_set_directory_request"
+	case *platformv1.ControlPlaneMessage_RemoveUntrackedCachedFilesetDirectoryRequest:
+		return "remove_untracked_cached_fileset_directory_request"
 	case *platformv1.ControlPlaneMessage_RestartLifecycleManagerRequest:
 		return "restart_lifecycle_manager_request"
 	case *platformv1.ControlPlaneMessage_ConsoleLogFollowRequest:

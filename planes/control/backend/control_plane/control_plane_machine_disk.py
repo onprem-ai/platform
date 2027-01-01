@@ -27,6 +27,7 @@ SYSTEM_DF_TIMEOUT_SECONDS = 300.0
 #: The parts of a machine's disk the disk usage read answers.
 DiskUsageType = Literal[
     "cached-filesets",
+    "untracked-cached-fileset-directories",
     "container-images",
     "containers",
     "container-volumes",

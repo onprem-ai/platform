@@ -13,7 +13,7 @@ from typing import Annotated, Any
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,6 +39,8 @@ from control_plane.desired_state import (
     report_unreadable_desired_entry,
 )
 from control_plane.error_detail import ErrorDetailView
+from control_plane.error_reports.domain import ExpectedWaitRefusal
+from control_plane.inference_node_requests import InferenceNodeDidNotAccept, InferenceNodeDidNotAnswer
 from control_plane.document_object_store import (
     DocumentObjectStore,
     document_object_store_of,
@@ -347,11 +349,26 @@ class _RemovalFields(BaseModel):
 
 
 class CachedFileSetRemovalResponse(_RemovalFields):
-    """The cached file set that left the node's desired state, named as the request
-    named it; the node deletes its files at desired_state_revision."""
+    """What was removed, named as the request named it: a cached file set that left the
+    node's desired state (the node deletes its files at desired_state_revision), or a
+    directory the node did not track, which the node deleted before this answer."""
 
-    provider: str
-    cache_key: str
+    provider: str | None
+    cache_key: str | None
+    untracked_directory_name: str | None = Field(
+        description=(
+            "Set when the removal was a directory the node did not track: the node deleted "
+            "it during this call, for good; nothing downloads it again."
+        )
+    )
+    desired_state_revision: int | None = Field(  # type: ignore[assignment]
+        description=(
+            "The desired state revision without the cached file set. The node has deleted it "
+            "once its applied_desired_state_revision (GET /api/v1/inference-nodes/list) "
+            "reaches this number; a disconnected node applies it when it reconnects. Null "
+            "for an untracked directory: it was never in the desired state."
+        )
+    )
 
 
 class ModelImageRemovalResponse(_RemovalFields):
@@ -495,6 +512,50 @@ class CachedFileSetActionRequest(InferenceNodeRequest):
             "GET /api/v1/inference-nodes/model-artifacts/list."
         )
     )
+
+
+class CachedFileSetRemoveRequest(InferenceNodeRequest):
+    """One cached file set on one inference node to remove, or one directory in its
+    cached fileset directory that the node does not track."""
+
+    provider: str | None = Field(
+        default=None,
+        json_schema_extra={"enum": [*provider_names(), None]},
+        description=(
+            "The provider directory: \"onprem-ai\" or \"huggingface\", as the set or the "
+            "untracked directory names it. Null only for an untracked directory outside every "
+            "provider directory."
+        ),
+    )
+    cache_key: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        description=(
+            "A cached file set: its cache key, as GET /api/v1/inference-nodes/model-artifacts/list "
+            "names it. It leaves the node's desired state; a deploy or benchmark that needs it "
+            "downloads it again."
+        ),
+    )
+    untracked_directory_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        description=(
+            "A directory the node does not track (copied in by hand, kept from an earlier "
+            "installation), as kept_untracked_cached_fileset_directories of "
+            "POST /api/v1/disk-usage/prune names it. The node deletes it during the call, for "
+            "good: nothing downloads it again, so name only one the operator agreed to."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _names_one_thing(self) -> "CachedFileSetRemoveRequest":
+        if (self.cache_key is None) == (self.untracked_directory_name is None):
+            raise ValueError("name exactly one of cache_key and untracked_directory_name")
+        if self.cache_key is not None and self.provider is None:
+            raise ValueError("a cached file set needs its provider")
+        return self
 
 
 class ModelImageActionRequest(InferenceNodeRequest):
@@ -1906,6 +1967,44 @@ def _expected_freed_bytes(observed: ObservedInferenceNodeCachedFileSetRow | None
     return observed.size_bytes
 
 
+async def drop_desired_cached_file_set(
+    database_session: AsyncSession, cached_file_set: DesiredInferenceNodeCachedFileSetRow
+) -> None:
+    """Take a cached fileset out of its node's desired state; the node deletes its files
+    once it applies the revision without it. The caller checks that no replica uses it,
+    audits, commits and announces the change.
+
+    Shared with ``control_plane.disk_usage_prune``: prune takes out several at once."""
+    # The set's request rows first: each references the set's row.
+    await database_session.execute(
+        delete(DesiredInferenceNodeCachedFileSetProfileRequestRow).where(
+            DesiredInferenceNodeCachedFileSetProfileRequestRow.inference_node_id
+            == cached_file_set.inference_node_id,
+            DesiredInferenceNodeCachedFileSetProfileRequestRow.provider == cached_file_set.provider,
+            DesiredInferenceNodeCachedFileSetProfileRequestRow.cache_key == cached_file_set.cache_key,
+        )
+    )
+    await database_session.delete(cached_file_set)
+
+
+async def drop_desired_model_image(
+    database_session: AsyncSession, model_image: DesiredInferenceNodeModelImageRow
+) -> None:
+    """Take a model image out of its node's desired state; the node deletes it once it
+    applies the revision without it. The caller checks that no replica uses it, audits,
+    commits and announces the change.
+
+    Shared with ``control_plane.disk_usage_prune``: prune takes out several at once."""
+    # The image's request rows first: each references the image row.
+    await database_session.execute(
+        delete(DesiredInferenceNodeModelImageRequestRow).where(
+            DesiredInferenceNodeModelImageRequestRow.inference_node_id == model_image.inference_node_id,
+            DesiredInferenceNodeModelImageRequestRow.model_image_id == model_image.model_image_id,
+        )
+    )
+    await database_session.delete(model_image)
+
+
 @router.post(
     "/cached-file-sets/remove",
     responses={
@@ -1919,7 +2018,7 @@ def _expected_freed_bytes(observed: ObservedInferenceNodeCachedFileSetRow | None
     **admin_ui(audited("cached-file-set.remove")),
 )
 async def remove_cached_file_set(
-    remove_request: CachedFileSetActionRequest,
+    remove_request: CachedFileSetRemoveRequest,
     request: Request,
     _authenticated_user: User = Depends(require_permission(Permission.MODEL_ARTIFACTS_WRITE)),
     database_session: AsyncSession = Depends(get_session),
@@ -1937,10 +2036,28 @@ async def remove_cached_file_set(
     inference service first). A benchmark that needs a removed set requests it again
     when it starts. The provider and cache key come from
     GET /api/v1/inference-nodes/model-artifacts/list.
+
+    With untracked_directory_name instead of cache_key: a directory of the cached fileset
+    directory the node does not track (copied in by hand, kept from an earlier
+    installation). The node deletes it during the call, for good, and refuses one a
+    running replica may use or a download writes into. Names: kept_untracked_cached_fileset_directories
+    of disk_usage_change, operation prune, with dry_run. Nothing downloads it again: ask
+    the operator first. Its answer: expected_freed_bytes is its last reported size, freed
+    before the answer; desired_state_revision is null. A node not connected: 409, nothing
+    deleted; retry once it is.
     """
+    if remove_request.untracked_directory_name is not None:
+        return await _remove_untracked_directory(
+            remove_request.inference_node_id,
+            remove_request.provider,
+            remove_request.untracked_directory_name,
+            request,
+            _authenticated_user,
+            database_session,
+        )
     inference_node_id = remove_request.inference_node_id
-    provider = remove_request.provider
-    cache_key = remove_request.cache_key
+    provider = str(remove_request.provider)
+    cache_key = str(remove_request.cache_key)
     cached_file_set = await _require_desired_cached_file_set(
         database_session, inference_node_id, provider, cache_key
     )
@@ -1958,15 +2075,7 @@ async def remove_cached_file_set(
                 f"Cached file set {provider}/{cache_key}", inference_node_id, holders
             ),
         )
-    # The weight's request rows first: each references the weight row.
-    await database_session.execute(
-        delete(DesiredInferenceNodeCachedFileSetProfileRequestRow).where(
-            DesiredInferenceNodeCachedFileSetProfileRequestRow.inference_node_id == inference_node_id,
-            DesiredInferenceNodeCachedFileSetProfileRequestRow.provider == provider,
-            DesiredInferenceNodeCachedFileSetProfileRequestRow.cache_key == cache_key,
-        )
-    )
-    await database_session.delete(cached_file_set)
+    await drop_desired_cached_file_set(database_session, cached_file_set)
         # The audit record joins this transaction.
     await record_audit(
         database_session,
@@ -1995,8 +2104,113 @@ async def remove_cached_file_set(
     return CachedFileSetRemovalResponse(
         provider=provider,
         cache_key=cache_key,
+        untracked_directory_name=None,
         expected_freed_bytes=freed_bytes,
         desired_state_revision=await _desired_state_revision_of(database_session, inference_node_id),
+    )
+
+
+#: The refusals of an inference node that an operator resolves: undeploy what may use
+#: the directory, wait for a download, or name another directory.
+_UNTRACKED_DIRECTORY_REFUSALS = {
+    "untracked-directory-invalid",
+    "untracked-directory-tracked",
+    "untracked-directory-in-use",
+    "untracked-directory-download-active",
+}
+
+
+async def _remove_untracked_directory(
+    inference_node_id: uuid.UUID,
+    provider: str | None,
+    directory_name: str,
+    request: Request,
+    authenticated_user: User,
+    database_session: AsyncSession,
+) -> CachedFileSetRemovalResponse:
+    """Have the node delete one directory it does not track, then audit it."""
+    await require_inference_node(database_session, inference_node_id)
+    directory = f"{provider}/{directory_name}" if provider else directory_name
+    observed = await database_session.get(
+        ObservedInferenceNodeCachedFileSetRow, (inference_node_id, provider or "", directory_name)
+    )
+    if observed is None or observed.cache_key is not None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=(
+                f"Nothing was deleted: inference node {inference_node_id} does not report "
+                f"{directory} as a directory it does not track.\n"
+                "Fix: take the names from kept_untracked_cached_fileset_directories of "
+                "POST /api/v1/disk-usage/prune with dry_run; a cached file set is removed "
+                "by its cache_key."
+            ),
+        )
+    if provider is not None and await database_session.get(
+        DesiredInferenceNodeCachedFileSetRow, (inference_node_id, provider, directory_name)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Nothing was deleted: {directory} is the directory of a cached file set "
+                "requested on this node, which is about to take it over.\n"
+                "Fix: remove it by its cache_key instead."
+            ),
+        )
+    service = getattr(request.app.state, "inference_management_service", None)
+    remove = getattr(service, "remove_untracked_cached_fileset_directory", None)
+    try:
+        if remove is None:
+            raise InferenceNodeDidNotAccept("no inference node connection is reachable from this caller")
+        failure = await remove(inference_node_id, provider or "", directory_name)
+    except (InferenceNodeDidNotAccept, InferenceNodeDidNotAnswer) as error:
+        raise ExpectedWaitRefusal(
+            f"{directory} was not deleted: inference node {inference_node_id} is not connected "
+            "to the control plane right now, or did not answer in time.\n"
+            "Fix: check under Servers that the node shows as connected, then try again."
+        ) from error
+    if failure is not None:
+        if failure.code in _UNTRACKED_DIRECTORY_REFUSALS:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"{directory} was not deleted.\nCause: {failure.message}",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=(
+                f"The inference node could not delete {directory} ({failure.code}: "
+                f"{failure.message}). This is a defect, not something you can fix from here. "
+                "An error report has been generated; contact support with the error report id "
+                "in this response."
+            ),
+        )
+    freed_bytes = _expected_freed_bytes(observed)
+    await record_audit(
+        database_session,
+        action="cached-file-set.remove",
+        trigger=AuditTrigger(
+            kind="api",
+            context={
+                "method": "POST",
+                "route": "/api/v1/inference-nodes/cached-file-sets/remove",
+                "request_id": str(uuid.uuid4()),
+            },
+        ),
+        actor=UserActor.of(authenticated_user),
+        inference_node_id=inference_node_id,
+        targets=[AuditTarget(kind="untracked-cached-fileset-directory", id=directory)],
+        parameters={"provider": provider, "untracked_directory_name": directory_name},
+        outcome="succeeded",
+    )
+    await database_session.commit()
+    logger.info(
+        "Untracked directory deleted: inference_node_id=%s directory=%s", inference_node_id, directory
+    )
+    return CachedFileSetRemovalResponse(
+        provider=provider,
+        cache_key=None,
+        untracked_directory_name=directory_name,
+        expected_freed_bytes=freed_bytes,
+        desired_state_revision=None,
     )
 
 
@@ -2434,14 +2648,7 @@ async def remove_model_image(
                 f"Model image {model_image_id}", inference_node_id, holders
             ),
         )
-    # The image's request rows first: each references the image row.
-    await database_session.execute(
-        delete(DesiredInferenceNodeModelImageRequestRow).where(
-            DesiredInferenceNodeModelImageRequestRow.inference_node_id == inference_node_id,
-            DesiredInferenceNodeModelImageRequestRow.model_image_id == model_image_id,
-        )
-    )
-    await database_session.delete(model_image)
+    await drop_desired_model_image(database_session, model_image)
         # The audit record joins this transaction.
     await record_audit(
         database_session,

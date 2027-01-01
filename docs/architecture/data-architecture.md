@@ -133,9 +133,30 @@ and the rest of its data directory) every 10 minutes and reports them in its sna
 through the same engine read. One container engine serves a machine, so its types are
 answered once, under the control plane node when one runs there.
 
+Getting space back is one write, `disk-usage/prune` (MCP `disk_usage_change`): on one
+machine, it removes the cached filesets and model images no replica uses and nobody used or
+requested in the last 7 days, least recently used first, until a target (`free_bytes` or
+`until_used_percent`) is reached; without a target, all of them. `dry_run` answers the list
+and removes nothing. The control plane decides what goes; the items leave the node's desired
+state, and the node deletes their files when it applies it, as for the remove routes. The
+directories in the cached fileset directory the node does not track (copied in by hand,
+kept from an earlier installation; the disk usage read answers them as the type
+`untracked-cached-fileset-directories`) are never pruned; `prune` lists them as kept. One
+goes by name (`inference-nodes/cached-file-sets/remove` with `untracked_directory_name`),
+deleted by the node during the call: nothing downloads it again, so an agent asks the
+operator before removing a large one. When an administrator switches on
+the automatic disk cleanup (`PUT /api/config/automatic-disk-cleanup`, off by default), the
+control plane prunes a node whose filesystem of cached filesets reached its start (90% by
+default) down to its stop (80%), after the node's snapshot, and waits for the node to show
+the result of one cleanup before the next; untracked directories only when that setting
+says so, off by default. What the platform did not download (other images, stopped
+containers, anonymous volumes, build cache) is never pruned
+([#310](https://github.com/onprem-ai/platform/issues/310)), nor anything on a machine that
+runs only a control plane ([#311](https://github.com/onprem-ai/platform/issues/311)).
+
 | Store | Where | Kind and limit |
 |---|---|---|
-| Cached filesets, model images | inference node | referenced: unused ones are listed and removed by the operator ([#35](https://github.com/onprem-ai/platform/issues/35)) |
+| Cached filesets, model images | inference node | referenced: unused ones are pruned by the operator, least recently used first, or at 90% full down to 80% (settings) when the automatic disk cleanup is on; what was used in the last 7 days stays. Directories the node does not track go only by name, or with the cleanup's own switch |
 | Model images of replica jobs | inference node | none yet ([#35](https://github.com/onprem-ai/platform/issues/35)) |
 | Partial downloads, the download queue's database | inference node | referenced: a partial download goes when its request is removed; after a cancel that timed out, the partial download and its queue entry stay ([#35](https://github.com/onprem-ai/platform/issues/35)); the download job history has no limit ([#290](https://github.com/onprem-ai/platform/issues/290)) |
 | Deployment plans, the node's copies | inference node | none yet ([#291](https://github.com/onprem-ai/platform/issues/291)) |

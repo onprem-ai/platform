@@ -14,7 +14,7 @@ import ipaddress
 import uuid
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -1402,6 +1402,118 @@ async def update_replica_removal_settings(
     # Part of every node's desired state: announced to each now, as a moved address is.
     await announce_desired_state_change_to_every_inference_node(request, session)
     return _replica_removal_settings_view(row)
+
+
+class AutomaticDiskCleanupSettings(BaseModel):
+    """Whether and when the control plane cleans up an inference node's disk on its own.
+    PUT replaces all four values: read them with GET first."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    automatic_disk_cleanup_enabled: bool = Field(
+        description=(
+            "When on, the control plane prunes an inference node whose filesystem of "
+            "cached filesets reached start_at_used_percent, down to until_used_percent, the "
+            "same as POST /api/v1/disk-usage/prune: the cached filesets (model weights, "
+            "benchmark files) and model images no replica uses and nobody used or requested "
+            "in the last 7 days, least recently used first. Each cleanup is one audit record. "
+            "A deploy that needs a removed item downloads it again from its source, so leave "
+            "it off where a source cannot be reached again. Other images, volumes and build "
+            "cache are never touched. One value for every inference node; off by default."
+        ),
+    )
+    automatic_disk_cleanup_start_at_used_percent: float = Field(
+        gt=0, le=100, description="How full the filesystem is when a cleanup starts; 90 by default."
+    )
+    automatic_disk_cleanup_until_used_percent: float = Field(
+        gt=0,
+        lt=100,
+        description="How full it is expected to be when the cleanup stops; below the start; 80 by default.",
+    )
+    automatic_disk_cleanup_untracked_cached_fileset_directories: bool = Field(
+        description=(
+            "On: the cleanup first deletes the directories in the cached fileset directory "
+            "the node does not track (files copied in by hand, kept from an earlier "
+            "installation), largest first, until until_used_percent is reached; the node "
+            "keeps one a running replica may use. Nothing downloads them again. Off by default."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _stops_below_its_start(self) -> "AutomaticDiskCleanupSettings":
+        if self.automatic_disk_cleanup_until_used_percent >= self.automatic_disk_cleanup_start_at_used_percent:
+            raise ValueError(
+                "automatic_disk_cleanup_until_used_percent must be below "
+                "automatic_disk_cleanup_start_at_used_percent: the cleanup stops below where it starts."
+            )
+        return self
+
+    @classmethod
+    def of(cls, row: ControlPlaneSettingsRow | None) -> "AutomaticDiskCleanupSettings":
+        if row is None:
+            return cls(
+                automatic_disk_cleanup_enabled=False,
+                automatic_disk_cleanup_start_at_used_percent=90.0,
+                automatic_disk_cleanup_until_used_percent=80.0,
+                automatic_disk_cleanup_untracked_cached_fileset_directories=False,
+            )
+        return cls(
+            automatic_disk_cleanup_enabled=row.automatic_disk_cleanup_enabled,
+            automatic_disk_cleanup_start_at_used_percent=row.automatic_disk_cleanup_start_at_used_percent,
+            automatic_disk_cleanup_until_used_percent=row.automatic_disk_cleanup_until_used_percent,
+            automatic_disk_cleanup_untracked_cached_fileset_directories=(
+                row.automatic_disk_cleanup_untracked_cached_fileset_directories
+            ),
+        )
+
+
+@config_router.get("/automatic-disk-cleanup", **shared_with_agents())
+async def get_automatic_disk_cleanup_settings(
+    _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> AutomaticDiskCleanupSettings:
+    """Whether and when the control plane prunes a node's disk on its own."""
+    return AutomaticDiskCleanupSettings.of(await _read_settings(session))
+
+
+@config_router.put("/automatic-disk-cleanup", **audited("settings.automatic-disk-cleanup.update"))
+async def update_automatic_disk_cleanup_settings(
+    body: AutomaticDiskCleanupSettings,
+    _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_WRITE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> AutomaticDiskCleanupSettings:
+    """Set the automatic disk cleanup: all four values. In use from each node's next snapshot."""
+    await record_audit(
+        session,
+        action="settings.automatic-disk-cleanup.update",
+        trigger=AuditTrigger(
+            kind="api",
+            context={
+                "method": "PUT",
+                "route": "/api/config/automatic-disk-cleanup",
+                "request_id": str(uuid.uuid4()),
+            },
+        ),
+        actor=UserActor.of(_user),
+        parameters=body.model_dump(),
+        outcome="succeeded",
+    )
+    try:
+        row = await _get_or_create_settings(session)
+        row.automatic_disk_cleanup_enabled = body.automatic_disk_cleanup_enabled
+        row.automatic_disk_cleanup_start_at_used_percent = body.automatic_disk_cleanup_start_at_used_percent
+        row.automatic_disk_cleanup_until_used_percent = body.automatic_disk_cleanup_until_used_percent
+        row.automatic_disk_cleanup_untracked_cached_fileset_directories = (
+            body.automatic_disk_cleanup_untracked_cached_fileset_directories
+        )
+        await session.commit()
+    except Exception as exc:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to store the automatic disk cleanup setting ({type(exc).__name__}): {exc}",
+        ) from exc
+    return AutomaticDiskCleanupSettings.of(row)
 
 
 class ApiGatewayStreamingSettings(BaseModel):

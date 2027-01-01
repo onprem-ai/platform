@@ -390,6 +390,12 @@ class ControlPlaneSettingsRow(Base):
 
     __tablename__ = "control_plane_settings"
     __table_args__ = (
+        CheckConstraint(
+            "automatic_disk_cleanup_until_used_percent > 0 "
+            "AND automatic_disk_cleanup_until_used_percent < automatic_disk_cleanup_start_at_used_percent "
+            "AND automatic_disk_cleanup_start_at_used_percent <= 100",
+            name="ck_control_plane_settings_automatic_disk_cleanup_percents",
+        ),
         # PostgreSQL only: SQLite, which the tests run on, has no arrays. The commands
         # that write the list refuse the same values before the database sees them.
         CheckConstraint(
@@ -488,6 +494,23 @@ class ControlPlaneSettingsRow(Base):
     # sent in every desired state (DesiredState.replica_removal_request_grace). NULL means
     # the node default, 30 seconds; 0 means no wait for running requests.
     replica_removal_request_grace_seconds: Mapped[int | None] = mapped_column(Integer())
+    # The automatic disk cleanup (control_plane.disk_usage_prune), set with PUT
+    # /api/config/automatic-disk-cleanup: when enabled, the control plane prunes an
+    # inference node whose filesystem of cached filesets reached start_at_used_percent
+    # down to until_used_percent; the directories the node does not track only with
+    # untracked_cached_fileset_directories, as nothing downloads them again. Off by default.
+    automatic_disk_cleanup_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    automatic_disk_cleanup_start_at_used_percent: Mapped[float] = mapped_column(
+        Double, nullable=False, default=90.0, server_default=text("90")
+    )
+    automatic_disk_cleanup_until_used_percent: Mapped[float] = mapped_column(
+        Double, nullable=False, default=80.0, server_default=text("80")
+    )
+    automatic_disk_cleanup_untracked_cached_fileset_directories: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     # Request a stream from the engine and assemble one JSON response for the client.
     api_gateway_stream_from_engine_return_json: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")

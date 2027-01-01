@@ -26,6 +26,7 @@ from sqlalchemy import select
 from control_plane.auth import require_user
 from control_plane.config import settings
 from control_plane.database import get_session
+from control_plane.stored_moments import as_utc
 from control_plane.deployment_plans import COMPOSE_PLAN_PATH, deployment_plan_prefix
 from control_plane.document_object_store import MemoryDocumentObjectStore
 from control_plane.models import DeploymentPlanRow, DesiredInferenceNodeCachedFileSetRow
@@ -248,6 +249,16 @@ async def test_a_second_ocr_start_reuses_the_page_set_and_announces_nothing(harn
     assert len(await harness.page_set_rows()) == 1
     assert harness.announced == [harness.inference_node_id]
     assert all(list(command.start.cached_file_set_mounts) == [OCR_PAGE_SET.cached_file_set_path] for command in harness.sent)
+
+
+async def test_a_second_ocr_start_marks_the_page_set_as_asked_for_now(harness: StartHarness) -> None:
+    """A prune keeps what was asked for in the last 7 days: the pages stay while the
+    second run reads them, however long ago the first run asked for them."""
+    assert (await harness.start(["ocr-pages/1.0.0"])).status_code == 200
+    [first] = await harness.page_set_rows()
+    assert (await harness.start(["ocr-pages/1.0.0"])).status_code == 200
+    [second] = await harness.page_set_rows()
+    assert as_utc(second.requested_at) > as_utc(first.requested_at)
 
 
 async def test_a_text_generation_start_mounts_nothing_and_stays_format_6(harness: StartHarness) -> None:

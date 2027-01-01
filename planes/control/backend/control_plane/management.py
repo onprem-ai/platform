@@ -77,6 +77,9 @@ from control_plane.host_log_read.broker import HostLogReadBroker
 from control_plane.replica_jobs.broker import ReplicaJobBroker
 from control_plane.cached_file_set_directory.broker import CachedFileSetDirectoryBroker
 from control_plane.model_storage import ModelStorageBroker
+from control_plane.disk_usage_prune import AutomaticDiskCleanup
+from control_plane.inference_node_requests import InferenceNodeDidNotAccept
+from control_plane.untracked_cached_fileset_directories import UntrackedCachedFilesetDirectoryBroker
 from control_plane.protobuf_storage import validated_enum_name, timestamp_to_datetime
 from control_plane.telemetry import InferenceNodeTelemetryCache
 from onprem_ai.platform.v1 import bytestream_pb2_grpc as bs_grpc
@@ -342,6 +345,7 @@ class InferenceManagementService(pb_grpc.InferenceManagementServiceServicer):
         file_transfer_coordinator: FileTransferCoordinator | None = None,
         compute_device_process_broker: ComputeDeviceProcessBroker | None = None,
         cached_file_set_directory_broker: CachedFileSetDirectoryBroker | None = None,
+        untracked_cached_fileset_directory_broker: UntrackedCachedFilesetDirectoryBroker | None = None,
         inference_node_restart_broker: InferenceNodeRestartBroker | None = None,
         inference_node_maintenance_broker: InferenceNodeMaintenanceBroker | None = None,
         container_inspect_broker: ContainerInspectBroker | None = None,
@@ -360,12 +364,16 @@ class InferenceManagementService(pb_grpc.InferenceManagementServiceServicer):
         ]
         | None = None,
         inference_node_membership: InferenceNodeMembership | None = None,
+        automatic_disk_cleanup: AutomaticDiskCleanup | None = None,
         heartbeat_interval_seconds: float = HEARTBEAT_INTERVAL_SECONDS,
         wait_for_next_heartbeat: Callable[[float], Awaitable[None]] = asyncio.sleep,
         monotonic_clock: Callable[[], float] | None = None,
         control_plane_version: str | None = None,
     ) -> None:
         self._inference_node_registry = inference_node_registry
+        self._automatic_disk_cleanup = automatic_disk_cleanup
+        # Held so a running cleanup is not collected before it ends.
+        self._disk_cleanup_tasks: set[asyncio.Task[None]] = set()
         # The release this control plane runs: the major version every node's is
         # compared with, and the version ControlHello reports. Tests name one.
         self._control_plane_version = (
@@ -389,6 +397,7 @@ class InferenceManagementService(pb_grpc.InferenceManagementServiceServicer):
         self._file_transfer_coordinator = file_transfer_coordinator
         self._compute_device_process_broker = compute_device_process_broker
         self._cached_file_set_directory_broker = cached_file_set_directory_broker
+        self._untracked_cached_fileset_directory_broker = untracked_cached_fileset_directory_broker
         self._inference_node_restart_broker = inference_node_restart_broker
         self._inference_node_maintenance_broker = inference_node_maintenance_broker
         self._container_inspect_broker = container_inspect_broker
@@ -537,6 +546,44 @@ class InferenceManagementService(pb_grpc.InferenceManagementServiceServicer):
                 f"{change_cached_file_set_directory_request.cached_file_set_directory!r} "
                 f"(command {change_cached_file_set_directory_request.request_id})"
             ),
+        )
+
+    def send_remove_untracked_cached_fileset_directory_request(
+        self,
+        inference_node_id: uuid.UUID,
+        request: pb.RemoveUntrackedCachedFilesetDirectoryRequest,
+    ) -> bool:
+        """Ask one connected inference node to delete a directory it does not track.
+
+        Returns whether the request reached a management stream on this control-plane
+        backend instance.
+        """
+        return self._put_on_stream(
+            inference_node_id,
+            pb.ControlPlaneMessage(
+                message_id=str(uuid.uuid4()),
+                sent_at=_timestamp(),
+                remove_untracked_cached_fileset_directory_request=request,
+            ),
+            what=(
+                f"request to delete the untracked directory {request.provider}/"
+                f"{request.directory_name} (command {request.request_id})"
+            ),
+        )
+
+    async def remove_untracked_cached_fileset_directory(
+        self, inference_node_id: uuid.UUID, provider: str, directory_name: str
+    ) -> pb.ErrorDetail | None:
+        """Delete one untracked directory on a node whose stream this instance holds;
+        None when it is gone. Raises as ``UntrackedCachedFilesetDirectoryBroker.remove``."""
+        broker = self._untracked_cached_fileset_directory_broker
+        if broker is None:
+            raise InferenceNodeDidNotAccept(
+                "this control-plane backend instance runs without the untracked directory "
+                "removal broker, so nothing was sent"
+            )
+        return await broker.remove(
+            self, inference_node_id, provider=provider, directory_name=directory_name
         )
 
     def send_restart_lifecycle_manager_request(
@@ -1574,6 +1621,16 @@ class InferenceManagementService(pb_grpc.InferenceManagementServiceServicer):
             self._receive_compute_device_process_result(message, state)
         elif payload == "change_cached_file_set_directory_result":
             self._receive_change_cached_file_set_directory_result(message, state)
+        elif payload == "remove_untracked_cached_fileset_directory_result":
+            broker = self._untracked_cached_fileset_directory_broker
+            if broker is None or not broker.resolve(message):
+                logger.warning(
+                    "Inference node %s answered an untracked directory removal (%s) nobody on "
+                    "this control-plane backend instance waits for; the caller is told by its "
+                    "own deadline",
+                    state.inference_node_id,
+                    message.remove_untracked_cached_fileset_directory_result.request_id,
+                )
         elif payload == "restart_lifecycle_manager_result":
             self._receive_restart_lifecycle_manager_result(message, state)
         elif payload == "maintenance_result":
@@ -1608,6 +1665,25 @@ class InferenceManagementService(pb_grpc.InferenceManagementServiceServicer):
                 "build has no handler for it",
                 payload,
                 state.inference_node_id,
+            )
+
+    async def _clean_up_disk(self, inference_node_id: uuid.UUID) -> None:
+        """The automatic disk cleanup after one snapshot, beside the receive loop: the
+        node's answer to an untracked directory removal arrives through that loop."""
+        cleanup = self._automatic_disk_cleanup
+        if cleanup is None:
+            return
+        if not await cleanup.after_snapshot(inference_node_id, self.remove_untracked_cached_fileset_directory):
+            return
+        try:
+            await self.push_desired_state(inference_node_id)
+        except Exception:
+            # The cleanup's change is committed: the node gets it with the next desired
+            # state it is sent, at the latest when it connects again.
+            logger.exception(
+                "The automatic disk cleanup changed inference node %s's desired state, but "
+                "pushing it failed; the node receives it with its next desired state",
+                inference_node_id,
             )
 
     async def _receive_snapshot(
@@ -1646,6 +1722,10 @@ class InferenceManagementService(pb_grpc.InferenceManagementServiceServicer):
                 )
                 for console_log_stream_id in interrupted:
                     self._schedule_console_log_archive_request(console_log_stream_id, state)
+            if self._automatic_disk_cleanup is not None:
+                task = asyncio.create_task(self._clean_up_disk(state.inference_node_id))
+                self._disk_cleanup_tasks.add(task)
+                task.add_done_callback(self._disk_cleanup_tasks.discard)
         except Exception as exc:
             await _report_unprocessable_payload(
                 exc,

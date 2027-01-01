@@ -21,12 +21,14 @@ from control_plane.model_weights import (
     build_model_artifact_inventory,
 )
 from control_plane.models import (
+    ControlPlaneAuditLogRow,
     ObservedInferenceNodeCachedFileSetRow,
     DesiredInferenceNodeModelImageRow,
     DesiredInferenceNodeCachedFileSetRow,
     InferenceNodeRow,
 )
 from control_plane.notifications import INFERENCE_NODE_DESIRED_STATE_REVISION_CREATED
+from onprem_ai.platform.v1 import inference_management_pb2 as pb
 from control_plane.observed_progress import (
     InferenceNodeObservedProgressCache,
     TransferProgressSnapshot,
@@ -796,9 +798,131 @@ async def test_a_removal_answers_what_it_removed_the_space_and_the_revision(
     assert removed.json() == {
         "provider": "onprem-ai",
         "cache_key": MODEL_A_WEIGHT_ID,
+        "untracked_directory_name": None,
         "expected_freed_bytes": 5 << 30,
         "desired_state_revision": 7,
     }
+
+
+async def _report_untracked(api: ApiHarness, provider: str, directory_name: str, size_bytes: int) -> None:
+    async with api.sessions() as session:
+        session.add(
+            ObservedInferenceNodeCachedFileSetRow(
+                inference_node_id=api.inference_node_id,
+                provider=provider,
+                directory_name=directory_name,
+                cache_key=None,
+                size_bytes=size_bytes,
+                phase="RESOURCE_PHASE_READY",
+                observed_at=datetime.now(UTC),
+                error=None,
+            )
+        )
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_an_untracked_directory_is_deleted_by_the_node_during_the_call_and_audited(
+    api: ApiHarness,
+) -> None:
+    """A directory the node does not track never was in the desired state: the node
+    deletes it while the caller waits, and the answer says so with no revision."""
+    await _report_untracked(api, "", "kept-from-before", 2 << 30)
+    api.service.remove_untracked_cached_fileset_directory = AsyncMock(return_value=None)
+
+    removed = await api.client.post(
+        f"{COMMAND_PATH}/cached-file-sets/remove",
+        json={"inference_node_id": str(api.inference_node_id), "untracked_directory_name": "kept-from-before"},
+    )
+
+    assert removed.status_code == 200, removed.text
+    assert removed.json() == {
+        "provider": None,
+        "cache_key": None,
+        "untracked_directory_name": "kept-from-before",
+        "expected_freed_bytes": 2 << 30,
+        "desired_state_revision": None,
+    }
+    api.service.remove_untracked_cached_fileset_directory.assert_awaited_once_with(
+        api.inference_node_id, "", "kept-from-before"
+    )
+    api.service.push_desired_state.assert_not_awaited()
+    async with api.sessions() as session:
+        [record] = (
+            await session.scalars(
+                select(ControlPlaneAuditLogRow).where(ControlPlaneAuditLogRow.action == "cached-file-set.remove")
+            )
+        ).all()
+        assert record.parameters == {"provider": None, "untracked_directory_name": "kept-from-before"}
+
+
+@pytest.mark.asyncio
+async def test_an_untracked_directory_the_node_refuses_stays_with_the_nodes_reason(
+    api: ApiHarness,
+) -> None:
+    await _report_untracked(api, "onprem-ai", "org--mounted", 1 << 30)
+    api.service.remove_untracked_cached_fileset_directory = AsyncMock(
+        return_value=pb.ErrorDetail(
+            code="untracked-directory-in-use",
+            message="A replica running on this node may use onprem-ai/org--mounted",
+        )
+    )
+
+    refused = await api.client.post(
+        f"{COMMAND_PATH}/cached-file-sets/remove",
+        json={
+            "inference_node_id": str(api.inference_node_id),
+            "provider": "onprem-ai",
+            "untracked_directory_name": "org--mounted",
+        },
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "may use onprem-ai/org--mounted" in refused.text
+
+
+@pytest.mark.asyncio
+async def test_a_removal_names_exactly_one_thing_and_only_a_reported_untracked_directory(
+    api: ApiHarness,
+) -> None:
+    """A tracked set is not deleted by its directory name, and a name the node never
+    reported as untracked deletes nothing."""
+    api.service.remove_untracked_cached_fileset_directory = AsyncMock(return_value=None)
+    both = await api.client.post(
+        f"{COMMAND_PATH}/cached-file-sets/remove",
+        json={
+            "inference_node_id": str(api.inference_node_id),
+            "provider": "onprem-ai",
+            "cache_key": MODEL_A_WEIGHT_ID,
+            "untracked_directory_name": MODEL_A_WEIGHT_ID,
+        },
+    )
+    assert both.status_code == 422, both.text
+
+    async with api.sessions() as session:
+        session.add(
+            ObservedInferenceNodeCachedFileSetRow(
+                inference_node_id=api.inference_node_id,
+                provider="onprem-ai",
+                directory_name=MODEL_A_WEIGHT_ID,
+                cache_key=MODEL_A_WEIGHT_ID,
+                size_bytes=5 << 30,
+                phase="RESOURCE_PHASE_READY",
+                observed_at=datetime.now(UTC),
+                error=None,
+            )
+        )
+        await session.commit()
+    tracked = await api.client.post(
+        f"{COMMAND_PATH}/cached-file-sets/remove",
+        json={
+            "inference_node_id": str(api.inference_node_id),
+            "provider": "onprem-ai",
+            "untracked_directory_name": MODEL_A_WEIGHT_ID,
+        },
+    )
+    assert tracked.status_code == 404, tracked.text
+    api.service.remove_untracked_cached_fileset_directory.assert_not_awaited()
 
 
 @pytest.mark.asyncio

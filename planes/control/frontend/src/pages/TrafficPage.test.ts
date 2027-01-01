@@ -84,7 +84,7 @@ describe('Traffic', () => {
     expect(layout.items.map(item => item.lane)).toEqual(requests.map((_, i) => i))
   })
 
-  it('keeps the first lane at the top and preserves manual scrolling as concurrency changes', async () => {
+  it('compresses lanes before growing the chart and keeps selection aligned without an internal scroll area', async () => {
     const sample = (count: number): TokenExperience => ({
       ...data, requests: Array.from({ length: count }, (_, i) => ({ ...row, request_id: String(i) })),
     })
@@ -94,12 +94,18 @@ describe('Traffic', () => {
       expect(host.findAll('canvas')).toHaveLength(1)
       await host.trigger('keydown.left')
       expect(host.get('.pointer-events-none').attributes('style')).toContain('top: 4px')
-      await timeline.setProps({ data: sample(36) })
+      await timeline.setProps({ data: sample(64) })
+      expect(host.attributes('style')).toContain('height: 384px')
+      expect(host.get('.pointer-events-none').attributes('style')).toContain('top: 1px')
+      await timeline.setProps({ data: sample(244) })
+      expect(host.attributes('style')).toContain('height: 732px')
+      expect(host.classes()).not.toContain('overflow-y-auto')
+      await host.trigger('keydown.esc')
+      await host.trigger('keydown.left')
+      const last = host.get('.pointer-events-none').attributes('style')
+      expect(last).toContain('top: 729px')
+      expect(last).toContain('height: 3px')
       expect(host.element.scrollTop).toBe(0)
-      host.element.scrollTop += 32
-      await host.trigger('scroll')
-      await timeline.setProps({ data: sample(44) })
-      expect(host.element.scrollTop).toBe(32)
       expect(host.findAll('canvas')).toHaveLength(1)
       expect(host.find('svg').exists()).toBe(false)
     } finally {

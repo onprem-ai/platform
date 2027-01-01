@@ -187,3 +187,26 @@ func TestOnlyAnAdmittedFilterByteForByteIsAdmitted(t *testing.T) {
 		}
 	}
 }
+
+// TestASecurityOptionNamesItsFilterFile: the container admission control
+// writes a filter for Podman under the name its file has here, so a security
+// option answers that name and the file's content, and the path form names a
+// file.
+func TestASecurityOptionNamesItsFilterFile(t *testing.T) {
+	filter, err := filterFiles.ReadFile("filters/docker-0.3.0-io-uring.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileName, content, admitted := FilterOfSecurityOption(SecurityOption(filter))
+	if !admitted || fileName != "docker-0.3.0-io-uring.json" || string(content) != string(filter) {
+		t.Fatalf("the option of docker-0.3.0-io-uring.json answered the file %q, admitted %v", fileName, admitted)
+	}
+	for _, option := range []string{"seccomp=unconfined", "seccomp=/etc/passwd", "label=disable", string(filter)} {
+		if _, _, admitted := FilterOfSecurityOption(option); admitted {
+			t.Errorf("%.30q is no admitted filter, but was answered as one", option)
+		}
+	}
+	if got := SecurityOptionOfFile("/run/filters/a.json"); got != "seccomp=/run/filters/a.json" {
+		t.Fatalf("the security option of a file is %q", got)
+	}
+}

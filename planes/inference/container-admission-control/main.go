@@ -61,7 +61,7 @@ func main() {
 	dockerHostPathFlag := flag.String("docker-socket-host-path", "",
 		"control-plane policy only: where the container engine's socket is on the host, which the update-job mounts (Docker's /var/run/docker.sock, or Podman's /run/podman/podman.sock); empty is -docker-socket, for a program that runs on the host")
 	containerEngineFlag := flag.String("container-engine", "",
-		"inference-node policy only: the engine behind -docker-socket, docker or podman. Before it forwards an image pull, this program writes the trusted certificate authorities of /etc/onprem-ai/trusted-certificate-authorities into that engine's certs.d file for the image's registry; empty writes none")
+		"inference-node policy only: the engine behind -docker-socket, docker or podman. Before it forwards an image pull, this program writes the trusted certificate authorities of /etc/onprem-ai/trusted-certificate-authorities into that engine's certs.d file for the image's registry; empty writes none. On podman it also gives the engine a replica container's seccomp filter as a file beside -listen, since Podman reads a filter only from a file")
 	logMaxSizeFlag := flag.String("update-job-log-max-size", "50m",
 		"control-plane policy only: the size of one file of the update-job's log, kept in up to 3 files; the control plane's services get the same size (onprem-ai-ctl writes CONTAINER_LOG_MAX_SIZE: 50m on Docker, 150m on Podman, whose log driver keeps one file)")
 	extraHostsFlag := flag.String("update-job-extra-hosts", "",
@@ -134,6 +134,7 @@ func main() {
 			client:               unixSocketClient(*dockerFlag, *answerTimeoutFlag),
 			logger:               logger,
 			registryCertificates: registryCertificates,
+			seccompFilterFiles:   newSeccompFilterFiles(*containerEngineFlag, *listenFlag),
 			admission: &admissionPolicy{
 				serviceAccountUID:   serviceAccountUID,
 				refusedMountSources: defaultRefusedMountSources,
@@ -234,6 +235,10 @@ type forwardingHandler struct {
 	// registry of every image pull before it is forwarded
 	// (registrycertificates.go); nil writes none.
 	registryCertificates *registryCertificates
+	// seccompFilterFiles gives the engine an admitted creation's seccomp
+	// filter as a file instead of text (seccompfilterfiles.go); nil on an
+	// engine that reads the text.
+	seccompFilterFiles *seccompFilterFiles
 }
 
 // maximumCreateBody bounds a creation request's body: the node's largest is a
@@ -263,6 +268,18 @@ func (h *forwardingHandler) ServeHTTP(response http.ResponseWriter, request *htt
 				"method", request.Method, "path", request.URL.Path, "refusal", refusal.Error())
 			http.Error(response, refusal.Error(), http.StatusForbidden)
 			return
+		}
+		if checked != nil && h.seccompFilterFiles != nil && stripVersionPrefix(forwardedPath) == "/containers/create" {
+			withFile, err := h.seccompFilterFiles.asFilePath(checked)
+			if err != nil {
+				h.logger.Error("could not give the container engine a creation's seccomp filter as a file; the container is not created",
+					"method", request.Method, "path", request.URL.Path, "error", err.Error())
+				http.Error(response,
+					"the container admission control could not give Podman the container's seccomp filter as a file, so the container is not created: "+err.Error(),
+					http.StatusInternalServerError)
+				return
+			}
+			checked = withFile
 		}
 		if checked != nil {
 			body = bytes.NewReader(checked)

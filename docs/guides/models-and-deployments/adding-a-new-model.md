@@ -93,7 +93,7 @@ A replica's container runs under the container engine's default permissions. The
 - **The server must allow io_uring**: `kernel.io_uring_disabled` must be 0 there. Where it is not, the replica fails at its start, and its error names the setting and the fix ([Inference node installation](../installation/inference-node-installation.md), "What is on the machine").
 - **The profile check names each field** in a hint of the rule `compose.container-permissions`, so whoever deploys the profile sees what its container gets. A hint changes nothing; a filter file the platform does not admit is an error there.
 - **The inference node needs software that knows the two fields.** A deploy to an older one is refused with the next step: update the inference node's software, then deploy again.
-- **On Podman the inference node needs Podman 6.2.1 or newer** for such a profile; on older Podman the replica fails when its container is created (https://github.com/onprem-ai/platform/issues/315).
+- **Where SELinux confines the containers, io_uring stays refused.** That is Podman on a Red Hat family system, and Docker started with `selinux-enabled`: the engine fails at its start with "Permission denied" on io_uring, and the server's audit log shows a denied `anon_inode { create }` on `io_uring_t`. The platform has no fix for it yet (https://github.com/onprem-ai/platform/issues/319). Docker without SELinux labels runs such a profile.
 
 ## The first start
 

@@ -141,12 +141,27 @@ side holds together.
 
 The node sends the filter's text in the create request, which is the form the Docker
 Engine API reads. Podman's Docker-compatible API reads that form in Podman 6.2.1; Podman
-6.1.3, 5.8.2 and 5.4.0 take the value for a file path and refuse the container
-("opening seccomp profile failed"), so on such a Podman the replica fails at its
-container's creation with the engine's message
-(https://github.com/onprem-ai/platform/issues/315). Under Podman the filter replaces
+6.1.4, 6.1.3, 5.8.2 and 5.4.0 take the value for a file path and refuse the container
+("opening seccomp profile failed"). A file path is read by every Podman measured. So on
+Podman the container admission control gives the engine the filter as a file
+(`seccompfilterfiles.go`): it writes its own copy of the admitted filter to
+`seccomp-filters/` beside its socket (`/run/onprem-ai/seccomp-filters/<file>`, root's,
+looked at again at every creation) and replaces the text in the request with that path.
+The node's request and the admission rule are the same on both engines, and no file the
+service account can change is ever read as a filter. A development node that talks to
+Podman before 6.2.1 without the admission control is not covered: its replica fails at
+the container's creation with the engine's message. Under Podman the filter replaces
 Podman's own default, which differs from Docker's in a few calls (Podman's lets `keyctl`
 through, Docker's refuses it): the container is confined as under Docker.
+
+Where the engine confines containers with SELinux (Podman on a Red Hat family system,
+Docker with `selinux-enabled`), the container policy refuses io_uring to a container
+whatever its seccomp filter: inside, `io_uring_setup` answers "Permission denied", and
+the audit log has a denied `anon_inode { create }` on `io_uring_t` for `container_t`
+(measured with Podman 6.1.4, container-selinux 2.250.0, SELinux enforcing). The node
+does not see this before the start, and the engine fails with its own message
+(https://github.com/onprem-ai/platform/issues/319). Docker without SELinux labels is not
+affected.
 
 Before it starts a replica whose filter allows io_uring, the node reads the machine's
 `kernel.io_uring_disabled` (`internal/hardware/io_uring.go`). Where the kernel refuses

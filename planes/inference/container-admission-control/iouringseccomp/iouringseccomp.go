@@ -53,23 +53,29 @@ var SystemCalls = []string{"io_uring_enter", "io_uring_register", "io_uring_setu
 // seccomp filter in HostConfig.SecurityOpt: the filter's JSON follows it.
 const securityOptionPrefix = "seccomp="
 
-// filters is every admitted filter's content.
+// admittedFilter is one file of filters/: its name there and its content.
+type admittedFilter struct {
+	fileName string
+	content  string
+}
+
+// filters is every admitted filter.
 var filters = readFilters()
 
-func readFilters() []string {
+func readFilters() []admittedFilter {
 	entries, err := fs.ReadDir(filterFiles, "filters")
 	if err != nil {
 		panic("the embedded seccomp filters cannot be listed: " + err.Error())
 	}
-	contents := make([]string, 0, len(entries))
+	read := make([]admittedFilter, 0, len(entries))
 	for _, entry := range entries {
 		content, err := fs.ReadFile(filterFiles, "filters/"+entry.Name())
 		if err != nil {
 			panic("the embedded seccomp filter " + entry.Name() + " cannot be read: " + err.Error())
 		}
-		contents = append(contents, string(content))
+		read = append(read, admittedFilter{fileName: entry.Name(), content: string(content)})
 	}
-	return contents
+	return read
 }
 
 // AdmittedFilters is every filter a profile may ship, each as the content of
@@ -77,7 +83,7 @@ func readFilters() []string {
 func AdmittedFilters() [][]byte {
 	contents := make([][]byte, 0, len(filters))
 	for _, filter := range filters {
-		contents = append(contents, []byte(filter))
+		contents = append(contents, []byte(filter.content))
 	}
 	return contents
 }
@@ -85,7 +91,7 @@ func AdmittedFilters() [][]byte {
 // IsAdmittedFilter tells whether a seccomp filter file is one a replica
 // container may run under: one of the files in filters/, byte for byte.
 func IsAdmittedFilter(content []byte) bool {
-	return slices.Contains(filters, string(content))
+	return slices.ContainsFunc(filters, func(filter admittedFilter) bool { return filter.content == string(content) })
 }
 
 // SecurityOption is the HostConfig.SecurityOpt entry that runs a container
@@ -99,6 +105,30 @@ func SecurityOption(filter []byte) string {
 // a label or apparmor option, and an admitted filter with one more call in it
 // are all refused.
 func AdmitsSecurityOption(option string) bool {
-	filter, isSeccomp := strings.CutPrefix(option, securityOptionPrefix)
-	return isSeccomp && slices.Contains(filters, filter)
+	_, _, admitted := FilterOfSecurityOption(option)
+	return admitted
+}
+
+// FilterOfSecurityOption answers the admitted filter a HostConfig.SecurityOpt
+// entry carries: the name of its file in filters/ and its content. Podman
+// reads a filter only as a file, so the container admission control writes
+// the content under that name and sends the file's path
+// (SecurityOptionOfFile).
+func FilterOfSecurityOption(option string) (fileName string, content []byte, admitted bool) {
+	text, isSeccomp := strings.CutPrefix(option, securityOptionPrefix)
+	if !isSeccomp {
+		return "", nil, false
+	}
+	for _, filter := range filters {
+		if filter.content == text {
+			return filter.fileName, []byte(filter.content), true
+		}
+	}
+	return "", nil, false
+}
+
+// SecurityOptionOfFile is the HostConfig.SecurityOpt entry that runs a
+// container under the filter in the file at path: the form Podman reads.
+func SecurityOptionOfFile(path string) string {
+	return securityOptionPrefix + path
 }

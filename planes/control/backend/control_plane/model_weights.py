@@ -1906,6 +1906,44 @@ def _expected_freed_bytes(observed: ObservedInferenceNodeCachedFileSetRow | None
     return observed.size_bytes
 
 
+async def drop_desired_cached_file_set(
+    database_session: AsyncSession, cached_file_set: DesiredInferenceNodeCachedFileSetRow
+) -> None:
+    """Take a cached fileset out of its node's desired state; the node deletes its files
+    once it applies the revision without it. The caller checks that no replica uses it,
+    audits, commits and announces the change.
+
+    Shared with ``control_plane.disk_usage_prune``: prune takes out several at once."""
+    # The set's request rows first: each references the set's row.
+    await database_session.execute(
+        delete(DesiredInferenceNodeCachedFileSetProfileRequestRow).where(
+            DesiredInferenceNodeCachedFileSetProfileRequestRow.inference_node_id
+            == cached_file_set.inference_node_id,
+            DesiredInferenceNodeCachedFileSetProfileRequestRow.provider == cached_file_set.provider,
+            DesiredInferenceNodeCachedFileSetProfileRequestRow.cache_key == cached_file_set.cache_key,
+        )
+    )
+    await database_session.delete(cached_file_set)
+
+
+async def drop_desired_model_image(
+    database_session: AsyncSession, model_image: DesiredInferenceNodeModelImageRow
+) -> None:
+    """Take a model image out of its node's desired state; the node deletes it once it
+    applies the revision without it. The caller checks that no replica uses it, audits,
+    commits and announces the change.
+
+    Shared with ``control_plane.disk_usage_prune``: prune takes out several at once."""
+    # The image's request rows first: each references the image row.
+    await database_session.execute(
+        delete(DesiredInferenceNodeModelImageRequestRow).where(
+            DesiredInferenceNodeModelImageRequestRow.inference_node_id == model_image.inference_node_id,
+            DesiredInferenceNodeModelImageRequestRow.model_image_id == model_image.model_image_id,
+        )
+    )
+    await database_session.delete(model_image)
+
+
 @router.post(
     "/cached-file-sets/remove",
     responses={
@@ -1958,15 +1996,7 @@ async def remove_cached_file_set(
                 f"Cached file set {provider}/{cache_key}", inference_node_id, holders
             ),
         )
-    # The weight's request rows first: each references the weight row.
-    await database_session.execute(
-        delete(DesiredInferenceNodeCachedFileSetProfileRequestRow).where(
-            DesiredInferenceNodeCachedFileSetProfileRequestRow.inference_node_id == inference_node_id,
-            DesiredInferenceNodeCachedFileSetProfileRequestRow.provider == provider,
-            DesiredInferenceNodeCachedFileSetProfileRequestRow.cache_key == cache_key,
-        )
-    )
-    await database_session.delete(cached_file_set)
+    await drop_desired_cached_file_set(database_session, cached_file_set)
         # The audit record joins this transaction.
     await record_audit(
         database_session,
@@ -2434,14 +2464,7 @@ async def remove_model_image(
                 f"Model image {model_image_id}", inference_node_id, holders
             ),
         )
-    # The image's request rows first: each references the image row.
-    await database_session.execute(
-        delete(DesiredInferenceNodeModelImageRequestRow).where(
-            DesiredInferenceNodeModelImageRequestRow.inference_node_id == inference_node_id,
-            DesiredInferenceNodeModelImageRequestRow.model_image_id == model_image_id,
-        )
-    )
-    await database_session.delete(model_image)
+    await drop_desired_model_image(database_session, model_image)
         # The audit record joins this transaction.
     await record_audit(
         database_session,

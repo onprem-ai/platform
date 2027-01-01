@@ -488,6 +488,12 @@ class ControlPlaneSettingsRow(Base):
     # sent in every desired state (DesiredState.replica_removal_request_grace). NULL means
     # the node default, 30 seconds; 0 means no wait for running requests.
     replica_removal_request_grace_seconds: Mapped[int | None] = mapped_column(Integer())
+    # When on, the control plane prunes an inference node whose filesystem of cached
+    # filesets reached 90% down to 80% (control_plane.disk_usage_prune). Off until an
+    # administrator switches it on with PUT /api/config/automatic-disk-cleanup.
+    automatic_disk_cleanup_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     # Whether the API gateway sends a request again to another replica of the same model
     # when the first replica provably never took it, set with PUT
     # /api/config/api-gateway-retries and read by the API gateway in its 1-second

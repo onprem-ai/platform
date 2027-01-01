@@ -197,6 +197,9 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         # Added with the beta features: an Operator reads settings, so it reads which
         # beta features are switched on; switching one stays administrator-only.
         "/api/config/beta-features GET",
+        # Added with the automatic disk cleanup: an Operator reads settings; switching it
+        # stays administrator-only.
+        "/api/config/automatic-disk-cleanup GET",
         # Added with the outbound proxy: an Operator reads the settings; checking the
         # destinations through the proxy sends the proxy's credentials and traffic
         # outside, so it stays administrator-only.
@@ -298,6 +301,9 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         # nodes' reports and the control plane node's own measurement.
         "/api/v1/disk-usage/list",
         "/api/v1/disk-usage/get",
+        # Added with prune: an Operator who removes an unused cached fileset gets space
+        # back the same way, several at once.
+        "/api/v1/disk-usage/prune",
         "/api/v1/inference-nodes/model-artifacts/overview",
         "/api/v1/alerts/rules/search",
         "/api/docs/overview",

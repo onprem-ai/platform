@@ -34,6 +34,8 @@ from control_plane.alert_notifications_api import router as alert_notifications_
 from control_plane.audit_agent_reads import router as audit_agent_reads_router
 from control_plane.audit_routes import router as audit_log_router
 from control_plane.disk_usage_reads import router as disk_usage_router
+from control_plane.disk_usage_prune import AutomaticDiskCleanup
+from control_plane.disk_usage_prune import router as disk_usage_prune_router
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.auth import router as auth_router
@@ -836,6 +838,7 @@ async def lifespan(application: FastAPI):
             console_log_archive_coordinator=console_log_archive_coordinator,
             live_console_log_follows_reader=_live_console_log_follows,
             inference_node_membership=inference_node_membership,
+            automatic_disk_cleanup=AutomaticDiskCleanup(session_factory),
         )
         application.state.inference_management_service = inference_management_service
 
@@ -1348,6 +1351,7 @@ register_exception_handlers(fastapi_app, api_access_ring)
 fastapi_app.include_router(audit_log_router)
 fastapi_app.include_router(audit_agent_reads_router)
 fastapi_app.include_router(disk_usage_router)
+fastapi_app.include_router(disk_usage_prune_router)
 fastapi_app.include_router(catalog_git_server_router)
 fastapi_app.include_router(model_weight_providers_router)
 fastapi_app.include_router(auth_router)

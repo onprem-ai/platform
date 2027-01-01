@@ -149,3 +149,7 @@ How downloads work, and what a pause keeps: docs:guides/models-and-deployments/d
 - A failed download: read its error and error report, fix the cause, then retry:
   `inference_nodes_cached_file_sets_change`, operation `retry`;
   `inference_nodes_model_artifacts_change`, operation `model_images_retry`.
+- Not enough disk space on the node: what fills it, `disk_usage_read`, operation `get`.
+  To get space back, `disk_usage_change`, operation `prune` (unused, not used in 7 days,
+  least recently used first) as a dry run first: show the operator the list, prune
+  only once they agree. A pruned item is downloaded again when a deploy needs it.

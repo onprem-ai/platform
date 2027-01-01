@@ -826,6 +826,9 @@ async def _desire_benchmark_file_set(
         (target.inference_node_id, file_set.provider, file_set.cache_key),
     )
     if existing is not None:
+        # Asked for again: a prune keeps a set asked for in the last 7 days, so the files
+        # stay while this run reads them.
+        existing.requested_at = requested_at
         return False
     database_session.add(
         DesiredInferenceNodeCachedFileSetRow(

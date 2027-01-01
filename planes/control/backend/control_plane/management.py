@@ -77,6 +77,7 @@ from control_plane.host_log_read.broker import HostLogReadBroker
 from control_plane.replica_jobs.broker import ReplicaJobBroker
 from control_plane.cached_file_set_directory.broker import CachedFileSetDirectoryBroker
 from control_plane.model_storage import ModelStorageBroker
+from control_plane.disk_usage_prune import AutomaticDiskCleanup
 from control_plane.protobuf_storage import validated_enum_name, timestamp_to_datetime
 from control_plane.telemetry import InferenceNodeTelemetryCache
 from onprem_ai.platform.v1 import bytestream_pb2_grpc as bs_grpc
@@ -360,12 +361,14 @@ class InferenceManagementService(pb_grpc.InferenceManagementServiceServicer):
         ]
         | None = None,
         inference_node_membership: InferenceNodeMembership | None = None,
+        automatic_disk_cleanup: AutomaticDiskCleanup | None = None,
         heartbeat_interval_seconds: float = HEARTBEAT_INTERVAL_SECONDS,
         wait_for_next_heartbeat: Callable[[float], Awaitable[None]] = asyncio.sleep,
         monotonic_clock: Callable[[], float] | None = None,
         control_plane_version: str | None = None,
     ) -> None:
         self._inference_node_registry = inference_node_registry
+        self._automatic_disk_cleanup = automatic_disk_cleanup
         # The release this control plane runs: the major version every node's is
         # compared with, and the version ControlHello reports. Tests name one.
         self._control_plane_version = (
@@ -1646,6 +1649,9 @@ class InferenceManagementService(pb_grpc.InferenceManagementServiceServicer):
                 )
                 for console_log_stream_id in interrupted:
                     self._schedule_console_log_archive_request(console_log_stream_id, state)
+            cleanup = self._automatic_disk_cleanup
+            if cleanup is not None and await cleanup.after_snapshot(state.inference_node_id):
+                await self.push_desired_state(state.inference_node_id)
         except Exception as exc:
             await _report_unprocessable_payload(
                 exc,

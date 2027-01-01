@@ -1,7 +1,8 @@
 """Per-request measurements in the gateway's existing live traffic window.
 
-The only identifier is a random local correlation id. No API key, user, prompt, answer
-or engine error text enters a sample. Sampling must never delay forwarding a response.
+Identity is limited to a random request id and the deployed model, service and replica.
+No API key, user, prompt, answer or engine error text enters a sample.
+Sampling must never delay forwarding a response.
 """
 from __future__ import annotations
 
@@ -22,6 +23,8 @@ class Generation(BaseModel):
 
     request_id: str
     routing_model_id: str | None = None
+    inference_service_id: str | None = None
+    inference_service_replica_id: str | None = None
     started_at_ms: int
     first_token_ms: int | None = None  # duration, measured on the monotonic clock
     duration_ms: int | None = None
@@ -50,6 +53,8 @@ class GenerationCounters:
         self.first_token_at: float | None = None
         self.ended_at: float | None = None
         self.routing_model_id: str | None = None
+        self.inference_service_id: str | None = None
+        self.inference_service_replica_id: str | None = None
         self.output_events = 0
         self.output_tokens: int | None = None
         self.http_status: int | None = None
@@ -84,6 +89,8 @@ class GenerationCounters:
         return Generation(
             request_id=f"{self.request_id:032x}",
             routing_model_id=self.routing_model_id,
+            inference_service_id=self.inference_service_id,
+            inference_service_replica_id=self.inference_service_replica_id,
             started_at_ms=round(self.started_wall_time * 1000),
             first_token_ms=self._elapsed_ms(self.first_token_at),
             duration_ms=self._elapsed_ms(self.ended_at),

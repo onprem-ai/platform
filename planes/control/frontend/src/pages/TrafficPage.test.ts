@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { pack, position, scales, type RequestTiming, type TokenExperience } from '@/components/token-experience/measurements'
+import DeploymentPicker from '@/components/token-experience/DeploymentPicker.vue'
 import ExperienceGauge from '@/components/token-experience/ExperienceGauge.vue'
 import RequestTimeline from '@/components/token-experience/RequestTimeline.vue'
 import TrafficPage from './TrafficPage.vue'
@@ -17,6 +18,7 @@ const store = reactive({
   setChartWindowMinutes: vi.fn(),
   setTokenExperience: vi.fn(),
 })
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ can: () => false }) }))
 vi.mock('@/stores/liveStats', () => ({ useLiveStream: () => store, useLiveStatsStore: () => store }))
 const replace = vi.fn()
 vi.mock('vue-router', () => ({
@@ -27,6 +29,7 @@ const defaults = { window_minutes_choices: [15, 10, 5], default_window_minutes: 
 
 const date = (seconds: number) => new Date(seconds * 1000).toISOString()
 const row: RequestTiming = {
+  inference_service_id: null, inference_service_replica_id: null,
   request_id: 'a', started_at: date(390), ended_at: date(395), routing_model_id: '___probe___',
   time_to_first_token_seconds: 1, decode_tokens_per_second: 20, output_tokens: 80,
   http_status: 200, outcome: 'served', failure: null, progress: [[395000, 60]],
@@ -37,7 +40,7 @@ const data: TokenExperience = {
   decode_tokens_per_second: { p10: 20, p50: 20, p90: 20 },
   time_to_first_token_seconds: { p10: 1, p50: 1, p90: 1 },
   requests: [row, { ...row, request_id: 'b', outcome: 'failed', failure: 'stream_cut', decode_tokens_per_second: null }],
-  medians: [],
+  medians: [], by_service: {}, by_replica: {}, request_count: 2,
 }
 
 describe('Traffic', () => {
@@ -100,6 +103,42 @@ describe('Traffic', () => {
     }
   })
 
+  it('focuses a replica without dropping other lanes or scatter points, then restores the fleet', async () => {
+    const page = mount(TrafficPage)
+    const replica = { ...data, request_count: 1, failed_requests: 0,
+      decode_tokens_per_second: { p10: 40, p50: 40, p90: 40 } }
+    const sample = {
+      ...data,
+      by_replica: { a: replica },
+      requests: [
+        { ...row, inference_service_id: 'first', inference_service_replica_id: 'a', decode_tokens_per_second: 40 },
+        { ...row, request_id: 'b', inference_service_id: 'second', inference_service_replica_id: 'b' },
+      ],
+    }
+    try {
+      store.apiGatewaySparklines = { ...defaults, generated_at: sample.as_of, token_experience: sample }
+      await nextTick()
+      const picker = page.getComponent(DeploymentPicker)
+      picker.vm.$emit('update:modelValue', { service: 'first', replica: 'a', label: 'Node A' })
+      await nextTick()
+      expect(page.text()).toContain('1 of 2 requests')
+      expect(page.findAll('g[transform][opacity]').map(g => g.attributes('opacity'))).toEqual(['1', '0.16'])
+      expect(page.findAll('circle[fill-opacity="0.12"]')).toHaveLength(2)
+      expect(page.get('strong').text()).toBe('40')
+      picker.vm.$emit('update:modelValue', { service: 'idle', replica: null, label: 'Idle' })
+      await nextTick()
+      expect(page.get('strong').text()).toBe('N/A')
+      expect(page.text()).toContain('0 of 2 requests')
+      picker.vm.$emit('update:modelValue', null)
+      await nextTick()
+      expect(page.get('strong').text()).toBe('20')
+      expect(page.findAll('circle[fill-opacity="0.12"]')).toHaveLength(0)
+    } finally {
+      page.unmount()
+      store.apiGatewaySparklines = null
+    }
+  })
+
   it('shows live traffic, inspects errors and switches the entire page to the selected window', async () => {
     const page = mount(TrafficPage)
     try {
@@ -132,7 +171,7 @@ describe('Traffic', () => {
       expect(replace).toHaveBeenCalledWith({ query: { window: '15' } })
       store.apiGatewaySparklines = {
         ...defaults, window_minutes: 15, generated_at: date(800), token_experience: {
-          ...data, summary_seconds: 900, requests: [], as_of: date(800), measured_requests: 0,
+          ...data, summary_seconds: 900, request_count: 0, requests: [], as_of: date(800), measured_requests: 0,
           failed_requests: 0, decode_tokens_per_second: null, time_to_first_token_seconds: null,
         },
       }

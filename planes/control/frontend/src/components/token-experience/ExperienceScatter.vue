@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useElementSize } from '@vueuse/core'
-import { bandFor, position, scales, type Metric, type TokenExperience } from './measurements'
+import { bandFor, focusedSeries, inFocus, type DeploymentFocus, position, scales, type Metric, type TokenExperience } from './measurements'
 import RequestDetails from './RequestDetails.vue'
 
-const props = defineProps<{ metric: Metric; data: TokenExperience }>()
+const props = defineProps<{ metric: Metric; data: TokenExperience; focus?: DeploymentFocus | null }>()
 const host = ref<HTMLElement>()
 const { width } = useElementSize(host)
 const scale = computed(() => scales[props.metric])
@@ -28,13 +28,17 @@ const bands = computed(() => scale.value.bands.map((band, i) => {
   return { ...band, y: Math.min(a, b), height: Math.abs(a - b) }
 }))
 const points = computed(() => samples.value.map(row => ({
-  row, x: x(Date.parse(row.ended_at!)), y: y(row[props.metric]!),
+  row, focused: inFocus(row, props.focus), x: x(Date.parse(row.ended_at!)), y: y(row[props.metric]!),
   radius: Math.min(7, 2.5 + Math.sqrt(row.output_tokens!) / 7),
   tone: bandFor(scale.value, row[props.metric]!).tone,
 })))
+// Paint the focused points last, keeping chronological order for keyboard navigation.
+const painted = computed(() => props.focus
+  ? [...points.value.filter(p => !p.focused), ...points.value.filter(p => p.focused)]
+  : points.value)
 const median = computed(() => {
   let last = 0
-  return props.data.medians.map(sample => {
+  return (focusedSeries(props.data, props.focus)?.medians ?? []).map(sample => {
     const at = Date.parse(sample.at)
     const command = at - last > 5000 ? 'M' : 'L'
     last = at
@@ -73,8 +77,8 @@ function move(step: number) {
         <line :y1="top" :y2="bottom" stroke="currentColor" stroke-dasharray="2 3" opacity=".18" />
         <text :y="height - 6" fill="currentColor" opacity=".8" text-anchor="middle">{{ minute ? '−' + minute + 'm' : 'now' }}</text>
       </g>
-      <circle v-for="p in points" :key="p.row.request_id" :cx="p.x" :cy="p.y" :r="p.radius"
-        :class="p.tone" fill="currentColor" fill-opacity=".76" stroke="transparent" stroke-width="5"
+      <circle v-for="p in painted" :key="p.row.request_id" :cx="p.x" :cy="p.y" :r="p.radius"
+        :class="p.tone" fill="currentColor" :fill-opacity="p.focused || p === active ? .76 : .12" stroke="transparent" stroke-width="5"
         @pointerleave="leave"
         @pointerenter="hovered = p.row.request_id" @click="hovered = p.row.request_id" />
       <g pointer-events="none">

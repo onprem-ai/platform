@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useElementSize } from '@vueuse/core'
-import { clock, pack, type LaneItem, type TokenExperience } from './measurements'
+import { clock, focusedSeries, inFocus, pack, type DeploymentFocus, type LaneItem, type TokenExperience } from './measurements'
 import RequestDetails from './RequestDetails.vue'
 
-const props = defineProps<{ data: TokenExperience }>()
+const props = defineProps<{ data: TokenExperience; focus?: DeploymentFocus | null }>()
+const summary = computed(() => focusedSeries(props.data, props.focus))
 const host = ref<HTMLElement>()
 const { width, height: viewport } = useElementSize(host)
 const now = computed(() => Date.parse(props.data.as_of))
@@ -92,11 +93,11 @@ const bars = computed(() => layout.value.items
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-4">
       <h2 class="font-semibold">Request Concurrency</h2>
       <div class="flex flex-wrap gap-x-3 text-xs tabular-nums">
-        <span>{{ data.requests.length }} requests · {{ data.summary_seconds / 60 }} min</span>
+        <span><template v-if="focus">{{ summary?.request_count ?? 0 }} of </template>{{ data.requests.length }} requests · {{ data.summary_seconds / 60 }} min</span>
         <span>{{ layout.lanes }} lanes in view</span>
-        <span>{{ data.running_requests }} running</span>
-        <span>{{ data.failed_requests }} failed</span>
-        <span>{{ data.aborted_requests }} aborted</span>
+        <span>{{ summary?.running_requests ?? 0 }} running</span>
+        <span>{{ summary?.failed_requests ?? 0 }} failed</span>
+        <span>{{ summary?.aborted_requests ?? 0 }} aborted</span>
       </div>
     </div>
     <div class="flex flex-wrap gap-x-4 gap-y-1 px-4 py-3 text-xs text-foreground/80">
@@ -122,7 +123,8 @@ const bars = computed(() => layout.value.items
             <text x="25" :y="n * rowHeight - 3" text-anchor="end" fill="currentColor" opacity=".7">{{ n }}</text>
             <line :x1="left" :x2="left + plot" :y1="n * rowHeight + 2" :y2="n * rowHeight + 2" stroke="var(--card)" />
           </g>
-          <g v-for="bar in bars" :key="bar.row.request_id" :transform="`translate(0,${bar.lane * rowHeight + 4})`"
+          <g v-for="bar in bars" :key="bar.row.request_id"
+            :opacity="inFocus(bar.row, focus) || active?.row === bar.row ? 1 : .16" :transform="`translate(0,${bar.lane * rowHeight + 4})`"
             @pointerenter="selected = bar.row.request_id" @click="selected = bar.row.request_id"
             @pointerleave="leave">
             <rect v-for="(part, i) in bar.parts" :key="i" :class="part.tone" fill="currentColor"

@@ -14,6 +14,10 @@ const duration = computed(() =>
       <b class="break-all">{{ row.routing_model_id ?? 'Model unavailable' }}</b>
       <span class="font-mono">#{{ row.request_id.slice(0, 7) }}</span>
     </div>
+    <div class="mt-1 flex justify-between text-muted-foreground">
+      <span>Service {{ row.inference_service_id?.slice(0, 8) ?? 'N/A' }}</span>
+      <span>Replica {{ row.inference_service_replica_id?.slice(0, 8) ?? 'N/A' }}</span>
+    </div>
     <div class="my-1">{{ new Date(row.started_at).toISOString().replace('T', ' ').replace('Z', ' UTC') }}</div>
     <div class="flex justify-between border-t pt-1"><span class="capitalize">{{ row.outcome }}</span>
       <span class="font-mono">{{ row.http_status ? 'HTTP ' + row.http_status : 'N/A' }}</span></div>

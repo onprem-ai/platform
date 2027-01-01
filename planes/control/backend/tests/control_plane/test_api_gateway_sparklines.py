@@ -392,6 +392,30 @@ async def test_traffic_window_covers_the_same_calls_in_charts_and_summary(minute
     assert min(point.at.timestamp() for point in data.medians) == END - (minutes * 60 - 180)
 
 
+async def test_traffic_focus_separates_services_sharing_a_name_and_preserves_unrouted_calls() -> None:
+    def served(n: int, service: str, replica: str, tokens: int) -> dict[str, Any]:
+        return observation(n, inference_service_id=service, inference_service_replica_id=replica,
+                           output_tokens=tokens)
+
+    reader = reader_of(_FakeRedis({"gateway": [measured(
+        END, served(1, "one", "a", 8), served(2, "one", "a", 12), served(3, "one", "a", 16),
+        served(4, "one", "b", 40), served(5, "two", "c", 400), observation(6, outcome="failed"),
+    )]}))
+    snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOWS.default(), NOW)
+    assert snapshot and snapshot.token_experience
+    data = snapshot.token_experience
+    assert data.request_count == 6 and data.failed_requests == 1
+    assert data.by_service["one"].request_count == 4 and data.by_service["one"].failed_requests == 0
+    assert data.by_service["two"].measured_requests == 1
+    assert data.by_replica["a"].measured_requests == 3
+    assert data.by_replica["a"].medians[0].decode_tokens_per_second == 3
+    assert data.by_replica["b"].medians == []
+    spread = data.by_replica["b"].decode_tokens_per_second
+    assert spread and spread.p50 == 10
+    assert data.requests[-1].inference_service_replica_id is None
+    assert "by_replica" not in live_traffic(snapshot).model_dump_json()
+
+
 async def test_agent_summary_limits_detail_and_omits_event_history() -> None:
     reader = reader_of(_FakeRedis({"gateway": [measured(END, *map(observation, range(12)))]}))
     snapshot = await reader.read_snapshot(TOKEN_EXPERIENCE_WINDOWS.default(), NOW)

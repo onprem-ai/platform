@@ -336,14 +336,14 @@ class ModelTraffic(BaseModel):
 
 
 class RecentTokenExperience(ExperienceSummary):
-    """Ten latest open or finished calls. Only model names, timings, counts and
+    """Ten latest open or finished calls. Only deployment ids, model names, timings, counts and
     failure categories. No API keys, prompts, answer content or client identities."""
     recent_requests: list[RequestTiming]
 
 
 def _recent(experience: TokenExperience) -> RecentTokenExperience:
     return RecentTokenExperience(
-        **experience.model_dump(exclude={"requests", "medians"}),
+        **experience.model_dump(include=set(ExperienceSummary.model_fields)),
         recent_requests=[
             RequestTiming.model_validate(row.model_dump(exclude={"progress"}))
             for row in sorted(

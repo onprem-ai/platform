@@ -4,16 +4,19 @@ import { Gauge, Info, Loader2 } from 'lucide-vue-next'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useLiveChartWindow } from '@/composables/useLiveChartWindow'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import DeploymentPicker from '@/components/token-experience/DeploymentPicker.vue'
 import ExperienceGauge from '@/components/token-experience/ExperienceGauge.vue'
 import ExperienceScatter from '@/components/token-experience/ExperienceScatter.vue'
 import RequestTimeline from '@/components/token-experience/RequestTimeline.vue'
-import { clock, type Metric } from '@/components/token-experience/measurements'
+import { clock, focusedSeries, type DeploymentFocus, type Metric } from '@/components/token-experience/measurements'
 import { useLiveStream, type ApiGatewaySparklinesSnapshot } from '@/stores/liveStats'
 
 const metrics: Metric[] = ['decode_tokens_per_second', 'time_to_first_token_seconds']
 const store = useLiveStream('api_gateway_sparklines')
 const received = shallowRef<ApiGatewaySparklinesSnapshot | null>(null)
 const data = computed(() => received.value?.token_experience)
+const focus = ref<DeploymentFocus | null>(null)
+const summary = computed(() => data.value && focusedSeries(data.value, focus.value))
 const { windowMinutes, windowMinutesChoices, selectWindowMinutes } = useLiveChartWindow(
   'api_gateway_sparklines', () => received.value,
 )
@@ -69,6 +72,7 @@ const status = computed(() => {
           <p>The marker on each gauge shows the median over the selected time window. The bright arc spans the 10th to 90th percentiles. Better results sit on the right.</p>
           <p>Each dot is a successful call. Larger dots mean more output tokens. The line shows a 30-second median when at least three calls qualify.</p>
           <p>The wait ends when the gateway sees the first text, reasoning or tool event. Clients that request one JSON response still wait for the full answer. Speed uses the reported output tokens divided by the remaining time. Both plots require more than 0.2 seconds of generation and a token count.</p>
+          <p>Choose a service or replica to focus the gauges, median lines and counts. Dimmed requests still show the rest of the traffic.</p>
           <p>Point to a request or focus a chart and use the arrow keys.</p>
         </PopoverContent>
       </Popover>
@@ -77,6 +81,7 @@ const status = computed(() => {
           <i class="size-2 rounded-full" :class="status === 'Live' ? 'bg-primary' : 'bg-muted-foreground'" />{{ status }}
           <span v-if="data" class="ml-1 font-mono text-foreground/75">{{ clock(Date.parse(data.as_of)) }} UTC</span>
         </span>
+        <DeploymentPicker v-model="focus" :requests="data?.requests ?? []" />
         <Tabs v-if="windowMinutes !== null" :model-value="windowMinutes"
           @update:model-value="selectWindowMinutes(Number($event))">
           <TabsList aria-label="Traffic time window">
@@ -90,19 +95,19 @@ const status = computed(() => {
     <p v-if="issue" role="alert" class="rounded-md border bg-card p-3 text-sm">{{ issue }}</p>
     <p v-if="data?.truncated" role="status" class="text-sm">Partial window. Some request samples were missing or exceeded the reporting limit.</p>
     <template v-if="data">
-      <RequestTimeline :data="data" />
+      <RequestTimeline :data="data" :focus="focus" />
       <section class="overflow-hidden rounded-lg border bg-card shadow-card">
         <div class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
           <h2 class="font-semibold">User experience</h2>
           <div class="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-foreground/80">
-            <span>Gauges · {{ windowMinutes }} min median ({{ data.measured_requests }} measured)</span>
+            <span>Gauges · {{ windowMinutes }} min median ({{ summary?.measured_requests ?? 0 }} measured)</span>
             <span class="flex items-center gap-1.5"><i class="size-2 rounded-full bg-current" />Request · last {{ windowMinutes }} min</span>
             <span class="flex items-center gap-1.5"><i class="w-5 border-t-2 border-current" />30 s median</span>
           </div>
         </div>
         <div v-for="metric in metrics" :key="metric" class="grid min-w-0 border-b last:border-b-0 lg:grid-cols-[228px_minmax(0,1fr)]">
-          <ExperienceGauge :metric="metric" :spread="data[metric]" class="lg:border-r" />
-          <ExperienceScatter :metric="metric" :data="data" class="mx-3 my-3" />
+          <ExperienceGauge :metric="metric" :spread="summary?.[metric] ?? null" class="lg:border-r" />
+          <ExperienceScatter :focus="focus" :metric="metric" :data="data" class="mx-3 my-3" />
         </div>
       </section>
     </template>

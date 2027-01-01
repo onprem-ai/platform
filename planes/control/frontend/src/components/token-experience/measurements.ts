@@ -1,6 +1,8 @@
 export interface RequestTiming {
   request_id: string
   routing_model_id: string | null
+  inference_service_id: string | null
+  inference_service_replica_id: string | null
   started_at: string
   ended_at: string | null
   time_to_first_token_seconds: number | null
@@ -13,7 +15,7 @@ export interface RequestTiming {
 }
 
 export interface Spread { p10: number; p50: number; p90: number }
-export interface TokenExperience {
+export interface ExperienceSeries {
   as_of: string
   summary_seconds: number
   measured_requests: number
@@ -23,8 +25,30 @@ export interface TokenExperience {
   failed_requests: number
   aborted_requests: number
   truncated: boolean
-  requests: RequestTiming[]
+  request_count: number
   medians: { at: string; decode_tokens_per_second: number; time_to_first_token_seconds: number }[]
+}
+
+export interface TokenExperience extends ExperienceSeries {
+  requests: RequestTiming[]
+  by_service: Record<string, ExperienceSeries>
+  by_replica: Record<string, ExperienceSeries>
+}
+
+export interface DeploymentFocus {
+  service: string
+  replica: string | null
+  label: string
+}
+
+export function inFocus(row: RequestTiming, focus?: DeploymentFocus | null): boolean {
+  return !focus || (row.inference_service_id === focus.service &&
+    (focus.replica === null || focus.replica === row.inference_service_replica_id))
+}
+
+export function focusedSeries(data: TokenExperience, focus?: DeploymentFocus | null): ExperienceSeries | null {
+  if (!focus) return data
+  return (focus.replica ? data.by_replica?.[focus.replica] : data.by_service?.[focus.service]) ?? null
 }
 
 export type Metric = 'decode_tokens_per_second' | 'time_to_first_token_seconds'

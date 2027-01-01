@@ -468,6 +468,8 @@ async def test_internal_stream_is_measured_but_delivers_one_json_answer(internal
     row, = GenerationBatch.model_validate_json(raw).requests
     assert row.outcome == "served" and row.first_token_ms is not None
     assert row.output_events == 2 and row.output_tokens == 2
+    assert row.inference_service_id == "service-for-llama-3.1-8b"
+    assert row.inference_service_replica_id == "replica-for-llama-3.1-8b"
 
 
 async def test_internal_stream_combines_tool_arguments_and_choices(internal_stream):

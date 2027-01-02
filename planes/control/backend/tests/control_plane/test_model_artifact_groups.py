@@ -13,9 +13,11 @@ same the removal itself gives.
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 import pytest
 from sqlalchemy import select
 
+from control_plane import model_weights
 from control_plane.model_weights import build_model_artifact_inventory
 from control_plane.models import (
     ControlPlaneAuditLogRow,
@@ -218,6 +220,37 @@ async def test_removing_an_artifact_removes_its_records_and_a_new_request_starts
 
     again = await _download(api, "rtx6k/model-a")
     assert _profile_ids(again["model_images_by_id"][VLLM_IMAGE]["usage"]) == ["rtx6k/model-a"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("registry_status", "result"), [(200, "offered"), (404, "not-found")])
+async def test_the_preview_of_an_image_removal_asks_its_registry_and_removes_nothing(
+    api: ServicesHarness, monkeypatch: pytest.MonkeyPatch, registry_status: int, result: str
+) -> None:
+    await _download(api, "rtx6k/model-a")
+    asked: list[str] = []
+
+    def registry(request: httpx.Request) -> httpx.Response:
+        asked.append(f"{request.method} {request.url.path.rsplit('/', 1)[1]}")
+        return httpx.Response(registry_status)
+
+    target = {"inference_node_id": str(api.inference_node_id), "model_image_id": VLLM_IMAGE}
+    async with httpx.AsyncClient(transport=httpx.MockTransport(registry)) as registry_client:
+        monkeypatch.setattr(model_weights, "image_registry_client_of", lambda _request: registry_client)
+        previewed = await api.client.post(f"{ARTIFACTS_PATH}/model-images/remove", json={**target, "dry_run": True})
+        assert previewed.status_code == 200, previewed.text
+        answer = previewed.json()
+        assert (answer["dry_run"], answer["desired_state_revision"]) == (True, None)
+        assert answer["source_check"]["result"] == result
+        # What a node pulls: the digest the profile pins.
+        assert asked == [f"HEAD {VLLM_DIGEST}"]
+        assert VLLM_IMAGE in (await _inventory(api))["model_images_by_id"]
+
+        removed = await api.client.post(f"{ARTIFACTS_PATH}/model-images/remove", json=target)
+    assert removed.status_code == 200, removed.text
+    assert (removed.json()["dry_run"], removed.json()["source_check"]) == (False, None)
+    assert len(asked) == 1
+    assert VLLM_IMAGE not in (await _inventory(api))["model_images_by_id"]
 
 
 @pytest.mark.asyncio

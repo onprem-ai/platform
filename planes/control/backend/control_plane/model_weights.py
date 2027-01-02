@@ -32,7 +32,7 @@ from control_plane.catalog import (
     CatalogModelImage,
     load_deploy_profile_artifacts,
 )
-from control_plane.database import get_session
+from control_plane.database import end_transaction_before_waiting, get_session
 from control_plane.desired_state import (
     UnknownInferenceNodeError,
     UnreadableDesiredEntry,
@@ -84,7 +84,12 @@ from control_plane.post_commit import run_post_commit_steps
 from control_plane.gpu_memory_allocation import gib_words
 from control_plane.software_updates.compatibility import release_of_build
 from control_plane.software_updates.release_version import ReleaseVersion
-from control_plane.image_registry_sizes import image_download_bytes, image_registry_client_of
+from control_plane.image_registry_sizes import (
+    ImageRegistryOffer,
+    image_download_bytes,
+    image_registry_client_of,
+    image_registry_offer,
+)
 from control_plane.outbound_http import AsyncHttpClient
 from control_plane.models import (
     DesiredInferenceNodeModelImageRequestRow,
@@ -373,9 +378,23 @@ class CachedFileSetRemovalResponse(_RemovalFields):
 
 class ModelImageRemovalResponse(_RemovalFields):
     """The model image that left the node's desired state; the node deletes it at
-    desired_state_revision."""
+    desired_state_revision. With dry_run: what would leave."""
 
     model_image_id: str
+    dry_run: bool
+    desired_state_revision: int | None = Field(  # type: ignore[assignment]
+        description=(
+            "The desired state revision without the image. The node has deleted it once its "
+            "applied_desired_state_revision reaches this number. null with dry_run: nothing "
+            "was removed."
+        )
+    )
+    source_check: ImageRegistryOffer | None = Field(
+        description=(
+            "dry_run only: the registry, asked now for what a node would pull. not-found: "
+            "gone there, removing it may be final; not-checked: detail says why. null: not asked."
+        )
+    )
 
 
 class ModelArtifactRetryResponse(BaseModel):
@@ -565,6 +584,13 @@ class ModelImageActionRequest(InferenceNodeRequest):
             "digest, \"<repository>:<tag>\". It is a key of model_images_by_id in "
             "GET /api/v1/inference-nodes/model-artifacts/list."
         )
+    )
+
+
+class ModelImageRemoveRequest(ModelImageActionRequest):
+    dry_run: bool = Field(
+        default=False,
+        description="true: remove nothing, answer what a real call would and source_check.",
     )
 
 
@@ -2605,12 +2631,14 @@ async def retry_cached_file_set_download(
     **admin_ui(audited("model-image.remove")),
 )
 async def remove_model_image(
-    remove_request: ModelImageActionRequest,
+    remove_request: ModelImageRemoveRequest,
     request: Request,
     _authenticated_user: User = Depends(require_permission(Permission.MODEL_ARTIFACTS_WRITE)),
     database_session: AsyncSession = Depends(get_session),
 ) -> ModelImageRemovalResponse:
-    """Remove one model image from an inference node.
+    """Remove one model image from an inference node. First ask with dry_run=true whether
+    its registry still has it: source_check not-found means removing it may be final; ask
+    the operator before you do.
 
     The image leaves the node's desired state, and the node deletes it once its next
     desired state no longer lists it; the removal is audited. Answers the image
@@ -2648,6 +2676,18 @@ async def remove_model_image(
                 f"Model image {model_image_id}", inference_node_id, holders
             ),
         )
+    if remove_request.dry_run:
+        image = CatalogModelImage(
+            image_reference=model_image.image_reference, expected_digest=model_image.expected_digest
+        )
+        await end_transaction_before_waiting(database_session)
+        return ModelImageRemovalResponse(
+            model_image_id=model_image_id,
+            dry_run=True,
+            expected_freed_bytes=freed_bytes,
+            desired_state_revision=None,
+            source_check=await image_registry_offer(image_registry_client_of(request), image),
+        )
     await drop_desired_model_image(database_session, model_image)
         # The audit record joins this transaction.
     await record_audit(
@@ -2675,6 +2715,8 @@ async def remove_model_image(
     await announce_desired_state_change(request, inference_node_id)
     return ModelImageRemovalResponse(
         model_image_id=model_image_id,
+        dry_run=False,
+        source_check=None,
         expected_freed_bytes=freed_bytes,
         desired_state_revision=await _desired_state_revision_of(database_session, inference_node_id),
     )

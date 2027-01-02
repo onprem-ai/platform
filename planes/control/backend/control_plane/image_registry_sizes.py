@@ -18,8 +18,8 @@ The control plane asks anonymously, as the registry's own token endpoint allows 
 public images; a registry that requires credentials answers 401 and the size is
 unknown. Inference nodes keep their own registry access, which this module never uses.
 
-A prune's preview asks the registry one more thing here: whether it still offers an image
-at all (``image_registry_offer``).
+The preview of a prune or of one image's removal asks the registry one more thing here:
+whether it still offers an image at all (``image_registry_offer``).
 """
 
 import asyncio

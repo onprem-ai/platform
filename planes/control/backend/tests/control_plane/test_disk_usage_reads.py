@@ -345,6 +345,24 @@ async def test_a_list_row_is_short(
     assert len(machine.model_dump_json()) > 3 * compact
 
 
+async def test_a_list_row_has_no_size_for_a_type_nobody_measured(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An inference node with software that does not measure its images has images all the same."""
+    [machine] = machines_of(
+        nodes=[_node()],
+        machine_ids={INFERENCE_NODE_ID: "abc"},
+        disk_uses=[],
+        cached_filesets=[],
+        mounted=set(),
+        control_plane_nodes=[],
+        inventory=await _inventory(monkeypatch),
+        this_measurement=_measurement(),
+        this_control_plane_node_id=CONTROL_PLANE_NODE_ID,
+    )
+    sizes = _list_row(machine, "container-images").type_sizes
+    assert sizes is not None
+    assert (sizes.size_bytes, sizes.reclaimable_bytes) == (None, None)
+
+
 def test_the_engine_answer_counts_an_image_once_and_only_unused_parts_as_reclaimable() -> None:
     types = {
         each.type: each

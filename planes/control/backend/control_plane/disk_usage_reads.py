@@ -182,8 +182,10 @@ class DiskUsageListTypeSizes(BaseModel):
     model_config = _STRICT
 
     type: DiskUsageType
-    size_bytes: int
-    reclaimable_bytes: int
+    size_bytes: int | None = Field(
+        description="null: not measured on this machine; get says why in unmeasured_types."
+    )
+    reclaimable_bytes: int | None = Field(description="null with size_bytes.")
 
 
 class DiskUsageLeastFreeFilesystem(BaseModel):
@@ -702,8 +704,8 @@ def _list_row(machine: DiskUsageMachine, type_name: DiskUsageType | None) -> Dis
         type_sizes=(
             DiskUsageListTypeSizes(
                 type=type_name,
-                size_bytes=sum(each.size_bytes for each in of_type),
-                reclaimable_bytes=sum(each.reclaimable_bytes for each in of_type),
+                size_bytes=sum(each.size_bytes for each in of_type) if of_type else None,
+                reclaimable_bytes=sum(each.reclaimable_bytes for each in of_type) if of_type else None,
             )
             if type_name is not None
             else None

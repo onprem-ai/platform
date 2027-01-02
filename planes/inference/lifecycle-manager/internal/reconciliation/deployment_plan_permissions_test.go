@@ -218,3 +218,77 @@ func TestAReplicaThatNeedsIOUringDoesNotStartWhereTheKernelRefusesIt(t *testing.
 		t.Fatalf("where the kernel allows io_uring the replica must reach Docker, got %v", err)
 	}
 }
+
+// On an engine that confines its containers with SELinux, a replica whose
+// filter allows io_uring fails its start where the machine's policy refuses a
+// confined container its io_uring, with the rule and how to load it. An
+// engine that confines nothing is never the reason to ask, and neither is a
+// replica without a filter.
+func TestAReplicaThatNeedsIOUringDoesNotStartWhereSELinuxRefusesIt(t *testing.T) {
+	refused := hardware.SELinuxIOUring{
+		ProcessContext:     "system_u:system_r:container_t:s0",
+		RingContext:        "system_u:object_r:io_uring_t:s0",
+		RefusedPermissions: []string{"create", "read", "write", "getattr", "map"},
+	}
+	// A start that gets past the SELinux question fails on the GPU this node
+	// does not have, which tells the two outcomes apart.
+	asking := func() *ReplicaSpec {
+		spec := containerAdapterSpec()
+		spec.Containers.Containers[0].SeccompFilter = string(iouringseccomp.AdmittedFilters()[0])
+		spec.Containers.Containers[0].Resources.GPUUUIDs = []string{"GPU-___probe___"}
+		return spec
+	}
+	pastTheQuestion := func(t *testing.T, err error, what string) {
+		t.Helper()
+		var failure *containers.ExecutorError
+		if !errors.As(err, &failure) || !strings.Contains(failure.Message, "GPU-___probe___") {
+			t.Fatalf("%s: the start must go on to its GPUs, got %v", what, err)
+		}
+	}
+
+	confining := startAdapterOnFakeDocker(t, http.StatusOK, `{"Runtimes":{"nvidia":{}},"SecurityOptions":["name=seccomp,profile=default","name=selinux"]}`)
+	confining.ioUringSetting = func() (hardware.IOUringSetting, error) {
+		return hardware.IOUringSetting{Disabled: "0", Group: "-1"}, nil
+	}
+	confining.selinuxIOUring = func() (hardware.SELinuxIOUring, error) { return refused, nil }
+	_, err := confining.Start(context.Background(), asking(), 1)
+	var failure *containers.ExecutorError
+	if !errors.As(err, &failure) || failure.Code != containers.ContainerStartFailedCode {
+		t.Fatalf("Start() = %v, want a container start failure", err)
+	}
+	for _, want := range []string{"SELinux", "(allow container_t io_uring_t (anon_inode (create read write getattr map)))", "semodule -i", "retry the replica"} {
+		if !strings.Contains(failure.Message, want) {
+			t.Errorf("the failure does not say %q:\n%s", want, failure.Message)
+		}
+	}
+
+	confining.selinuxIOUring = func() (hardware.SELinuxIOUring, error) {
+		return hardware.SELinuxIOUring{ProcessContext: refused.ProcessContext, RingContext: refused.RingContext}, nil
+	}
+	_, err = confining.Start(context.Background(), asking(), 1)
+	pastTheQuestion(t, err, "a policy that allows the io_uring")
+
+	confining.selinuxIOUring = func() (hardware.SELinuxIOUring, error) {
+		return hardware.SELinuxIOUring{}, errors.New("___probe___ no answer")
+	}
+	_, err = confining.Start(context.Background(), asking(), 1)
+	pastTheQuestion(t, err, "a policy that cannot be asked")
+
+	confining.selinuxIOUring = func() (hardware.SELinuxIOUring, error) {
+		t.Error("a replica without a seccomp filter asked the SELinux policy")
+		return refused, nil
+	}
+	withoutFilter := asking()
+	withoutFilter.Containers.Containers[0].SeccompFilter = ""
+	_, err = confining.Start(context.Background(), withoutFilter, 1)
+	pastTheQuestion(t, err, "a replica without a filter")
+
+	unconfined := startAdapterOnFakeDocker(t, http.StatusOK, `{"Runtimes":{"nvidia":{}},"SecurityOptions":["name=seccomp,profile=builtin","name=cgroupns"]}`)
+	unconfined.ioUringSetting = confining.ioUringSetting
+	unconfined.selinuxIOUring = func() (hardware.SELinuxIOUring, error) {
+		t.Error("an engine that does not confine its containers asked the SELinux policy")
+		return refused, nil
+	}
+	_, err = unconfined.Start(context.Background(), asking(), 1)
+	pastTheQuestion(t, err, "an engine without SELinux")
+}

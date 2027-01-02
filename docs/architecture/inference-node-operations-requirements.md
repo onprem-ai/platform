@@ -148,6 +148,14 @@ start with the setting, its value and the fix (`kernel.io_uring_disabled = 0` in
 setting: at 0 every process on the machine may use io_uring, and whether that is
 acceptable on this machine is its administrator's decision.
 
+And it holds for the machine's SELinux policy, which refuses a confined container its
+io_uring whatever the kernel setting says (Podman on a Red Hat family system, Docker
+with `selinux-enabled`). At the start of such a replica the node asks the kernel what
+the loaded policy says (`internal/hardware/selinux_io_uring.go`) and, where it refuses,
+fails the start with the one policy rule that allows it and the command that loads it
+(`sudo semodule -i`). It does not load the rule: a policy module holds for every
+confined container of the machine, which is its administrator's decision as well.
+
 ## O7. The node stops a model that restarts its machine, at the third restart
 
 A machine that dies while it loads a model restarts, the inference node starts the

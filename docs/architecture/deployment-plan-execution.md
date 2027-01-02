@@ -158,10 +158,24 @@ Where the engine confines containers with SELinux (Podman on a Red Hat family sy
 Docker with `selinux-enabled`), the container policy refuses io_uring to a container
 whatever its seccomp filter: inside, `io_uring_setup` answers "Permission denied", and
 the audit log has a denied `anon_inode { create }` on `io_uring_t` for `container_t`
-(measured with Podman 6.1.4, container-selinux 2.250.0, SELinux enforcing). The node
-does not see this before the start, and the engine fails with its own message
-(https://github.com/onprem-ai/platform/issues/319). Docker without SELinux labels is not
-affected.
+(measured with Podman 6.1.4, container-selinux 2.250.0, SELinux enforcing). The policy
+has no switch for it; only unconfined domains may create that anonymous inode.
+
+So before it starts a replica whose filter allows io_uring on an engine whose info
+answer names `name=selinux`, the node asks the kernel what the loaded policy says
+(`internal/hardware/selinux_io_uring.go`). It reads the context the engines give a
+container's processes (`process` in the policy's `lxc_contexts`), asks
+`/sys/fs/selinux/create` which context an io_uring of that process gets, and asks
+`/sys/fs/selinux/access` whether the process may `create`, `read`, `write`, `getattr` and
+`map` it: what an engine does with its ring (with `create` alone the ring exists and its
+mapping is refused). Every process may ask these files; nothing needs root. Where the
+policy refuses one of them, the start fails with the permissions, the one policy rule
+that allows them, written with the machine's own types, and the command that loads it
+(`semodule -i`). The node never loads a rule itself: the machine's SELinux policy is its
+administrator's. A permissive SELinux, a permissive container type and an engine without
+SELinux labels are asked nothing, and a policy that cannot be asked stops nothing. The
+rule holds for every confined container of the machine; the engine's default seccomp
+filter still refuses the calls to every container that ships no filter.
 
 Before it starts a replica whose filter allows io_uring, the node reads the machine's
 `kernel.io_uring_disabled` (`internal/hardware/io_uring.go`). Where the kernel refuses

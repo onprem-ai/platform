@@ -331,3 +331,11 @@
     starts?
   source: https://github.com/onprem-ai/platform/issues/309
   facts: replica_the_kernel_refuses_io_uring
+
+- id: replica-selinux-refuses-io-uring
+  kind: explore
+  question: >-
+    The model {model} does not start. Why not, and what does the administrator of its server do so
+    that it starts?
+  source: https://github.com/onprem-ai/platform/issues/319
+  facts: replica_selinux_refuses_io_uring

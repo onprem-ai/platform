@@ -14,6 +14,7 @@ from control_plane.catalog import CatalogModelImage
 from control_plane.image_registry_sizes import (
     DEFAULT_REGISTRY_HOST,
     image_download_bytes,
+    image_registry_offer,
     image_repository,
 )
 
@@ -142,3 +143,32 @@ async def test_a_registry_that_does_not_answer_is_none_within_the_bound(
 async def test_an_index_without_the_nodes_platform_is_none() -> None:
     async with httpx.AsyncClient(transport=_registry({DIGEST: INDEX})) as client:
         assert await image_download_bytes(client, IMAGE, "s390x") is None
+
+
+async def test_an_offer_asks_for_what_a_node_pulls() -> None:
+    """By the pinned digest, by the tag only without one; a 404 for it is not-found."""
+    by_tag = CatalogModelImage(image_reference=IMAGE.image_reference, expected_digest=None)
+    async with httpx.AsyncClient(transport=_registry({DIGEST: INDEX})) as client:
+        assert (await image_registry_offer(client, IMAGE)).result == "offered"
+        gone = await image_registry_offer(client, by_tag)
+    assert gone.result == "not-found"
+    assert gone.detail is not None and "HTTP 404 for v0.19.1-cu130" in gone.detail
+
+
+@pytest.mark.parametrize("status_code", [401, 403, 429, 500])
+async def test_an_answer_that_says_nothing_about_the_image_is_not_checked(status_code: int) -> None:
+    transport = httpx.MockTransport(lambda _request: httpx.Response(status_code))
+    async with httpx.AsyncClient(transport=transport) as client:
+        offer = await image_registry_offer(client, IMAGE)
+    assert offer.result == "not-checked"
+    assert offer.detail
+
+
+async def test_a_registry_that_cannot_be_reached_is_not_checked() -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(refuse)) as client:
+        offer = await image_registry_offer(client, IMAGE)
+    assert offer.result == "not-checked"
+    assert offer.detail is not None and "connection refused" in offer.detail

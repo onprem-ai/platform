@@ -141,6 +141,8 @@ _HISTORICAL_RELEASE_LINES = frozenset(
         # a person or an agent reads about older nodes.
         '"inference node software before release 5.10.9, set "',
         '"the outbound proxy saved there. Node software before release 5.10.9 knows "',
+        # The release whose inference nodes first measure their disk use by type.
+        'FIRST_RELEASE_REPORTING_DISK_USE = "5.10.11"',
     }
 )
 

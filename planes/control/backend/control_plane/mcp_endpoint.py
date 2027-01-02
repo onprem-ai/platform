@@ -205,7 +205,7 @@ _READ_ONLY_VERBS = frozenset(
 #: The verbs that take something away: a client asks before running them. A push
 #: replaces a catalog's content, so a file the pushed list leaves out is gone from it.
 _DESTRUCTIVE_VERBS = (
-    "undeploy", "remove", "revoke", "terminate", "delete", "restart", "clear", "push",
+    "undeploy", "remove", "revoke", "terminate", "delete", "restart", "clear", "push", "prune",
 )
 
 _OperationKind = Literal["read", "change"]
@@ -301,7 +301,7 @@ def operation_kind_of(method: str, path: str) -> tuple[_OperationKind, bool]:
     """Whether a route only reads, and whether it takes something away.
 
     A GET, or a command whose verb only reads, only reads. Everything else changes
-    state, and the ones that take something away (undeploy, remove, revoke,
+    state, and the ones that take something away (undeploy, remove, prune, revoke,
     terminate, delete, restart) are destructive so a client asks before running
     them.
     """
